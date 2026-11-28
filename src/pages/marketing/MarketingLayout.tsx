@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import './marketing.scss';
 
@@ -66,7 +66,7 @@ const MarketingLayout = ({ children }: { children?: React.ReactNode }) => {
                 </div>
             </nav>
 
-            {children}
+            <Outlet />
 
             <footer className='mkt-footer'>
                 <div className='mkt-footer__inner'>
