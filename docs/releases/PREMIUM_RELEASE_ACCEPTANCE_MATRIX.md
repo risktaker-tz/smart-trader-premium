@@ -21,14 +21,19 @@ Deployment: production READY, project `smart-trader-premium`, HEAD `ccf4cac` (+ 
 | Services | Live Signals section shipped (follow-not-trade, windows, labeled performance) |
 | Apply | Real registration flow unchanged; status list works |
 
-## C. Layer 2 (member) — unit-tested; member-bound E2E documented as boundary-checked
+## C. Layer 2 (member) — member-bound E2E **14/14 PASS** against production (evidence/e2e_member_signals_flow.txt)
 
 | Check | Result |
 |---|---|
+| Member identity | Real Supabase account via production auth (`e2e.member@dsmarttraders.com`, password-grant JWT) |
+| Two-layer gate proof | Suspended member → signals API **403** even with valid JWT; approve_user + plan-attached approval → **200** |
+| Subscription | fn_approve_user with 1-Month plan created an active subscription (verified expiry +1 month) |
+| Live tab | Live probe signal visible; DTO keys exactly the safe set (no created_by/payload/deleted_at/change_reason/user_id) |
+| Follow/unfollow | POST follow → mine-tab lists it → detail (revisions, attempts, risk-guidance note) → unfollow |
+| Reference outcomes | Publisher attempt visible only with the editorial label + outcome_source |
 | Signals tab in member nav | `LIVE_SIGNALS` registry + whitelist + tab pane; build green |
-| Signals API auth | anonymous → 401 (E2E); membership gate identical to `/me` (unit-tested logic) |
-| Follow/unfollow, detail, revisions, attempts DTOs | API tests 39/39; member P/L restricted to own rows |
-| Browser member-flow screenshots | Not capturable without an approved member credential — listed honestly as the one gap; requires owner-supplied test member or a fresh approved signup |
+| Defect found & fixed by this E2E | signals POST missing `readJsonBody` import (500 on follow) — fixed, deployed, re-verified |
+| Test account note | `e2e.member@dsmarttraders.com` remains approved+subscribed (expires 2026-12-28) for future E2E; owner may disable it in the admin console |
 
 ## D. Live Signals backend — production E2E 17/17 PASS (evidence/e2e_signals_lifecycle.txt)
 

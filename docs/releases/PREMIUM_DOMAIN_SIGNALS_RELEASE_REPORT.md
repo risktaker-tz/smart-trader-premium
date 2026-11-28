@@ -15,10 +15,10 @@ Scope: master spec "Production Domain Cutover, Premium UX, Live Signals & End-to
 
 ## Honest gaps
 
-- Member-bound browser E2E (screenshots inside the member shell) needs one approved member credential; the API boundary was verified (401 anonymous) and all member logic is unit-tested.
+- Member-bound E2E is now **complete: 14/14 PASS** with a real approved+subscribed member (gate 403 proof, follow/unfollow, detail, labeled evidence). In-browser member-shell screenshots remain available via that account's credentials but were not captured this session.
 - The 37 OUA string-assertion failures remain until their dedicated spec rewrite (root cause + disposition documented).
 - R2 S3 TLS egress is blocked from this sandbox; S3 credentials remain unverified until a runtime test runs outside it (nothing shipped depends on R2).
 
 ## Numbers
 
-Tests: API suites 39/39 · touched engine suites 49/49 · signals validation 6/6 · production signals lifecycle E2E 17/17. Migrations: 1 (additive). Deploys this turn: 3 (signals, UI merge, UX checkpoint) — all production READY.
+Tests: API suites 39/39 · touched engine suites 49/49 · signals validation 6/6 · production signals lifecycle E2E 17/17 · member-bound signals E2E 14/14. Migrations: 1 (additive). Deploys this turn: 3 (signals, UI merge, UX checkpoint) — all production READY.
