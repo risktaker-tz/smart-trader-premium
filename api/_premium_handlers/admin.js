@@ -373,14 +373,17 @@ module.exports = async (req, res) => {
             }
 
             case 'contact_update': {
-                const result = validateChannelPayload(args);
-                if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
                 const { data: previous } = await supabase
                     .from('premium_public_contact_methods')
                     .select('*')
                     .eq('id', args.id)
                     .maybeSingle();
                 if (!previous) return sendJson(res, 404, { error: 'Channel not found' });
+                // Partial updates merge over the stored row, then the merged
+                // payload is re-validated in full — a toggle that sends only
+                // { id, is_published } cannot bypass destination validation.
+                const result = validateChannelPayload({ ...previous, ...args });
+                if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
                 const publishRequested = typeof args.is_published === 'boolean' ? args.is_published : previous.is_published;
                 // A channel may only go live while enabled + validated.
                 const publishable = publishRequested && result.value.destination && (args.is_enabled !== false);
