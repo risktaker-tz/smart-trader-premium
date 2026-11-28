@@ -6,14 +6,12 @@
  * the authorized account. Every call is short-lived — sockets are opened per
  * operation batch and closed after, so no long-lived outbound connections.
  */
-const WebSocket = require('ws');
-
 const DERIV_REST_BASE_URL = process.env.DERIV_REST_BASE_URL || 'https://api.derivws.com';
 const DERIV_APP_ID = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
 
 const openDerivSocket = websocketUrl =>
     new Promise((resolve, reject) => {
-        const socket = new WebSocket(websocketUrl);
+        const socket = new globalThis.WebSocket(websocketUrl);
         const timer = setTimeout(() => {
             socket.close();
             reject(new Error('Deriv connection timed out'));

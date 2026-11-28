@@ -33,6 +33,7 @@ export interface Env {
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z]+)$/;
 const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
+const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|manifest\.json|preboot\.js|admin-manifest\.json)$)/;
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -91,12 +92,21 @@ export default {
             return jsonResponse({ error: 'Unknown Premium API route' }, 404);
         }
 
-        // Everything else: static SPA through the assets binding.
-        const assetRequest = new Request(
-            path === '/premium' || path === '/premium/' ? 'https://assets/premium' : request.url,
-            request
-        );
-        return env.ASSETS.fetch(assetRequest);
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+            return jsonResponse({ error: 'Method not allowed' }, 405);
+        }
+
+        // The bundle is stored at the asset binding root; its public URLs
+        // retain /premium. SPA deep links load the same entry document.
+        const assetUrl = new URL(request.url);
+        const relativePath = url.pathname.slice('/premium'.length);
+        const isAsset = ASSET_PATH.test(relativePath);
+        assetUrl.pathname = isAsset ? relativePath : '/index.html';
+        const response = await env.ASSETS.fetch(new Request(assetUrl, request));
+        if (isAsset && response.headers.get('Content-Type')?.includes('text/html')) {
+            return jsonResponse({ error: 'Asset not found' }, 404);
+        }
+        return response;
     },
 
     // Low-frequency supervisory sweep: find active range sessions in Supabase

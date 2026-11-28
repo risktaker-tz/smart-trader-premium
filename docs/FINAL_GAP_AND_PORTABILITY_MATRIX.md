@@ -6,8 +6,9 @@ Baseline: Premium main at `cff6562b9e55bd678c23dfbe0e6689cb9c8029c5`, assessed 2
 | --- | --- | --- |
 | `/premium`, `/premium/*` | Worker assets binding and SPA fallback | Local request tests cover the exact boundary, query strings, and deep links. Verify actual Worker assets after deployment. |
 | Root and prefix lookalikes | Production Vercel project `smart-traders-2` | Worker forwards out-of-boundary requests on apex/www with the request intact. Verify edge routing and existing www redirect before delegation. |
-| `me`, `connections`, `config`, `claim`, `redeem` | Vercel handlers | Worker port and authenticated acceptance pending. |
-| `admin`, `signals`, `contacts`, `journal`, `positions`, `sessions` | Vercel handlers | Worker port and authenticated acceptance pending. |
+| `me`, `connections`, `config`, `claim`, `redeem` | Vercel handlers | Shared Vercel handler runs in the Worker request adapter. Local OPTIONS and routing checks passed. Provider-backed acceptance pending. |
+| `admin`, `signals`, `contacts`, `journal`, `sessions` | Vercel handlers | Shared handler runs through the Worker request adapter. Provider-backed acceptance pending. |
+| `positions` | Vercel broker handler | Worker broker verification pending. |
 | `monitor`, Worker cron, Durable Object alarm | Vercel monitor and a Worker sweep | The coordinator currently uses separate storage; migration to a shared ledger and durable event scheduling remain release blockers. |
 | `range` sessions, pump, STOP | Vercel Range Trader; partial Worker handler | Local request checks cover entitlement and ownership. STOP invokes the fenced database RPC. Start and remaining Range actions need native Cloudflare parity. |
 | `/premium/api/range-coordinator/:sessionId` | Worker internal wakeup | Requires POST, coordinator secret, and a valid session UUID. Cloudflare authorization and alarm recovery still need deployed proof. |

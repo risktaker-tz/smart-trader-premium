@@ -1,13 +1,14 @@
 /**
  * Worker-side premium API dispatch.
  *
- * Cloudflare-native phase: the flagship Range Trader + identity are served
- * natively here; actions not yet ported from the Vercel handler modules
- * return a structured 501 with `ported: false` so the cutover checklist can
- * verify route-by-route (see docs/PORTABILITY_GAP_MATRIX.md). The dispatch
- * contract mirrors api/premium/[action].js.
+ * Shared handlers retain the existing Premium API contract on Workers.
+ * Broker-consuming actions remain gated until their runtime and scheduling are verified.
  */
 import type { Env } from './index';
+import { runPremiumHandler } from './node-handler-adapter';
+
+const PORTED_ACTIONS = new Set(['admin', 'claim', 'config', 'connections', 'contacts', 'journal', 'me', 'redeem', 'sessions', 'signals']);
+
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -21,16 +22,12 @@ export const handlePremiumApi = async (
     action: string,
     url: URL
 ): Promise<Response> => {
-    if (request.method === 'OPTIONS') {
-        return new Response(null, {
-            status: 204,
-            headers: {
-                'Access-Control-Allow-Origin': request.headers.get('Origin') || '*',
-                'Access-Control-Allow-Methods': 'GET,POST,PUT,DELETE,OPTIONS',
-                'Access-Control-Allow-Headers': 'Content-Type, Authorization, apikey',
-            },
-        });
-    }
+    const origin = request.headers.get('Origin');
+    if (origin && origin !== url.origin) return jsonResponse({ error: 'Origin not allowed' }, 403);
+
+    if (PORTED_ACTIONS.has(action)) return runPremiumHandler(request, action);
+
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
 
     if (action === 'healthz') {
         return jsonResponse({ ok: true, runtime: 'cloudflare-worker', time: new Date().toISOString() });
@@ -98,8 +95,8 @@ export const handlePremiumApi = async (
         }
     }
 
-    // Not yet ported actions — the Vercel path remains authoritative for them
-    // until their cutover rows in PORTABILITY_GAP_MATRIX.md flip to done.
+    if (action !== 'monitor' && action !== 'positions') return jsonResponse({ error: 'Unknown Premium API action' }, 404);
+
     return jsonResponse(
         {
             error: `Action '${action}' is not yet served by the Cloudflare-native worker`,

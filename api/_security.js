@@ -63,17 +63,20 @@ const prepareCors = (request, response, methods = 'POST, OPTIONS') => {
 };
 
 const readJsonBody = async (request, maximumBytes = 16 * 1024) => {
-    let body = '';
+    const chunks = [];
+    let totalBytes = 0;
     for await (const chunk of request) {
-        if (Buffer.byteLength(body) + chunk.length > maximumBytes) {
+        const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        totalBytes += bytes.length;
+        if (totalBytes > maximumBytes) {
             const error = new Error('Request body too large');
             error.statusCode = 413;
             throw error;
         }
-        body += chunk;
+        chunks.push(bytes);
     }
     try {
-        return JSON.parse(body || '{}');
+        return JSON.parse(Buffer.concat(chunks, totalBytes).toString('utf8') || '{}');
     } catch {
         const error = new Error('Invalid JSON body');
         error.statusCode = 400;
