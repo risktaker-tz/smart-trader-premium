@@ -511,7 +511,7 @@ const AuthWrapperContent = () => {
             hasInitialized.current = true;
 
             const pathname = window.location.pathname;
-            const isAdminPage = pathname.startsWith('/admin_tz');
+            const isAdminPage = pathname.startsWith('/admin_tz') || pathname.startsWith('/adminTZ');
 
             if (isAdminPage) {
                 setIsAuthComplete(true);

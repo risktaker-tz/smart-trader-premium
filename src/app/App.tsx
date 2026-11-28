@@ -56,10 +56,18 @@ const router = createBrowserRouter(
                 <Route path='bots_management' element={<BotsManagementPage />} />
                 <Route path='statics' element={<StatisticsPage />} />
             </Route>
+            {/* Owner-approved Premium admin path (dsmarttraders.com/premium/adminTZ).
+                Both spellings share the same Control Center component. */}
+            <Route path='adminTZ' element={<AdminLayout />}>
+                <Route index element={<BotsManagementPage />} />
+                <Route path='bots_management' element={<BotsManagementPage />} />
+                <Route path='statics' element={<StatisticsPage />} />
+            </Route>
             <Route path='admin_tz' element={<AdminLayout />} />
         </Route>
     ),
     {
+        basename: process.env.PREMIUM_BASE_PATH || '/premium',
         future: {
             v7_startTransition: true,
         },

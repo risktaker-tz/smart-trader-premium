@@ -3,12 +3,11 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import AdminLayout from '../AdminLayout';
 
 // The admin navigation order is a product requirement:
-// Bots Management → Trading Lab Histogram Configuration → Statistics →
-// Settings → Competitions → Strategies, with the Trading Lab histogram
-// defaults living in their OWN dedicated panel (not inside Settings).
-// This spec pins that structure: the layout, the dedicated Trading Lab
-// Config page and the Settings page render REAL; only the heavy unrelated
-// data pages and the network/session layers are stubbed.
+// Premium console (Command Center → Clients → Payments & Codes → Trading Desk
+// → Audit & Security → Premium Settings) → shared utilities (Bots Management
+// → Trading Lab Histogram Configuration → Statistics → Settings → Strategies).
+// Excluded modules (Competitions, Mobile Services) are gone from Premium.
+// The Trading Lab histogram defaults live in their OWN dedicated panel.
 
 jest.mock('@/pages/admin/components/admin-login', () => ({
     __esModule: true,
@@ -94,13 +93,17 @@ jest.mock('@/utils/supabase/adminSettings', () => ({
 }));
 
 const EXPECTED_TAB_ORDER = [
+    'Command Center',
+    'Clients',
+    'Payments & Codes',
+    'Trading Desk',
+    'Audit & Security',
+    'Premium Settings',
     'Bots Management',
     'Trading Lab Histogram Configuration',
     'Statistics',
     'Settings',
-    'Competitions',
     'Strategies',
-    'Mobile Services',
 ];
 
 const renderLayout = (initialEntry = '/admin_tz') =>
@@ -122,9 +125,11 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
         renderLayout();
 
         expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
-        // No hash → defaults to Bots Management.
-        expect(getActiveTabLabel()).toBe('Bots Management');
-        expect(screen.getByText('bots-management-stub')).toBeInTheDocument();
+        // No hash → defaults to the Premium Command Center.
+        expect(getActiveTabLabel()).toBe('Command Center');
+        // Excluded modules are gone entirely.
+        expect(screen.queryByText('Competitions')).not.toBeInTheDocument();
+        expect(screen.queryByText('Mobile Services')).not.toBeInTheDocument();
     });
 
     it('renders the dedicated Trading Lab panel with all four confidential defaults from its tab', async () => {

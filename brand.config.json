@@ -1,191 +1,212 @@
 {
-    "brand_name": "SMART TRADERS",
-    "brand_domain": "dsmarttraders.com",
-    "brand_hostname": "oauth.deriv.com",
-    "domain_name": "dsmarttraders.com",
-    "colors": {
-        "primary": "#ff444f",
-        "secondary": "#85acb0",
-        "tertiary": "#2a3052",
-        "success": "#4bb4b3",
-        "danger": "#cc2e3d",
-        "warning": "#ffad3a",
-        "info": "#377cfc",
-        "neutral": "#999999",
-        "black": "#151717",
-        "white": "#ffffff",
-        "aero": "#2bbade",
-        "zaffre": "#1319ba",
-        "pigment_green": "#13ab39",
-        "citrine": "#d6ca19",
-        "imperial_red": "#ff444f",
-        "grey": {
-            "50": "#f2f3f4",
-            "100": "#e6e9e9",
-            "200": "#d6dadb",
-            "300": "#b0b3b3",
-            "400": "#999999",
-            "500": "#6e6e6e",
-            "600": "#5c5c5c",
-            "700": "#424242",
-            "800": "#2a2a2a",
-            "900": "#151717"
-        },
-        "white_variants": {
-            "100": "#333333",
-            "200": "#666666",
-            "300": "#999999",
-            "400": "#cccccc",
-            "500": "#ffffff",
-            "600": "#ffffff",
-            "700": "#ffffff",
-            "800": "#ffffff",
-            "900": "#ffffff"
-        },
-        "aero_variants": {
-            "100": "#07262e",
-            "200": "#0e4c5c",
-            "300": "#15728a",
-            "400": "#1d99b8",
-            "500": "#2bbade",
-            "600": "#56c8e5",
-            "700": "#80d6eb",
-            "800": "#aae3f2",
-            "900": "#d5f1f8"
-        },
-        "zaffre_variants": {
-            "100": "#040525",
-            "200": "#080a4a",
-            "300": "#0c0f6f",
-            "400": "#101494",
-            "500": "#1319ba",
-            "600": "#2128e8",
-            "700": "#595eee",
-            "800": "#9094f3",
-            "900": "#c8c9f9"
-        },
-        "pigment_green_variants": {
-            "100": "#04220b",
-            "200": "#084417",
-            "300": "#0b6622",
-            "400": "#0f882d",
-            "500": "#13ab39",
-            "600": "#19e44c",
-            "700": "#51ec78",
-            "800": "#8bf2a5",
-            "900": "#c5f9d2"
-        },
-        "citrine_variants": {
-            "100": "#2b2805",
-            "200": "#56510a",
-            "300": "#81790f",
-            "400": "#aca214",
-            "500": "#d6ca19",
-            "600": "#e8dd3d",
-            "700": "#eee56e",
-            "800": "#f4ee9e",
-            "900": "#f9f6cf"
-        },
-        "imperial_red_variants": {
-            "100": "#400004",
-            "200": "#810009",
-            "300": "#c1000d",
-            "400": "#ff0213",
-            "500": "#ff444f",
-            "600": "#ff6872",
-            "700": "#ff8e95",
-            "800": "#ffb4b9",
-            "900": "#ffd9dc"
-        }
+  "brand_name": "Smart Traders Premium",
+  "brand_domain": "dsmarttraders.com",
+  "brand_hostname": "oauth.deriv.com",
+  "domain_name": "dsmarttraders.com",
+  "colors": {
+    "primary": "#ff444f",
+    "secondary": "#85acb0",
+    "tertiary": "#2a3052",
+    "success": "#4bb4b3",
+    "danger": "#cc2e3d",
+    "warning": "#ffad3a",
+    "info": "#377cfc",
+    "neutral": "#999999",
+    "black": "#151717",
+    "white": "#ffffff",
+    "aero": "#2bbade",
+    "zaffre": "#1319ba",
+    "pigment_green": "#13ab39",
+    "citrine": "#d6ca19",
+    "imperial_red": "#ff444f",
+    "grey": {
+      "50": "#f2f3f4",
+      "100": "#e6e9e9",
+      "200": "#d6dadb",
+      "300": "#b0b3b3",
+      "400": "#999999",
+      "500": "#6e6e6e",
+      "600": "#5c5c5c",
+      "700": "#424242",
+      "800": "#2a2a2a",
+      "900": "#151717"
     },
-    "color_variants": {
-        "light_variants": [100, 200, 300, 400, 500],
-        "dark_variants": [600, 700, 800, 900],
-        "opacity_variants": [10, 20, 30, 40, 50, 60, 70, 80, 90]
+    "white_variants": {
+      "100": "#333333",
+      "200": "#666666",
+      "300": "#999999",
+      "400": "#cccccc",
+      "500": "#ffffff",
+      "600": "#ffffff",
+      "700": "#ffffff",
+      "800": "#ffffff",
+      "900": "#ffffff"
     },
-    "theme_config": {
-        "enable_dynamic_themes": true,
-        "auto_generate_variants": true,
-        "css_variable_prefix": "--brand"
+    "aero_variants": {
+      "100": "#07262e",
+      "200": "#0e4c5c",
+      "300": "#15728a",
+      "400": "#1d99b8",
+      "500": "#2bbade",
+      "600": "#56c8e5",
+      "700": "#80d6eb",
+      "800": "#aae3f2",
+      "900": "#d5f1f8"
     },
-    "platform": {
-        "name": "SMART TRADERS Bot",
-        "primary_color": "secondary",
-        "hub_url": "/bot"
+    "zaffre_variants": {
+      "100": "#040525",
+      "200": "#080a4a",
+      "300": "#0c0f6f",
+      "400": "#101494",
+      "500": "#1319ba",
+      "600": "#2128e8",
+      "700": "#595eee",
+      "800": "#9094f3",
+      "900": "#c8c9f9"
     },
-    "legal_entities": {
-        "fx": "Deriv (FX) Ltd",
-        "malta": "Deriv (Europe) Limited",
-        "maltainvest": "Deriv Investments (Europe) Limited",
-        "mx": "Deriv (MX) Ltd",
-        "samoa": "Deriv Capital International Ltd",
-        "svg": "Deriv (SVG) LLC",
-        "v": "Deriv (V) Ltd"
+    "pigment_green_variants": {
+      "100": "#04220b",
+      "200": "#084417",
+      "300": "#0b6622",
+      "400": "#0f882d",
+      "500": "#13ab39",
+      "600": "#19e44c",
+      "700": "#51ec78",
+      "800": "#8bf2a5",
+      "900": "#c5f9d2"
     },
-    "platforms": {
-        "trader": {
-            "name": "Deriv Trader",
-            "icon": "IcRebrandingDerivTrader"
-        },
-        "dbot": {
-            "name": "SMART TRADERS Bot",
-            "icon": "IcRebrandingDerivBot"
-        },
-        "mt5": {
-            "name": "Deriv MT5",
-            "icon": "IcRebrandingDmt5"
-        },
-        "ctrader": {
-            "name": "Deriv cTrader",
-            "icon": "IcRebrandingCtrader"
-        },
-        "dxtrade": {
-            "name": "Deriv X",
-            "icon": "IcRebrandingDxtrade"
-        },
-        "smarttrader": {
-            "name": "SmartTrader",
-            "icon": "IcRebrandingSmarttrader"
-        },
-        "bbot": {
-            "name": "Binary Bot",
-            "icon": "IcRebrandingBinaryBot"
-        },
-        "go": {
-            "name": "Deriv GO",
-            "icon": "IcRebrandingDerivGo"
-        }
+    "citrine_variants": {
+      "100": "#2b2805",
+      "200": "#56510a",
+      "300": "#81790f",
+      "400": "#aca214",
+      "500": "#d6ca19",
+      "600": "#e8dd3d",
+      "700": "#eee56e",
+      "800": "#f4ee9e",
+      "900": "#f9f6cf"
     },
-    "platforms_appstore": {
-        "trader": {
-            "name": "Deriv Trader",
-            "icon": "DTrader",
-            "availability": "All"
-        },
-        "dbot": {
-            "name": "Botblitz Bot",
-            "icon": "DBot",
-            "availability": "Non-EU"
-        },
-        "smarttrader": {
-            "name": "SmartTrader",
-            "icon": "SmartTrader",
-            "availability": "Non-EU"
-        },
-        "bbot": {
-            "name": "Binary Bot",
-            "icon": "BinaryBot",
-            "availability": "Non-EU"
-        },
-        "go": {
-            "name": "Deriv GO",
-            "icon": "DerivGo",
-            "availability": "Non-EU"
-        },
-        "ctrader": {
-            "name": "",
-            "icon": "",
-            "availability": ""
-        }
+    "imperial_red_variants": {
+      "100": "#400004",
+      "200": "#810009",
+      "300": "#c1000d",
+      "400": "#ff0213",
+      "500": "#ff444f",
+      "600": "#ff6872",
+      "700": "#ff8e95",
+      "800": "#ffb4b9",
+      "900": "#ffd9dc"
     }
+  },
+  "color_variants": {
+    "light_variants": [
+      100,
+      200,
+      300,
+      400,
+      500
+    ],
+    "dark_variants": [
+      600,
+      700,
+      800,
+      900
+    ],
+    "opacity_variants": [
+      10,
+      20,
+      30,
+      40,
+      50,
+      60,
+      70,
+      80,
+      90
+    ]
+  },
+  "theme_config": {
+    "enable_dynamic_themes": true,
+    "auto_generate_variants": true,
+    "css_variable_prefix": "--brand"
+  },
+  "platform": {
+    "name": "Smart Traders Premium Bot",
+    "primary_color": "secondary",
+    "hub_url": "/bot"
+  },
+  "legal_entities": {
+    "fx": "Deriv (FX) Ltd",
+    "malta": "Deriv (Europe) Limited",
+    "maltainvest": "Deriv Investments (Europe) Limited",
+    "mx": "Deriv (MX) Ltd",
+    "samoa": "Deriv Capital International Ltd",
+    "svg": "Deriv (SVG) LLC",
+    "v": "Deriv (V) Ltd"
+  },
+  "platforms": {
+    "trader": {
+      "name": "Deriv Trader",
+      "icon": "IcRebrandingDerivTrader"
+    },
+    "dbot": {
+      "name": "Smart Traders Premium Bot",
+      "icon": "IcRebrandingDerivBot"
+    },
+    "mt5": {
+      "name": "Deriv MT5",
+      "icon": "IcRebrandingDmt5"
+    },
+    "ctrader": {
+      "name": "Deriv cTrader",
+      "icon": "IcRebrandingCtrader"
+    },
+    "dxtrade": {
+      "name": "Deriv X",
+      "icon": "IcRebrandingDxtrade"
+    },
+    "smarttrader": {
+      "name": "SmartTrader",
+      "icon": "IcRebrandingSmarttrader"
+    },
+    "bbot": {
+      "name": "Binary Bot",
+      "icon": "IcRebrandingBinaryBot"
+    },
+    "go": {
+      "name": "Deriv GO",
+      "icon": "IcRebrandingDerivGo"
+    }
+  },
+  "platforms_appstore": {
+    "trader": {
+      "name": "Deriv Trader",
+      "icon": "DTrader",
+      "availability": "All"
+    },
+    "dbot": {
+      "name": "Botblitz Bot",
+      "icon": "DBot",
+      "availability": "Non-EU"
+    },
+    "smarttrader": {
+      "name": "SmartTrader",
+      "icon": "SmartTrader",
+      "availability": "Non-EU"
+    },
+    "bbot": {
+      "name": "Binary Bot",
+      "icon": "BinaryBot",
+      "availability": "Non-EU"
+    },
+    "go": {
+      "name": "Deriv GO",
+      "icon": "DerivGo",
+      "availability": "Non-EU"
+    },
+    "ctrader": {
+      "name": "",
+      "icon": "",
+      "availability": ""
+    }
+  }
 }

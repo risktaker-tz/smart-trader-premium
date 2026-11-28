@@ -50,65 +50,52 @@ export type FreshMatchesLiveTick = {
     tick: NonNullable<MatchesLiveTickMessage['tick']>;
 };
 
-// The EXACT 24-tool selector order (presentation-only — every entry
-// keeps its existing value/identity, routes, state keys and features).
+// Smart Traders Premium — owner-approved tool whitelist (blueprint §3.3):
+// exactly six Trading Lab tools. Every other source tool is excluded from the
+// selector; persisted state that references an excluded value fails closed to
+// the first approved tool (see the sanitize helper below).
 export const TRADING_LAB_CONTRACT_TYPE_OPTIONS = [
     { value: 'over_under', label: 'Over/Under' },
-    // Advanced Over & Under Pro — position 2 of the exact 24-tool order.
-    { value: 'advanced_over_under_pro', label: 'Advanced Over & Under Pro' },
-    // Over & Under Automation — a lab-side automation over the existing
-    // DIGITOVER / DIGITUNDER purchase paths (never a new broker contract
-    // code).
-    { value: 'over_under_automation', label: 'Over & Under Automation' },
-    // Signal Seeker — a lab-side rotation + four-state sequencer over
-    // the EXISTING DIGITOVER / DIGITUNDER purchase paths (strategy-fixed
-    // barriers: Over 1, Under 6, Over 2 — never a new broker contract
-    // code). Display-only rename (dual-series spec §1): the visible tool
-    // name is "Signal Seeker Auto"; the `signal_seeker` value, its
-    // persistence keys, saved settings and history are untouched.
-    { value: 'signal_seeker', label: 'Signal Seeker Auto' },
     { value: 'even_odd', label: 'Even/Odd' },
-    { value: 'matches_differs', label: 'Matches/Differs' },
-    { value: 'matches_tool', label: 'Matches Tool' },
-    { value: 'differs_tool', label: 'Differs Tool' },
     { value: 'rise_fall', label: 'Rise/Fall' },
-    // Rise/Fall Boom and Crash Indices — directly below Rise/Fall, above the Rise and Fall Tool.
+    // Rise/Fall Boom and Crash Indices.
     { value: 'rise_fall_boom_crash', label: 'Rise/Fall Boom and Crash Indices' },
-    { value: 'rise_fall_tool', label: 'Rise and Fall Tool' },
-    { value: 'only_ups_downs', label: 'Only Ups/Downs' },
     { value: 'high_low_tick', label: 'High/Low Tick' },
-    // New contract families — independent cards with their own execution
-    // state and contract-specific parameters (see deriv-contract-catalog.ts).
-    { value: 'in_out_contracts', label: 'In/Out (Ends Out/Goes Out)' },
-    { value: 'between_contracts', label: 'Ends Between/Stays Between' },
-    { value: 'touch_no_touch', label: 'Touch/No Touch' },
-    { value: 'reset_call_put', label: 'Reset Call/Put' },
-    // Accumulators — independent card family (see deriv-contract-catalog.ts
-    // for the verified ACCU rules).
-    { value: 'accumulators', label: 'Accumulators' },
-    { value: 'multipliers', label: 'Multipliers' },
-    { value: 'turbo_options', label: 'Turbo Options' },
-    { value: 'asian_options', label: 'Asian Options' },
-    { value: 'vanilla_options', label: 'Vanilla Options' },
-    // Hybrid Automation — a lab-side least-digit DIGITDIFF scanner with
-    // DIGITOVER / DIGITUNDER streak-breakout recovery over the EXISTING
-    // digit contract paths (never a new broker contract code).
-    { value: 'hybrid_automation', label: 'Hybrid Automation' },
-    // Digit Trading Automation — a lab-side sequential execution engine
-    // (customizable Matches/Differs/Over/Under sequence + dedicated
-    // Rise/Fall & Even/Odd comeback recovery) over the EXISTING contract
-    // purchase paths (never a new broker contract code).
-    { value: 'digit_trading_automation', label: 'Digit Trading Automation' },
-    // Digit Trading Automation V2 — the independently configurable Hybrid
-    // strategy tool (least-digit Differs with A/B/C equality patterns +
-    // editable Over/Under streak-breakout recovery + strict market
-    // rotation) directly below Digit Trading Automation and above the
-    // Strategy Builder (V2 master spec §3). Purchases the EXISTING
-    // DIGITDIFF / DIGITOVER / DIGITUNDER contracts (never a new code);
-    // V1, Hybrid Automation and every other tool are untouched.
     { value: 'digit_trading_automation_v2', label: 'Digit Trading Automation V2' },
-    { value: 'strategy_builder', label: 'Strategy Builder' },
 ] as const;
+
+// Values removed from Premium (fail-closed fallback target = first approved tool).
+export const EXCLUDED_TRADING_LAB_TOOLS = [
+    'advanced_over_under_pro',
+    'over_under_automation',
+    'signal_seeker',
+    'matches_differs',
+    'matches_tool',
+    'differs_tool',
+    'rise_fall_tool',
+    'only_ups_downs',
+    'in_out_contracts',
+    'between_contracts',
+    'touch_no_touch',
+    'reset_call_put',
+    'accumulators',
+    'multipliers',
+    'turbo_options',
+    'asian_options',
+    'vanilla_options',
+    'hybrid_automation',
+    'digit_trading_automation',
+    'strategy_builder',
+] as const;
+
+// Sanitizes persisted tool selections: any excluded or unknown value resolves
+// to the first approved tool so stale local storage can never resurrect an
+// excluded tool in Premium.
+export const sanitizeTradingLabTool = (value: string | null | undefined): string => {
+    const approved = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value as string);
+    if (value && approved.includes(value)) return value;
+    return approved[0];
+};
 
 export const MATCHES_RANK_OPTIONS: Array<{ value: MatchesRank; label: string }> = [
     ...Array.from({ length: 10 }, (_, index) => ({

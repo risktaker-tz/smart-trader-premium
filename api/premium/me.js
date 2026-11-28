@@ -1,0 +1,93 @@
+const {
+    consumeRateLimit,
+    getProfile,
+    getUserFromRequest,
+    prepareCors,
+    readJsonBody,
+    sendJson,
+    serviceClient,
+} = require('./_prem');
+
+module.exports = async (req, res) => {
+    prepareCors(req, res);
+    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method !== 'GET') return sendJson(req, res, 405, { error: 'Method not allowed' });
+
+    if (!consumeRateLimit('premium:me', 120, 60000)) {
+        return sendJson(req, res, 429, { error: 'Too many requests' });
+    }
+
+    try {
+        const user = await getUserFromRequest(req);
+        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        const supabase = serviceClient();
+        const profile = await getProfile(supabase, user.id);
+        if (!profile) return sendJson(req, res, 404, { error: 'Profile not found' });
+
+        const emailConfirmed = Boolean(user.email_confirmed_at || user.confirmed_at);
+
+        const [{ data: subscription }, { data: permission }, { data: claims }, { data: redemptions }] =
+            await Promise.all([
+                supabase
+                    .from('subscriptions')
+                    .select('id,plan_name,starts_at,expires_at,status,source,granted_by')
+                    .eq('user_id', user.id)
+                    .order('created_at', { ascending: false })
+                    .limit(5),
+                supabase
+                    .from('trading_permissions')
+                    .select('enabled,updated_by,reason,updated_at,revocation_epoch')
+                    .eq('user_id', user.id)
+                    .maybeSingle(),
+                supabase
+                    .from('payment_claims')
+                    .select('id,method,reference,status,claimed_at,reviewed_at,reject_reason')
+                    .eq('user_id', user.id)
+                    .order('claimed_at', { ascending: false })
+                    .limit(5),
+                supabase
+                    .from('code_redemptions')
+                    .select('id,redeemed_at')
+                    .eq('user_id', user.id)
+                    .limit(1),
+            ]);
+
+        const nowIso = new Date().toISOString();
+        const activeSub = (subscription || []).find(
+            s => s.status === 'active' && s.starts_at <= nowIso && s.expires_at > nowIso
+        );
+        const hasActive = Boolean(activeSub) && profile.status === 'approved';
+
+        // Update last-seen (non-fatal).
+        supabase.from('profiles')
+            .update({ last_login_at: nowIso })
+            .eq('id', user.id)
+            .then(() => {}, () => {});
+
+        return sendJson(req, res, 200, {
+            profile: {
+                id: profile.id,
+                email: profile.email,
+                display_name: profile.display_name,
+                status: profile.status,
+                rejection_reason: profile.rejection_reason,
+                created_at: profile.created_at,
+            },
+            email_confirmed: emailConfirmed,
+            subscription: activeSub || (subscription || [])[0] || null,
+            subscription_history: subscription || [],
+            trading: {
+                enabled: hasActive && permission?.enabled === true,
+                permission: permission
+                    ? { enabled: permission.enabled, updated_at: permission.updated_at }
+                    : null,
+            },
+            payment_claims: claims || [],
+            code_redeemed: (redemptions || []).length > 0,
+            access: hasActive ? 'granted' : 'restricted',
+            server_time: nowIso,
+        });
+    } catch (error) {
+        return sendJson(req, res, 500, { error: error.message || 'Internal error' });
+    }
+};

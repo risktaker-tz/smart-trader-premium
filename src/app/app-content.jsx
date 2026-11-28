@@ -22,9 +22,18 @@ import BlocklyLoading from '../components/blockly-loading';
 import BotStopped from '../components/bot-stopped';
 import BotBuilder from '../pages/bot-builder';
 import Main from '../pages/main';
+import { usePremiumAccess } from '../components/premium/premium-context';
 import './app.scss';
 import 'react-toastify/dist/ReactToastify.css';
 import '../components/bot-notification/bot-notification.scss';
+
+// The Bot Builder workspace is premium-gated: it renders only for members with
+// approved access (the gate mirrors the server-side entitlement check).
+const PremiumBotBuilderMount = () => {
+    const { state } = usePremiumAccess();
+    if (state !== 'approved') return null;
+    return <BotBuilder />;
+};
 
 const AppContent = observer(() => {
     const [is_api_initialized, setIsApiInitialized] = React.useState(false);
@@ -196,7 +205,7 @@ const AppContent = observer(() => {
                 <div className='bot-dashboard bot' data-testid='dt_bot_dashboard'>
                     <Audio />
                     <Main />
-                    <BotBuilder />
+                    <PremiumBotBuilderMount />
                     <BotStopped />
                     <TransactionDetailsModal />
                     <ToastContainer limit={3} draggable={false} />

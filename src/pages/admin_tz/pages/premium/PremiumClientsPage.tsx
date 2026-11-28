@@ -1,0 +1,360 @@
+import { useCallback, useEffect, useState } from 'react';
+import { BadgeCheck, RefreshCw, ShieldOff, XCircle } from 'lucide-react';
+import { useTranslations } from '@deriv-com/translations';
+import { premiumAdminAction } from '@/utils/premium/api';
+import '@/components/premium/premium.scss';
+
+type TClient = {
+    id: string;
+    email: string;
+    display_name: string | null;
+    status: string;
+    rejection_reason: string | null;
+    created_at: string;
+    approved_at: string | null;
+    last_login_at: string | null;
+    trading_permissions: { enabled: boolean; updated_at: string } | null;
+    subscriptions: Array<{ plan_name: string; expires_at: string; status: string; starts_at: string }>;
+};
+
+type TClientDetail = {
+    profile: TClient;
+    trading_permission: { enabled: boolean; revocation_epoch: number; reason: string | null; updated_by: string | null; updated_at: string } | null;
+    subscriptions: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string; source: string }>;
+    payment_claims: Array<{ id: string; method: string; reference: string | null; note: string | null; status: string; claimed_at: string; reviewed_at: string | null; reviewed_by: string | null; reject_reason: string | null }>;
+    sessions: Array<{ id: string; status: string; mode: string; symbol: string; trade_count: number; cumulative_pl: number }>;
+    journal_summary: { trades: number; net_pl: number };
+};
+
+const statusChip = (status: string) => {
+    if (status === 'approved') return 'premium-chip--approved';
+    if (status === 'pending_approval') return 'premium-chip--pending';
+    return 'premium-chip--rejected';
+};
+
+const PremiumClientsPage = () => {
+    const { localize } = useTranslations();
+    const [clients, setClients] = useState<TClient[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [search, setSearch] = useState('');
+    const [statusFilter, setStatusFilter] = useState('');
+    const [page, setPage] = useState(1);
+    const [total, setTotal] = useState(0);
+    const [selected, setSelected] = useState<TClientDetail | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [notice, setNotice] = useState('');
+    const pageSize = 25;
+
+    const load = useCallback(async () => {
+        setLoading(true);
+        setError('');
+        try {
+            const response = await premiumAdminAction<{ clients: TClient[]; total: number }>('clients', {
+                search,
+                status: statusFilter,
+                page,
+                page_size: pageSize,
+            });
+            if (!response.ok) throw new Error(response.error || 'Failed to load clients');
+            setClients(response.data?.clients || []);
+            setTotal(response.data?.total || 0);
+        } catch (err) {
+            setError((err as Error)?.message || 'Failed to load clients');
+        } finally {
+            setLoading(false);
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [search, statusFilter, page]);
+
+    useEffect(() => {
+        load();
+    }, [load]);
+
+    const openDetail = async (userId: string) => {
+        const response = await premiumAdminAction<TClientDetail>('client_detail', { user_id: userId });
+        if (response.ok) setSelected(response.data);
+    };
+
+    const act = async (fn: () => Promise<{ ok: boolean; error?: string; data: unknown }>, successMessage: string) => {
+        setBusy(true);
+        setNotice('');
+        setError('');
+        try {
+            const response = await fn();
+            if (!response.ok) throw new Error(response.error || 'Action failed');
+            setNotice(successMessage);
+            await load();
+            if (selected?.profile?.id) await openDetail(selected.profile.id);
+        } catch (err) {
+            setError((err as Error)?.message || 'Action failed');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const pages = Math.max(1, Math.ceil(total / pageSize));
+
+    return (
+        <div className='premium-page'>
+            <div className='premium-page__header'>
+                <div>
+                    <h2>{localize('Clients')}</h2>
+                    <p className='premium-page__hint'>
+                        {localize('Directory with onboarding state, subscription and independent trading permission.')}
+                    </p>
+                </div>
+                <button className='premium-btn premium-btn--ghost' onClick={load} disabled={busy}>
+                    <RefreshCw size={14} /> {localize('Refresh')}
+                </button>
+            </div>
+            {notice && <div className='premium-alert premium-alert--info'>{notice}</div>}
+            {error && <div className='premium-alert premium-alert--error'>{error}</div>}
+            <div className='premium-filters'>
+                <input placeholder={localize('Search email')} value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} />
+                <select value={statusFilter} onChange={e => { setPage(1); setStatusFilter(e.target.value); }}>
+                    <option value=''>{localize('All statuses')}</option>
+                    <option value='pending_approval'>{localize('Pending approval')}</option>
+                    <option value='approved'>{localize('Approved')}</option>
+                    <option value='rejected'>{localize('Rejected')}</option>
+                    <option value='suspended'>{localize('Suspended')}</option>
+                </select>
+            </div>
+            <div className='premium-table-wrap'>
+                <table className='premium-table'>
+                    <thead>
+                        <tr>
+                            <th>Email</th>
+                            <th>Status</th>
+                            <th>Trading</th>
+                            <th>Subscription</th>
+                            <th>Expires</th>
+                            <th>Joined</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {loading && (
+                            <tr><td colSpan={7}>Loading…</td></tr>
+                        )}
+                        {!loading && clients.length === 0 && (
+                            <tr><td colSpan={7}>No clients found.</td></tr>
+                        )}
+                        {!loading &&
+                            clients.map(client => {
+                                const activeSub = client.subscriptions?.find(s => s.status === 'active');
+                                return (
+                                    <tr key={client.id}>
+                                        <td>{client.email}</td>
+                                        <td>
+                                            <span className={`premium-chip ${statusChip(client.status)}`}>{client.status}</span>
+                                        </td>
+                                        <td>
+                                            <span className={`premium-chip ${client.trading_permissions?.enabled ? 'premium-chip--trading-on' : 'premium-chip--trading-off'}`}>
+                                                {client.trading_permissions?.enabled ? 'ENABLED' : 'OFF'}
+                                            </span>
+                                        </td>
+                                        <td>{activeSub ? activeSub.plan_name : '—'}</td>
+                                        <td>{activeSub ? new Date(activeSub.expires_at).toLocaleDateString() : '—'}</td>
+                                        <td>{new Date(client.created_at).toLocaleDateString()}</td>
+                                        <td>
+                                            <button className='premium-btn premium-btn--ghost' onClick={() => openDetail(client.id)}>
+                                                {localize('Inspect')}
+                                            </button>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                    </tbody>
+                </table>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginTop: 10, alignItems: 'center' }}>
+                <button className='premium-btn premium-btn--ghost' disabled={page <= 1} onClick={() => setPage(p => p - 1)}>←</button>
+                <span className='premium-page__hint'>Page {page}/{pages}</span>
+                <button className='premium-btn premium-btn--ghost' disabled={page >= pages} onClick={() => setPage(p => p + 1)}>→</button>
+            </div>
+
+            {selected && (
+                <div className='premium-card' style={{ maxWidth: '100%', marginTop: 18 }}>
+                    <div className='premium-card__brand'>
+                        <span className='premium-brand-mark'>{(selected.profile.email || '?')[0].toUpperCase()}</span>
+                        <div>
+                            <h3 className='premium-card__title'>{selected.profile.email}</h3>
+                            <p className='premium-card__subtitle'>
+                                {selected.profile.status} · joined {new Date(selected.profile.created_at).toLocaleDateString()}
+                                {selected.trading_permission
+                                    ? ` · trading ${selected.trading_permission.enabled ? 'ENABLED' : 'OFF'} (epoch ${selected.trading_permission.revocation_epoch})`
+                                    : ''}
+                            </p>
+                        </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+                        <button
+                            className='premium-btn premium-btn--primary'
+                            disabled={busy}
+                            onClick={() =>
+                                act(
+                                    () => premiumAdminAction('approve_user', { user_id: selected.profile.id }),
+                                    'Access approved (trading remains OFF until separately enabled).'
+                                )
+                            }
+                        >
+                            <BadgeCheck size={14} /> {localize('Approve access')}
+                        </button>
+                        <button
+                            className='premium-btn premium-btn--ghost'
+                            disabled={busy}
+                            onClick={() =>
+                                act(
+                                    () => premiumAdminAction('set_status', { user_id: selected.profile.id, status: 'rejected', reason: 'Rejected by admin' }),
+                                    'Application rejected.'
+                                )
+                            }
+                        >
+                            <XCircle size={14} /> {localize('Reject')}
+                        </button>
+                        <button
+                            className='premium-btn premium-btn--ghost'
+                            disabled={busy}
+                            onClick={() =>
+                                act(
+                                    () => premiumAdminAction('set_status', { user_id: selected.profile.id, status: 'suspended', reason: 'Suspended by admin' }),
+                                    'Account suspended and subscription revoked.'
+                                )
+                            }
+                        >
+                            <ShieldOff size={14} /> {localize('Suspend')}
+                        </button>
+                        <button
+                            className={`premium-btn ${selected.trading_permission?.enabled ? 'premium-btn--primary' : 'premium-btn--secondary'}`}
+                            disabled={busy}
+                            onClick={() =>
+                                act(
+                                    () =>
+                                        premiumAdminAction('set_trading', {
+                                            user_id: selected.profile.id,
+                                            enabled: !selected.trading_permission?.enabled,
+                                            reason: selected.trading_permission?.enabled ? 'Trading disabled by admin' : 'Trading enabled by admin',
+                                        }),
+                                    selected.trading_permission?.enabled ? 'Trading disabled — new purchases rejected immediately.' : 'Trading enabled.'
+                                )
+                            }
+                        >
+                            {selected.trading_permission?.enabled ? localize('Disable trading') : localize('Enable trading')}
+                        </button>
+                    </div>
+
+                    <section className='premium-section'>
+                        <h3>{localize('Payment claims')}</h3>
+                        {(selected.payment_claims || []).length === 0 && <p className='premium-page__hint'>No claims submitted.</p>}
+                        {(selected.payment_claims || []).map(claim => (
+                            <div key={claim.id} className='premium-alert premium-alert--info' style={{ alignItems: 'center' }}>
+                                <div style={{ flex: 1 }}>
+                                    <strong>{claim.method}</strong> · {claim.reference || localize('no reference')} · {claim.status}
+                                    {claim.note ? <div className='premium-page__hint'>{claim.note}</div> : null}
+                                </div>
+                                {claim.status === 'submitted' && (
+                                    <>
+                                        <button
+                                            className='premium-btn premium-btn--secondary'
+                                            disabled={busy}
+                                            onClick={() =>
+                                                act(
+                                                    () => premiumAdminAction('review_claim', { claim_id: claim.id, outcome: 'verified' }),
+                                                    'Payment marked verified (independent evidence required before issuing a code).'
+                                                )
+                                            }
+                                        >
+                                            {localize('Verify')}
+                                        </button>
+                                        <button
+                                            className='premium-btn premium-btn--ghost'
+                                            disabled={busy}
+                                            onClick={() =>
+                                                act(
+                                                    () => premiumAdminAction('review_claim', { claim_id: claim.id, outcome: 'rejected', reason: 'Rejected by admin' }),
+                                                    'Payment claim rejected.'
+                                                )
+                                            }
+                                        >
+                                            {localize('Reject')}
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        ))}
+                    </section>
+
+                    <section className='premium-section'>
+                        <h3>{localize('Subscriptions')}</h3>
+                        {(selected.subscriptions || []).map(sub => (
+                            <div key={sub.id} className='premium-alert premium-alert--info' style={{ alignItems: 'center' }}>
+                                <div style={{ flex: 1 }}>
+                                    <strong>{sub.plan_name}</strong> · {sub.status} · {new Date(sub.starts_at).toLocaleDateString()} →{' '}
+                                    {new Date(sub.expires_at).toLocaleDateString()} ({sub.source})
+                                </div>
+                                {['active', 'expired'].includes(sub.status) && (
+                                    <>
+                                        <button
+                                            className='premium-btn premium-btn--ghost'
+                                            disabled={busy}
+                                            onClick={() =>
+                                                act(
+                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'week', count: 1, reason: '1-week extension' }),
+                                                    'Extended by 1 week.'
+                                                )
+                                            }
+                                        >
+                                            +1 {localize('week')}
+                                        </button>
+                                        <button
+                                            className='premium-btn premium-btn--ghost'
+                                            disabled={busy}
+                                            onClick={() =>
+                                                act(
+                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'month', count: 1, reason: '1-month extension' }),
+                                                    'Extended by 1 month.'
+                                                )
+                                            }
+                                        >
+                                            +1 {localize('month')}
+                                        </button>
+                                        <button
+                                            className='premium-btn premium-btn--ghost'
+                                            disabled={busy}
+                                            onClick={() =>
+                                                act(
+                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'year', count: 1, reason: '1-year extension' }),
+                                                    'Extended by 1 year.'
+                                                )
+                                            }
+                                        >
+                                            +1 {localize('year')}
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                        ))}
+                    </section>
+
+                    <section className='premium-section'>
+                        <h3>{localize('Bots & trades')}</h3>
+                        <p className='premium-page__hint'>
+                            {selected.sessions?.length || 0} sessions · {selected.journal_summary?.trades || 0} journal trades · net P/L{' '}
+                            {selected.journal_summary?.net_pl?.toFixed(2) ?? '0.00'}
+                        </p>
+                    </section>
+
+                    <div className='premium-card__actions'>
+                        <button className='premium-btn premium-btn--ghost' onClick={() => setSelected(null)}>
+                            {localize('Close inspector')}
+                        </button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default PremiumClientsPage;

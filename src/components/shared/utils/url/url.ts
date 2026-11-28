@@ -119,7 +119,13 @@ export const websiteUrl = () => `${location.protocol}//${location.hostname}/`;
 export const getUrlBase = (path = '') => {
     const l = window.location;
 
-    if (!/^\/(br_)/.test(l.pathname)) return path;
+    // Smart Traders Premium: the app lives under a fixed base path
+    // (PREMIUM_BASE_PATH, default /premium) — root-absolute asset URLs must be
+    // prefixed or they would resolve against the site root.
+    const base_path = (process.env.PREMIUM_BASE_PATH || '/premium').replace(/\/$/, '');
+    const with_base = path.startsWith('/') ? `${base_path}${path}` : `${base_path}/${path}`;
+
+    if (!/^\/(br_)/.test(l.pathname)) return with_base;
 
     return `/${l.pathname.split('/')[1]}${/^\//.test(path) ? path : `/${path}`}`;
 };

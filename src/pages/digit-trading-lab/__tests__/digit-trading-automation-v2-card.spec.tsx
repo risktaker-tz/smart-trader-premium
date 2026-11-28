@@ -39,19 +39,22 @@ afterEach(() => {
     localStorage.clear();
 });
 
-describe('Digit Trading Automation V2 registration (UI-01)', () => {
-    it('sits IMMEDIATELY below Digit Trading Automation and above Strategy Builder; no other tool removed or reordered', () => {
+describe('Digit Trading Automation V2 registration (UI-01) — Premium whitelist', () => {
+    it('is registered in the pruned Premium registry; excluded tools are absent', () => {
         const values = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value);
         const v2Index = values.indexOf('digit_trading_automation_v2');
         expect(v2Index).toBeGreaterThan(-1);
-        expect(values[v2Index - 1]).toBe('digit_trading_automation');
-        expect(values[v2Index + 1]).toBe('strategy_builder');
-        // The tool count grew by exactly one; every other entry kept its
-        // identity and relative order.
-        expect(values.length).toBe(26);
+        // Premium whitelist: exactly six approved tools, V2 among them.
+        expect(values).toEqual([
+            'over_under',
+            'even_odd',
+            'rise_fall',
+            'rise_fall_boom_crash',
+            'high_low_tick',
+            'digit_trading_automation_v2',
+        ]);
+        expect(values[v2Index]).toBe('digit_trading_automation_v2');
         expect(new Set(values).size).toBe(values.length);
-        expect(values.filter(value => value === 'digit_trading_automation')).toHaveLength(1);
-        expect(values[values.length - 1]).toBe('strategy_builder');
     });
 
     it('registers its card layout in the shared registry with the mandated card set', () => {

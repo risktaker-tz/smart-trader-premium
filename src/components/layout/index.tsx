@@ -14,6 +14,8 @@ import AppHeader from './header';
 import Body from './main-body';
 import LandingPage from '@/pages/landing/landing-page';
 import BubbleLabOverlay from '@/components/bubble-lab/BubbleLabOverlay';
+import { PremiumProvider } from '@/components/premium/premium-context';
+import PremiumGate from '@/components/premium/premium-gate';
 import './layout.scss';
 
 const Layout = observer(() => {
@@ -25,8 +27,8 @@ const Layout = observer(() => {
     const client = store?.client;
     
     const pathname = window.location.pathname;
-    const isCallbackPage = pathname === '/callback';
-    const isAdminPage = pathname.startsWith('/admin_tz');
+    const isCallbackPage = pathname === '/callback' || pathname === `${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`;
+    const isAdminPage = pathname.startsWith('/admin_tz') || pathname.startsWith('/adminTZ');
 
     const isLoggedInCookie = Cookies.get('logged_state') === 'true';
     const isEndpointPage = pathname.includes('endpoint');
@@ -180,16 +182,23 @@ const Layout = observer(() => {
     }
 
     return (
-        <div className={clsx('layout', 'mobile-viewport-fix', { responsive: isDesktop })}>
-            {!isCallbackPage && !isAdminPage && <AppHeader isAuthenticating={isAuthenticating || !isInitialAuthCheckComplete} />}
-            <Body>
-                <Outlet />
-            </Body>
-            {!isCallbackPage && !isAdminPage && isDesktop && <Footer />}
-            {/* Bubble Lab floating assistant — renders only when enabled AND the
-                Trading Lab bridge is registered (supported context). */}
-            <BubbleLabOverlay />
-        </div>
+        <PremiumProvider>
+            <div className={clsx('layout', 'mobile-viewport-fix', { responsive: isDesktop })}>
+                {!isCallbackPage && !isAdminPage && <AppHeader isAuthenticating={isAuthenticating || !isInitialAuthCheckComplete} />}
+                <Body>
+                    {/* Premium membership gate: unverified / pending / suspended
+                        members see the access workflow instead of the trading app.
+                        OAuth callback, admin and public content bypass the gate. */}
+                    <PremiumGate>
+                        <Outlet />
+                    </PremiumGate>
+                </Body>
+                {!isCallbackPage && !isAdminPage && isDesktop && <Footer />}
+                {/* Bubble Lab floating assistant — renders only when enabled AND the
+                    Trading Lab bridge is registered (supported context). */}
+                <BubbleLabOverlay />
+            </div>
+        </PremiumProvider>
     );
 });
 

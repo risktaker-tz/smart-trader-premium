@@ -5,6 +5,12 @@ import { pluginBasicSsl } from '@rsbuild/plugin-basic-ssl';
 
 const path = require('path');
 
+// Smart Traders Premium serves the app under a fixed base path
+// (https://dsmarttraders.com/premium). Set via PREMIUM_BASE_PATH; defaults to
+// /premium so every environment (staging, production, vercel.app) uses the
+// same asset URLs and OAuth redirect shape.
+const PREMIUM_BASE_PATH = process.env.PREMIUM_BASE_PATH || '/premium';
+
 export default defineConfig({
     plugins: [
         pluginSass({
@@ -39,6 +45,7 @@ export default defineConfig({
                 // segments and 404s on every page load (audit ERR-005). Defaults match
                 // the upstream Deriv Bot translation hosting (verified HTTP 200):
                 // https://translations.deriv.com/derivatives-bot/production/translations/en.json
+                PREMIUM_BASE_PATH: JSON.stringify(PREMIUM_BASE_PATH),
                 R2_PROJECT_NAME: JSON.stringify(process.env.R2_PROJECT_NAME || 'derivatives-bot'),
                 CROWDIN_BRANCH_NAME: JSON.stringify(process.env.CROWDIN_BRANCH_NAME || 'production'),
             },
@@ -58,6 +65,7 @@ export default defineConfig({
     },
     output: {
         sourceMap: false,
+        assetPrefix: `${PREMIUM_BASE_PATH}/`,
         copy: [
             {
                 from: 'node_modules/@deriv-com/derivatives-charts/dist/*',
@@ -103,6 +111,9 @@ export default defineConfig({
     },
     html: {
         template: './index.html',
+        templateParameters: {
+            PREMIUM_BASE: PREMIUM_BASE_PATH,
+        },
     },
     server: {
         port: 8443,

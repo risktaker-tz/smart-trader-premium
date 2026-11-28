@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { CreditCard, FlaskConical, Radar, Trophy } from 'lucide-react';
+import { Activity, BookOpenCheck, FlaskConical } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -35,10 +35,7 @@ import {
 } from '@/utils/trade-type-modal-handler';
 import {
     LabelPairedChartLineCaptionRegularIcon,
-    LabelPairedChartMixedCaptionRegularIcon,
     LabelPairedChartTradingviewMdRegularIcon,
-    LabelPairedCircleStarCaptionRegularIcon,
-    LabelPairedCopySmRegularIcon,
     LabelPairedObjectsColumnCaptionRegularIcon,
     LabelPairedPuzzlePieceTwoCaptionBoldIcon,
 } from '@deriv/quill-icons/LabelPaired';
@@ -53,17 +50,24 @@ import Home from '../home';
 import { RENDERED_TAB_ORDER } from './navigation-tabs';
 import './main.scss';
 
-const Analysis = lazy(() => import('../analysis'));
-const AnalysisTool = lazy(() => import('../analysis-tool'));
 const TradingView = lazy(() => import('../trading-view'));
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
-const SmartTraderPro = lazy(() => import('../smart-trader-pro'));
-const FreeBots = lazy(() => import('../free-bots'));
-const CopyTrading = lazy(() => import('../copy-trading'));
-const Competition = lazy(() => import('../competition'));
-const Payments = lazy(() => import('../payments/payments'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
-const AutoPatternDetector = lazy(() => import('../auto-pattern-detector'));
+const TradingJournalPage = lazy(() => import('../trading-journal'));
+const ActiveTradesPage = lazy(() => import('../active-trades'));
+
+// Smart Traders Premium — owner-approved tabs only (blueprint §3.1). Requests
+// for excluded modules fail closed to Home; their components are not imported.
+const EXCLUDED_DBOT_TABS = [
+    DBOT_TABS.SMART_TRADER_PRO,
+    DBOT_TABS.ANALYSIS_TOOL,
+    DBOT_TABS.COPY_TRADING,
+    DBOT_TABS.FREE_BOTS,
+    DBOT_TABS.AUTO_PATTERN_DETECTOR,
+    DBOT_TABS.ANALYSIS,
+    DBOT_TABS.COMPETITIONS,
+    DBOT_TABS.PAYMENTS,
+];
 
 const AppWrapper = observer(() => {
     const { connectionStatus } = useApiBase();
@@ -112,6 +116,8 @@ const AppWrapper = observer(() => {
         'payments',
         'digit_trading_lab',
         'auto_pattern_detector',
+        'trading_journal',
+        'active_trades',
     ];
     const { isDesktop } = useDevice();
     const { flags, isLoaded: areFeatureFlagsLoaded } = usePublicFeatureFlags();
@@ -386,6 +392,7 @@ const AppWrapper = observer(() => {
             const requested_tab = Number(active_hash_tab);
             const guarded_tab =
                 requested_tab === DBOT_TABS.MORE ||
+                EXCLUDED_DBOT_TABS.includes(requested_tab) ||
                 (requested_tab === DBOT_TABS.FREE_BOTS && !flags.free_bots_enabled) ||
                 (requested_tab === DBOT_TABS.PAYMENTS && !flags.payment_agents_enabled)
                     ? HOME
@@ -451,6 +458,10 @@ const AppWrapper = observer(() => {
         (tab_index: number) => {
             if (tab_index === DBOT_TABS.FREE_BOTS && !flags.free_bots_enabled) return;
             if (tab_index === DBOT_TABS.PAYMENTS && !flags.payment_agents_enabled) return;
+            if (EXCLUDED_DBOT_TABS.includes(tab_index)) {
+                setActiveTab(HOME);
+                return;
+            }
             if (tab_index === BOT_BUILDER && active_tab !== BOT_BUILDER) {
                 resetBotBuilderStrategy();
             }
@@ -545,27 +556,6 @@ const AppWrapper = observer(() => {
                             <div
                                 label={
                                     <>
-                                        <LabelPairedCircleStarCaptionRegularIcon
-                                            height='24px'
-                                            width='24px'
-                                            fill='var(--text-general)'
-                                        />
-                                        <Localize i18n_default_text='Smart Trader Pro' />
-                                    </>
-                                }
-                                id='id-smart-trader-pro'
-                            >
-                                <Suspense
-                                    fallback={
-                                        <ChunkLoader message={localize('Please wait, loading Smart Trader Pro...')} />
-                                    }
-                                >
-                                    <SmartTraderPro onNavigate={handleTabChange} />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
                                         <LabelPairedChartLineCaptionRegularIcon
                                             height='24px'
                                             width='24px'
@@ -584,27 +574,6 @@ const AppWrapper = observer(() => {
                                     fallback={<ChunkLoader message={localize('Please wait, loading chart...')} />}
                                 >
                                     <ChartWrapper show_digits_stats={false} />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <LabelPairedChartMixedCaptionRegularIcon
-                                            height='24px'
-                                            width='24px'
-                                            fill='var(--text-general)'
-                                        />
-                                        <Localize i18n_default_text='Analysis Tool' />
-                                    </>
-                                }
-                                id='id-analysis-tool'
-                            >
-                                <Suspense
-                                    fallback={
-                                        <ChunkLoader message={localize('Please wait, loading analysis tool...')} />
-                                    }
-                                >
-                                    <AnalysisTool />
                                 </Suspense>
                             </div>
                             <div
@@ -651,114 +620,36 @@ const AppWrapper = observer(() => {
                             <div
                                 label={
                                     <>
-                                        <LabelPairedCopySmRegularIcon
-                                            height='24px'
-                                            width='24px'
-                                            fill='var(--text-general)'
-                                        />
-                                        <Localize i18n_default_text='Copy Trading' />
+                                        <BookOpenCheck size={24} color='var(--text-general)' />
+                                        <Localize i18n_default_text='Trading Journal' />
                                     </>
                                 }
-                                id='id-copy-trading'
+                                id='id-trading-journal'
                             >
                                 <Suspense
                                     fallback={
-                                        <ChunkLoader message={localize('Please wait, loading copy trading...')} />
+                                        <ChunkLoader message={localize('Please wait, loading trading journal...')} />
                                     }
                                 >
-                                    <CopyTrading />
+                                    <TradingJournalPage />
                                 </Suspense>
                             </div>
                             <div
                                 label={
                                     <>
-                                        <LabelPairedCircleStarCaptionRegularIcon
-                                            height='24px'
-                                            width='24px'
-                                            fill='var(--text-general)'
-                                        />
-                                        <Localize i18n_default_text='Free Bots' />
+                                        <Activity size={24} color='var(--text-general)' />
+                                        <Localize i18n_default_text='Active Trades' />
                                     </>
                                 }
-                                id={flags.free_bots_enabled ? 'id-free-bots' : 'id-free-bots--disabled'}
-                            >
-                                {flags.free_bots_enabled ? (
-                                    <div className='free-bots-wrapper'>
-                                        <Suspense
-                                            fallback={
-                                                <ChunkLoader message={localize('Please wait, loading free bots...')} />
-                                            }
-                                        >
-                                            <FreeBots handleTabChange={handleTabChange} />
-                                        </Suspense>
-                                    </div>
-                                ) : null}
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <Radar size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Auto Pattern Detector' />
-                                    </>
-                                }
-                                id='id-auto-pattern-detector'
-                            >
-                                <Suspense fallback={<ChunkLoader message={localize('Please wait, loading APD...')} />}>
-                                    <AutoPatternDetector />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <LabelPairedChartMixedCaptionRegularIcon
-                                            height='24px'
-                                            width='24px'
-                                            fill='var(--text-general)'
-                                        />
-                                        <Localize i18n_default_text='Analysis' />
-                                    </>
-                                }
-                                id='id-analysis'
+                                id='id-active-trades'
                             >
                                 <Suspense
-                                    fallback={<ChunkLoader message={localize('Please wait, loading analysis...')} />}
+                                    fallback={
+                                        <ChunkLoader message={localize('Please wait, loading active trades...')} />
+                                    }
                                 >
-                                    <Analysis />
+                                    <ActiveTradesPage />
                                 </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <Trophy size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Competition' />
-                                    </>
-                                }
-                                id='id-competitions'
-                            >
-                                <Suspense
-                                    fallback={<ChunkLoader message={localize('Please wait, loading competition...')} />}
-                                >
-                                    <Competition />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <CreditCard size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Payments' />
-                                    </>
-                                }
-                                id='id-payments'
-                            >
-                                {flags.payment_agents_enabled ? (
-                                    <Suspense
-                                        fallback={
-                                            <ChunkLoader message={localize('Please wait, loading payments...')} />
-                                        }
-                                    >
-                                        <Payments />
-                                    </Suspense>
-                                ) : null}
                             </div>
                         </Tabs>
                         {/* Trading Lab keep-alive portal — rendered once the lab tab

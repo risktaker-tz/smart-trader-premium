@@ -60,7 +60,8 @@ const createCodeChallenge = async (code_verifier: string) => {
 };
 
 const getSafeCallbackUrl = (redirectUrl?: string | null) => {
-    const fallback = `${window.location.origin}/callback`;
+    const callbackPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`;
+    const fallback = `${window.location.origin}${callbackPath}`;
 
     if (!redirectUrl?.trim()) {
         return fallback;
@@ -70,10 +71,10 @@ const getSafeCallbackUrl = (redirectUrl?: string | null) => {
         const url = new URL(redirectUrl.trim(), window.location.origin);
 
         if (url.pathname === '/' || url.pathname === '') {
-            url.pathname = '/callback';
+            url.pathname = callbackPath;
         }
 
-        if (url.pathname !== '/callback') {
+        if (url.pathname !== callbackPath && url.pathname !== '/callback') {
             return fallback;
         }
 

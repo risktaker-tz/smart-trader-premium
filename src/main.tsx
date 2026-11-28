@@ -19,7 +19,7 @@ performVersionCheck();
 // Register Service Worker for PWA
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/service-worker.js').catch(() => {
+        navigator.serviceWorker.register(`${process.env.PREMIUM_BASE_PATH || '/premium'}/service-worker.js`).catch(() => {
             // Service Worker registration failed silently
         });
     });

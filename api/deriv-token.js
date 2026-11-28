@@ -80,7 +80,9 @@ module.exports = async (request, response) => {
             return;
         }
 
-        if (parsedRedirect.pathname !== '/callback') {
+        // Premium base path (/premium/callback) and legacy root /callback both allowed.
+        const premiumCallbackPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`;
+        if (parsedRedirect.pathname !== premiumCallbackPath && parsedRedirect.pathname !== '/callback') {
             sendJson(response, 403, { error: 'Unsupported redirect_uri' });
             return;
         }

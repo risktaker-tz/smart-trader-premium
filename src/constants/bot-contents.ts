@@ -27,6 +27,8 @@ export const DBOT_TABS: TDashboardTabIndex = Object.freeze({
     PAYMENTS: 12,
     DIGIT_TRADING_LAB: 13,
     AUTO_PATTERN_DETECTOR: 14,
+    TRADING_JOURNAL: 15,
+    ACTIVE_TRADES: 16,
 });
 
 export const MAX_STRATEGIES = 10;
@@ -47,6 +49,8 @@ export const TAB_IDS = [
     'id-payments',
     'id-digit-trading-lab',
     'id-auto-pattern-detector',
+    'id-trading-journal',
+    'id-active-trades',
 ];
 
 export const DEBOUNCE_INTERVAL_TIME = 500;

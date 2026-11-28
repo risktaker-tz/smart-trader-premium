@@ -1,10 +1,10 @@
 {
   "name": "The smart Traders",
   "short_name": "The smart Traders",
-  "id": "/",
+  "id": "/premium/",
   "description": "Automate Your Trades | The smart Traders - Access ready made trading bots with advanced trading strategies and tools to increase your trading success.",
-  "start_url": "/",
-  "scope": "/",
+  "start_url": "/premium/",
+  "scope": "/premium/",
   "display": "standalone",
   "background_color": "#0b0e18",
   "theme_color": "#0b0e18",
@@ -29,8 +29,11 @@
       "purpose": "any"
     }
   ],
-  "categories": ["finance", "trading", "business"],
+  "categories": [
+    "finance",
+    "trading",
+    "business"
+  ],
   "screenshots": [],
   "shortcuts": []
 }
-

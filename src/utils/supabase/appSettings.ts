@@ -9,11 +9,13 @@ export type TAppSetting = {
 };
 
 export const DEFAULT_APP_SETTINGS = {
-    app_id: '33Iv4avyjrjcCHpv0zWZi',
-    app_name: 'SMART TRADERS',
+    app_id: process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR',
+    app_name: 'Smart Traders Premium',
     app_markup_percentage: '0',
     redirect_url:
-        typeof window !== 'undefined' ? `${window.location.origin}/callback` : 'https://dsmarttraders.com/callback',
+        typeof window !== 'undefined'
+            ? `${window.location.origin}${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`
+            : 'https://dsmarttraders.com/premium/callback',
     affiliate_link: 'https://track.deriv.com/_lrL8kwhR7KH1hit6RV3zsGNd7ZgqdRLk/1/',
     oauth_scopes: 'trade payment',
     support_contact: '',

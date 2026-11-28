@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
+import { useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
-import usePublicFeatureFlags from '@/hooks/usePublicFeatureFlags';
+import { usePremiumAccess } from '@/components/premium/premium-context';
 import { useStore } from '@/hooks/useStore';
 import { fetchAdminGuides, getActiveNotifications, TAdminGuide } from '@/utils/supabase/adminGuides';
-import { fetchPublicCompetitionSummary, TPublicCompetitionSummary } from '@/utils/supabase/competitions';
 import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
 
@@ -22,7 +22,8 @@ const getReadNotificationKey = (loginid?: string) => `smart_traders_read_notific
 
 const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
     const { client } = useStore();
-    const { flags, isLoaded: areFeatureFlagsLoaded } = usePublicFeatureFlags();
+    const { me: premiumMe } = usePremiumAccess();
+    const navigate = useNavigate();
     const loginid =
         (client as { loginid?: string }).loginid || (client as { active_loginid?: string }).active_loginid || 'guest';
     const balance = Number((client as { balance?: number | string }).balance || 0).toLocaleString(undefined, {
@@ -31,7 +32,6 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
     });
     const currency = client.getCurrency?.() || '';
     const [adminPosts, setAdminPosts] = useState<TAdminGuide[]>([]);
-    const [competitionSummary, setCompetitionSummary] = useState<TPublicCompetitionSummary | null>(null);
     const [isBellOpen, setIsBellOpen] = useState(false);
     const [readIds, setReadIds] = useState<string[]>(() => {
         try {
@@ -48,11 +48,6 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
                 if (isMounted) setAdminPosts(posts);
             })
             .catch(error => console.error('Failed to load home notifications:', error));
-        fetchPublicCompetitionSummary()
-            .then(summary => {
-                if (isMounted) setCompetitionSummary(summary);
-            })
-            .catch(error => console.error('Failed to load competition summary:', error));
 
         return () => {
             isMounted = false;
@@ -80,7 +75,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         const welcomePost: THomeNotification = {
             id: 0,
             notification_id: `welcome-${loginid}`,
-            title: localize('Welcome to SMART TRADERS'),
+            title: localize('Welcome to Smart Traders Premium'),
             content: localize(
                 'You are in a focused trading workspace built to help every trader move with more clarity, control, and confidence.'
             ),
@@ -128,12 +123,11 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         handleTabChange(tabIndex);
     };
 
-    const competitionCardCaption =
-        competitionSummary?.feature_enabled && competitionSummary.status === 'active'
-            ? localize('Live challenge')
-            : competitionSummary?.feature_enabled && competitionSummary.status === 'scheduled'
-              ? localize('Coming soon')
-              : localize('Closed now');
+    // Premium status snapshot (source of truth is the server entitlement; this
+    // mirrors /api/premium/me and refreshes on each Home mount via the gate).
+    const subscription = premiumMe?.subscription;
+    const subscriptionActive =
+        subscription?.status === 'active' && new Date(subscription.expires_at).getTime() > Date.now();
 
     const cards = [
         {
@@ -152,57 +146,28 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
             action: () => openMoreTab(DBOT_TABS.DIGIT_TRADING_LAB),
         },
         {
-            title: localize('Auto Pattern Detector'),
-            caption: localize('Detect live patterns'),
-            action: () => openMoreTab(DBOT_TABS.AUTO_PATTERN_DETECTOR),
+            title: localize('Trading Journal'),
+            caption: localize('Review your trades'),
+            action: () => openMoreTab(DBOT_TABS.TRADING_JOURNAL),
         },
         {
-            title: localize('Smart Pro'),
-            caption: localize('Saved bots'),
-            action: () => handleTabChange(DBOT_TABS.SMART_TRADER_PRO),
-        },
-        {
-            title: localize('Free Bots'),
-            caption: localize('Browse'),
-            action: () => openMoreTab(DBOT_TABS.FREE_BOTS, 'freebots'),
-        },
-        {
-            title: localize('Analysis Tool'),
-            caption: localize('Scan markets'),
-            action: () => handleTabChange(DBOT_TABS.ANALYSIS_TOOL),
-        },
-        areFeatureFlagsLoaded &&
-            flags.payment_agents_enabled && {
-                title: localize('Deposit & Withdraw'),
-                caption: localize('Payment agents'),
-                action: () => openMoreTab(DBOT_TABS.PAYMENTS),
-            },
-        {
-            title: localize('Competition'),
-            caption: competitionCardCaption,
-            action: () => openMoreTab(DBOT_TABS.COMPETITIONS),
-            isCompetition: true,
-            isActive: competitionSummary?.feature_enabled && competitionSummary.status === 'active',
+            title: localize('Active Trades'),
+            caption: localize('Track open positions'),
+            action: () => openMoreTab(DBOT_TABS.ACTIVE_TRADES),
         },
         {
             title: localize('Guides'),
             caption: localize('Read updates'),
-            action: () => openMoreTab(DBOT_TABS.FREE_BOTS, 'strategy'),
+            action: () => navigate('/tutorials'),
         },
-    ].filter(Boolean) as {
-        action: () => void;
-        caption: string;
-        isActive?: boolean;
-        isCompetition?: boolean;
-        title: string;
-    }[];
+    ];
 
     return (
-        <section className='smart-home' aria-label={localize('SMART TRADERS home')}>
+        <section className='smart-home' aria-label={localize('Smart Traders Premium home')}>
             <div className='smart-home__topbar'>
                 <div className='smart-home__brand-line'>
                     <span className='smart-home__brand-mark'>ds</span>
-                    <span className='smart-home__brand-name'>SMART TRADERS</span>
+                    <span className='smart-home__brand-name'>SMART TRADERS PREMIUM</span>
                 </div>
                 <div className='smart-home__account-line'>
                     <button
@@ -256,19 +221,33 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
 
             <div className='smart-home__content'>
                 <div className='smart-home__logo'>ds</div>
-                <p className='smart-home__eyebrow'>SMART TRADERS</p>
+                <p className='smart-home__eyebrow'>SMART TRADERS PREMIUM</p>
                 <h1>A Home for Every Smart Trader</h1>
+
+                <div className='premium-status-card'>
+                    <span className={`premium-status-card__chip ${subscriptionActive ? 'premium-chip--access' : 'premium-chip--restricted'}`}>
+                        {subscriptionActive
+                            ? localize('Premium access active')
+                            : localize('Premium access restricted')}
+                    </span>
+                    <span
+                        className={`premium-status-card__chip ${
+                            premiumMe?.trading?.enabled ? 'premium-chip--trading-on' : 'premium-chip--trading-off'
+                        }`}
+                    >
+                        {premiumMe?.trading?.enabled ? localize('Trading enabled') : localize('Trading disabled')}
+                    </span>
+                    {subscriptionActive && subscription && (
+                        <span className='premium-status-card__meta'>
+                            {subscription.plan_name} · {localize('expires')}{' '}
+                            {new Date(subscription.expires_at).toLocaleDateString()}
+                        </span>
+                    )}
+                </div>
+
                 <div className='smart-home__cards'>
                     {cards.map(card => (
-                        <button
-                            className={classNames('smart-home__card', {
-                                'smart-home__card--competition': card.isCompetition,
-                                'smart-home__card--competition-active': card.isActive,
-                            })}
-                            key={card.title}
-                            type='button'
-                            onClick={card.action}
-                        >
+                        <button className='smart-home__card' key={card.title} type='button' onClick={card.action}>
                             <strong>{card.title}</strong>
                             <span>{card.caption}</span>
                         </button>

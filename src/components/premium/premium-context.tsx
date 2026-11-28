@@ -1,0 +1,74 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import { supabase } from '@/utils/supabase/client';
+import { fetchPremiumMe, type TPremiumMe } from '@/utils/premium/api';
+
+export type TPremiumState = 'loading' | 'signed_out' | 'restricted' | 'approved';
+
+type TPremiumContextValue = {
+    state: TPremiumState;
+    me: TPremiumMe | null;
+    refresh: () => Promise<void>;
+};
+
+const PremiumContext = createContext<TPremiumContextValue>({
+    state: 'loading',
+    me: null,
+    refresh: async () => {},
+});
+
+/**
+ * Derives premium access from the server on mount and on every auth change.
+ * The client never decides access by itself — `state` only mirrors the
+ * authoritative /api/premium/me response.
+ */
+export const PremiumProvider = ({ children }: { children: ReactNode }) => {
+    const [state, setState] = useState<TPremiumState>('loading');
+    const [me, setMe] = useState<TPremiumMe | null>(null);
+
+    const refresh = useCallback(async () => {
+        try {
+            const { data } = await supabase.auth.getSession();
+            if (!data.session?.access_token) {
+                setMe(null);
+                setState('signed_out');
+                return;
+            }
+            const response = await fetchPremiumMe();
+            if (response.status === 401 || response.error === 'Authentication required') {
+                setMe(null);
+                setState('signed_out');
+                return;
+            }
+            if (response.data) {
+                setMe(response.data);
+                setState(response.data.access === 'granted' ? 'approved' : 'restricted');
+            } else {
+                setState('restricted');
+            }
+        } catch {
+            setState('restricted');
+        }
+    }, []);
+
+    useEffect(() => {
+        refresh();
+        const { data: subscription } = supabase.auth.onAuthStateChange(event => {
+            if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+                refresh();
+            }
+        });
+        return () => subscription.subscription?.unsubscribe();
+    }, [refresh]);
+
+    const value = useMemo(() => ({ state, me, refresh }), [state, me, refresh]);
+    return <PremiumContext.Provider value={value}>{children}</PremiumContext.Provider>;
+};
+
+export const usePremiumAccess = () => useContext(PremiumContext);
+
+/** Routes that bypass the premium gate (OAuth return, admin, public content). */
+const GATE_EXEMPT_PREFIXES = ['/callback', '/endpoint', '/admin_tz', '/adminTZ', '/tutorials'];
+
+export const isGateExemptPath = (pathname: string) =>
+    GATE_EXEMPT_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`) || pathname.startsWith(`${prefix}?`));

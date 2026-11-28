@@ -88,7 +88,7 @@ import '@deriv-com/smartcharts-champion/dist/smartcharts.css';
 // whole dist to /smartcharts-champion/ (rsbuild output.copy), so the
 // chart resolves its assets from there exactly like the standalone app
 // resolves its own from its public root.
-setSmartChartsPublicPath('/smartcharts-champion/');
+setSmartChartsPublicPath(`${process.env.PREMIUM_BASE_PATH || '/premium'}/smartcharts-champion/`);
 
 /** Configuration for a single barrier rendered on the chart — the
  * standalone app's ChartBarrier interface, field for field. */

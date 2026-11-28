@@ -1,35 +1,47 @@
 import React, { useEffect, useState } from 'react';
-import { Lightbulb, Trophy, Wallet } from 'lucide-react';
+import { Lightbulb } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSelector, { getActiveThemePresetId } from '@/components/layout/footer/ThemeSelector';
 import Button from '@/components/shared_ui/button';
 import { ADMIN_TAB_NAMES, ADMIN_TABS } from '@/constants/admin-contents';
 import useThemeSwitcher from '@/hooks/useThemeSwitcher';
 import AdminLogin from '@/pages/admin/components/admin-login';
-import CompetitionManagement from '@/pages/admin/components/competition-management';
 import RecommendedStrategiesManagement from '@/pages/admin/components/recommended-strategies-management';
 import { clearAdminSession, hasAdminSession, validateAdminSession } from '@/utils/supabase/adminSession';
 import {
     LabelPairedBarsCaptionRegularIcon,
     LabelPairedBriefcaseCaptionRegularIcon,
     LabelPairedChartMixedCaptionRegularIcon,
+    LabelPairedCircleUserCaptionRegularIcon,
+    LabelPairedFileShieldCaptionRegularIcon,
     LabelPairedGearCaptionRegularIcon,
 } from '@deriv/quill-icons';
 import { useTranslations } from '@deriv-com/translations';
 import BotsManagementPage from './pages/BotsManagementPage';
-import MobilePaymentsDashboardPage from './pages/MobilePaymentsDashboardPage';
+import PremiumAuditPage from './pages/premium/PremiumAuditPage';
+import PremiumBillingPage from './pages/premium/PremiumBillingPage';
+import PremiumClientsPage from './pages/premium/PremiumClientsPage';
+import PremiumOverviewPage from './pages/premium/PremiumOverviewPage';
+import PremiumSettingsPage from './pages/premium/PremiumSettingsPage';
+import PremiumTradingDeskPage from './pages/premium/PremiumTradingDeskPage';
 import SettingsPage from './pages/SettingsPage';
 import StatisticsPage from './pages/StatisticsPage';
 import TradingLabConfigPage from './pages/TradingLabConfigPage';
 import '../admin/admin.scss';
 import './admin-layout.scss';
 
-const ADMIN_ROUTE = '/admin_tz';
+// Accepts /admin_tz, /adminTZ and their base-path variants (/premium/adminTZ).
+const getAdminRoute = (pathname: string) => {
+    const segments = pathname.split('/').filter(Boolean);
+    const adminIndex = segments.findIndex(segment => segment.toLowerCase() === 'admintz' || segment.toLowerCase() === 'admin_tz');
+    return adminIndex >= 0 ? `/${segments.slice(0, adminIndex + 1).join('/')}` : '/admin_tz';
+};
 
 const AdminLayout: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { localize } = useTranslations();
+    const adminRoute = getAdminRoute(location.pathname);
     const [activeTab, setActiveTab] = useState(0);
     const [isThemeSelectorOpen, setIsThemeSelectorOpen] = useState(false);
     const [activePresetId, setActivePresetId] = useState(getActiveThemePresetId);
@@ -39,8 +51,8 @@ const AdminLayout: React.FC = () => {
     const onLogout = () => {
         clearAdminSession();
         setIsLoggedIn(false);
-        navigate(ADMIN_ROUTE);
-        navigate(`${ADMIN_ROUTE}#bots_management`);
+        navigate(adminRoute);
+        navigate(`${adminRoute}#premium_overview`);
     };
 
     const onInstallAdminApp = () => {
@@ -61,32 +73,21 @@ const AdminLayout: React.FC = () => {
 
     // Navigate to specific admin tab with hash-based routing
     const navigateToTab = (tab_name: string, _tab_index: number) => {
-        navigate(`${ADMIN_ROUTE}#${tab_name}`, { replace: true });
+        navigate(`${adminRoute}#${tab_name}`, { replace: true });
     };
 
-    // Update active tab based on current hash
+    // Update active tab based on current hash (legacy hashes fail closed)
     useEffect(() => {
-        const current_hash = location.hash.replace('#', '');
-        if (current_hash === 'bots_management') {
-            setActiveTab(ADMIN_TABS.BOTS_MANAGEMENT);
-        } else if (current_hash === 'trading_lab') {
-            setActiveTab(ADMIN_TABS.TRADING_LAB);
-        } else if (current_hash === 'statics') {
-            setActiveTab(ADMIN_TABS.STATICS);
-        } else if (current_hash === 'settings') {
-            setActiveTab(ADMIN_TABS.SETTINGS);
-        } else if (current_hash === 'competitions') {
-            setActiveTab(ADMIN_TABS.COMPETITIONS);
-        } else if (current_hash === 'strategies') {
-            setActiveTab(ADMIN_TABS.STRATEGIES);
-        } else if (current_hash === 'mobile-payments') {
-            setActiveTab(ADMIN_TABS.MOBILE_PAYMENTS);
+        const current_hash = location.hash.replace('#', '') as string;
+        const name_index = (ADMIN_TAB_NAMES as readonly string[]).indexOf(current_hash);
+        if (name_index >= 0) {
+            setActiveTab(name_index);
         } else {
-            // Default to bots management if no hash
-            setActiveTab(ADMIN_TABS.BOTS_MANAGEMENT);
-            navigate(`${ADMIN_ROUTE}#bots_management`, { replace: true });
+            // Excluded (competitions / mobile-payments) or unknown hash → overview
+            setActiveTab(ADMIN_TABS.PREMIUM_OVERVIEW);
+            navigate(`${adminRoute}#premium_overview`, { replace: true });
         }
-    }, [location.hash, navigate]);
+    }, [location.hash, navigate, adminRoute]);
 
     useEffect(() => {
         validateAdminSession().then(setIsLoggedIn);
@@ -96,12 +97,26 @@ const AdminLayout: React.FC = () => {
         return <AdminLogin onLoginSuccess={() => setIsLoggedIn(true)} />;
     }
 
+    const tabs = [
+        { id: ADMIN_TABS.PREMIUM_OVERVIEW, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Command Center') },
+        { id: ADMIN_TABS.PREMIUM_CLIENTS, icon: <LabelPairedCircleUserCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Clients') },
+        { id: ADMIN_TABS.PREMIUM_BILLING, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Payments & Codes') },
+        { id: ADMIN_TABS.PREMIUM_TRADING, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Desk') },
+        { id: ADMIN_TABS.PREMIUM_AUDIT, icon: <LabelPairedFileShieldCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Audit & Security') },
+        { id: ADMIN_TABS.PREMIUM_SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Settings') },
+        { id: ADMIN_TABS.BOTS_MANAGEMENT, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Bots Management') },
+        { id: ADMIN_TABS.TRADING_LAB, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Lab Histogram Configuration') },
+        { id: ADMIN_TABS.STATICS, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Statistics') },
+        { id: ADMIN_TABS.SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Settings') },
+        { id: ADMIN_TABS.STRATEGIES, icon: <Lightbulb size={20} color='var(--text-general)' />, label: localize('Strategies') },
+    ];
+
     return (
         <div className='admin admin-layout'>
             {/* Fixed Header */}
             <div className='admin-layout__header'>
                 <div className='admin-layout__header-left'>
-                    <h1 className='admin__title'>{localize('Admin Panel')}</h1>
+                    <h1 className='admin__title'>{localize('Smart Traders Premium — Admin Control Center')}</h1>
                 </div>
                 <div className='admin-layout__header-right'>
                     <Button
@@ -125,69 +140,30 @@ const AdminLayout: React.FC = () => {
             {/* Fixed Navigation Tabs */}
             <div className='admin-layout__navigation'>
                 <div className='admin-layout__tabs'>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.BOTS_MANAGEMENT ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.BOTS_MANAGEMENT)}
-                    >
-                        <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />
-                        <span>{localize('Bots Management')}</span>
-                    </div>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.TRADING_LAB ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.TRADING_LAB)}
-                    >
-                        <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />
-                        <span>{localize('Trading Lab Histogram Configuration')}</span>
-                    </div>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.STATICS ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.STATICS)}
-                    >
-                        <LabelPairedChartMixedCaptionRegularIcon
-                            height='20px'
-                            width='20px'
-                            fill='var(--text-general)'
-                        />
-                        <span>{localize('Statistics')}</span>
-                    </div>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.SETTINGS ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.SETTINGS)}
-                    >
-                        <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />
-                        <span>{localize('Settings')}</span>
-                    </div>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.COMPETITIONS ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.COMPETITIONS)}
-                    >
-                        <Trophy size={20} color='var(--text-general)' />
-                        <span>{localize('Competitions')}</span>
-                    </div>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.STRATEGIES ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.STRATEGIES)}
-                    >
-                        <Lightbulb size={20} color='var(--text-general)' />
-                        <span>{localize('Strategies')}</span>
-                    </div>
-                    <div
-                        className={`admin-layout__tab ${activeTab === ADMIN_TABS.MOBILE_PAYMENTS ? 'admin-layout__tab--active' : ''}`}
-                        onClick={() => handleTabChange(ADMIN_TABS.MOBILE_PAYMENTS)}
-                    >
-                        <Wallet size={20} color='var(--text-general)' />
-                        <span>{localize('Mobile Services')}</span>
-                    </div>
+                    {tabs.map(tab => (
+                        <div
+                            key={tab.id}
+                            className={`admin-layout__tab ${activeTab === tab.id ? 'admin-layout__tab--active' : ''}`}
+                            onClick={() => handleTabChange(tab.id)}
+                        >
+                            {tab.icon}
+                            <span>{tab.label}</span>
+                        </div>
+                    ))}
                 </div>
             </div>
             <div className='admin-layout__content'>
+                {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_CLIENTS && <PremiumClientsPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
                 {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
                 {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
                 {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
                 {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
-                {activeTab === ADMIN_TABS.COMPETITIONS && <CompetitionManagement />}
                 {activeTab === ADMIN_TABS.STRATEGIES && <RecommendedStrategiesManagement />}
-                {activeTab === ADMIN_TABS.MOBILE_PAYMENTS && <MobilePaymentsDashboardPage />}
             </div>
         </div>
     );
