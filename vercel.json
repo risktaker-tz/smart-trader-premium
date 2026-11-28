@@ -2,18 +2,30 @@
   "buildCommand": "npm run build",
   "outputDirectory": "dist",
   "framework": null,
-  "regions": ["fra1"],
+  "regions": [
+    "fra1"
+  ],
   "functions": {
-    "api/premium/monitor.js": { "maxDuration": 60 },
-    "api/premium/admin.js": { "maxDuration": 30 },
-    "api/premium/positions.js": { "maxDuration": 60 },
-    "api/premium/connections.js": { "maxDuration": 60 },
-    "api/premium/sessions.js": { "maxDuration": 30 }
+    "api/premium/monitor.js": {
+      "maxDuration": 60
+    },
+    "api/premium/admin.js": {
+      "maxDuration": 30
+    },
+    "api/premium/positions.js": {
+      "maxDuration": 60
+    },
+    "api/premium/connections.js": {
+      "maxDuration": 60
+    },
+    "api/premium/sessions.js": {
+      "maxDuration": 30
+    }
   },
   "crons": [
     {
       "path": "/api/premium/monitor",
-      "schedule": "*/5 * * * *"
+      "schedule": "0 6 * * *"
     }
   ],
   "redirects": [
@@ -27,36 +39,87 @@
     {
       "source": "/premium/(.*)",
       "headers": [
-        { "key": "X-Content-Type-Options", "value": "nosniff" },
-        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
-        { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "SAMEORIGIN"
+        }
       ]
     },
     {
       "source": "/premium/static/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
       ]
     },
     {
       "source": "/premium/api/(.*)",
       "headers": [
-        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, proxy-revalidate" },
-        { "key": "X-Content-Type-Options", "value": "nosniff" }
+        {
+          "key": "Cache-Control",
+          "value": "no-store, no-cache, must-revalidate, proxy-revalidate"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        }
       ]
     }
   ],
   "rewrites": [
-    { "source": "/premium/api/(.*)", "destination": "/api/$1" },
-    { "source": "/premium/static/(.*)", "destination": "/static/$1" },
-    { "source": "/premium/js/(.*)", "destination": "/js/$1" },
-    { "source": "/premium/assets/(.*)", "destination": "/assets/$1" },
-    { "source": "/premium/smartcharts-champion/(.*)", "destination": "/smartcharts-champion/$1" },
-    { "source": "/premium/custom-logos/(.*)", "destination": "/custom-logos/$1" },
-    { "source": "/premium/service-worker.js", "destination": "/service-worker.js" },
-    { "source": "/premium/manifest.json", "destination": "/manifest.json" },
-    { "source": "/premium/preboot.js", "destination": "/preboot.js" },
-    { "source": "/premium/admin-manifest.json", "destination": "/admin-manifest.json" },
-    { "source": "/premium/(.*)", "destination": "/index.html" }
+    {
+      "source": "/premium/api/(.*)",
+      "destination": "/api/$1"
+    },
+    {
+      "source": "/premium/static/(.*)",
+      "destination": "/static/$1"
+    },
+    {
+      "source": "/premium/js/(.*)",
+      "destination": "/js/$1"
+    },
+    {
+      "source": "/premium/assets/(.*)",
+      "destination": "/assets/$1"
+    },
+    {
+      "source": "/premium/smartcharts-champion/(.*)",
+      "destination": "/smartcharts-champion/$1"
+    },
+    {
+      "source": "/premium/custom-logos/(.*)",
+      "destination": "/custom-logos/$1"
+    },
+    {
+      "source": "/premium/service-worker.js",
+      "destination": "/service-worker.js"
+    },
+    {
+      "source": "/premium/manifest.json",
+      "destination": "/manifest.json"
+    },
+    {
+      "source": "/premium/preboot.js",
+      "destination": "/preboot.js"
+    },
+    {
+      "source": "/premium/admin-manifest.json",
+      "destination": "/admin-manifest.json"
+    },
+    {
+      "source": "/premium/(.*)",
+      "destination": "/index.html"
+    }
   ]
 }
