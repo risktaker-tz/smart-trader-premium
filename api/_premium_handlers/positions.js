@@ -11,24 +11,29 @@ const deriv = require('./_deriv');
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
     if (req.method !== 'GET' && req.method !== 'POST') {
-        return sendJson(req, res, 405, { error: 'Method not allowed' });
+        return sendJson(res, 405, { error: 'Method not allowed' });
     }
 
     try {
         const user = await getUserFromRequest(req);
-        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
         const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
         if (entitled !== true) {
-            return sendJson(req, res, 403, { error: 'Premium access required' });
+            return sendJson(res, 403, { error: 'Premium access required' });
         }
 
         // GET — broker-confirmed open positions for this user.
         if (req.method === 'GET') {
-            if (!consumeRateLimit('premium:positions', 120, 60000, req)) {
-                return sendJson(req, res, 429, { error: 'Too many requests' });
+            const { allowed } = consumeRateLimit(req, 'premium:positions', 120, 60000);
+                if (!allowed) {
+                    return sendJson(res, 429, { error: 'Too many requests' });
             }
             const { data: contracts, error } = await supabase
                 .from('broker_contracts')
@@ -40,7 +45,7 @@ module.exports = async (req, res) => {
                 .limit(100);
             if (error) throw error;
             const open = (contracts || []).filter(c => c.status === 'open');
-            return sendJson(req, res, 200, {
+            return sendJson(res, 200, {
                 open_positions: open,
                 recent: (contracts || []).slice(0, 50),
                 server_time: new Date().toISOString(),
@@ -48,13 +53,14 @@ module.exports = async (req, res) => {
         }
 
         // POST — { action: 'quote' | 'sell', contract_row_id, price? }
-        if (!consumeRateLimit('premium:sell', 20, 60000, req)) {
-            return sendJson(req, res, 429, { error: 'Too many requests' });
+        const { allowed } = consumeRateLimit(req, 'premium:sell', 20, 60000);
+            if (!allowed) {
+                return sendJson(res, 429, { error: 'Too many requests' });
         }
         const body = await readJsonBody(req);
         const action = String(body?.action || '');
         const rowId = String(body?.contract_row_id || '');
-        if (!rowId) return sendJson(req, res, 400, { error: 'Missing contract_row_id' });
+        if (!rowId) return sendJson(res, 400, { error: 'Missing contract_row_id' });
 
         const { data: contract } = await supabase
             .from('broker_contracts')
@@ -62,9 +68,9 @@ module.exports = async (req, res) => {
             .eq('id', rowId)
             .eq('user_id', user.id) // ownership enforced server-side
             .maybeSingle();
-        if (!contract) return sendJson(req, res, 404, { error: 'Contract not found' });
+        if (!contract) return sendJson(res, 404, { error: 'Contract not found' });
         if (contract.status !== 'open') {
-            return sendJson(req, res, 400, { error: 'Contract is no longer open' });
+            return sendJson(res, 400, { error: 'Contract is no longer open' });
         }
 
         const { data: connection } = await supabase
@@ -75,7 +81,7 @@ module.exports = async (req, res) => {
             .eq('status', 'active')
             .maybeSingle();
         if (!connection) {
-            return sendJson(req, res, 400, { error: 'No active broker connection for this contract' });
+            return sendJson(res, 400, { error: 'No active broker connection for this contract' });
         }
         const creds = {
             token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
@@ -85,30 +91,30 @@ module.exports = async (req, res) => {
         if (action === 'quote') {
             const quote = await deriv.quoteEarlySale(creds, contract.broker_contract_id);
             if (!quote) {
-                return sendJson(req, res, 200, {
+                return sendJson(res, 200, {
                     quote: null,
                     reason: 'Early sale is not currently available for this contract (broker eligibility).',
                 });
             }
-            return sendJson(req, res, 200, { quote });
+            return sendJson(res, 200, { quote });
         }
 
         if (action === 'sell') {
             // Re-check live eligibility immediately before selling; the user
             // must have received a quote and explicitly confirmed (body.confirm === true).
             if (body?.confirm !== true) {
-                return sendJson(req, res, 400, { error: 'Explicit confirmation required' });
+                return sendJson(res, 400, { error: 'Explicit confirmation required' });
             }
             const quote = await deriv.quoteEarlySale(creds, contract.broker_contract_id);
             if (!quote) {
-                return sendJson(req, res, 400, { error: 'Broker reports this contract is not valid to sell' });
+                return sendJson(res, 400, { error: 'Broker reports this contract is not valid to sell' });
             }
             const result = await deriv.sellContract(creds, {
                 contract_id: contract.broker_contract_id,
                 price: quote.sell_price,
             });
             if (!result?.contract_id) {
-                return sendJson(req, res, 502, { error: 'Broker did not confirm the sale' });
+                return sendJson(res, 502, { error: 'Broker did not confirm the sale' });
             }
             const soldPrice = result.sold_for ?? quote.sell_price;
             const profit = soldPrice != null && contract.stake != null
@@ -146,12 +152,12 @@ module.exports = async (req, res) => {
                 settled_at: new Date().toISOString(),
                 notes: 'Early sale (user-confirmed)',
             });
-            return sendJson(req, res, 200, { sold: true, contract: updated, sold_for: soldPrice, profit });
+            return sendJson(res, 200, { sold: true, contract: updated, sold_for: soldPrice, profit });
         }
 
-        return sendJson(req, res, 400, { error: 'Unknown action' });
+        return sendJson(res, 400, { error: 'Unknown action' });
     } catch (error) {
         const status = error.statusCode || 500;
-        return sendJson(req, res, status, { error: error.message || 'Internal error' });
+        return sendJson(res, status, { error: error.message || 'Internal error' });
     }
 };

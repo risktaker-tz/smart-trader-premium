@@ -25,20 +25,25 @@ const ACTIONS_MUTATING = new Set([
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
-    if (req.method !== 'POST') return sendJson(req, res, 405, { error: 'Method not allowed' });
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
 
     try {
         const supabase = serviceClient();
         const admin = await isAdminSession(supabase, req);
-        if (!admin) return sendJson(req, res, 401, { error: 'Admin authentication required' });
+        if (!admin) return sendJson(res, 401, { error: 'Admin authentication required' });
 
         const body = await readJsonBody(req);
         const action = String(body?.action || '');
         const args = body?.args || {};
 
-        if (!consumeRateLimit(`premium:admin:${action}`, ACTIONS_MUTATING.has(action) ? 30 : 120, 60000)) {
-            return sendJson(req, res, 429, { error: 'Too many requests' });
+        const { allowed } = consumeRateLimit(req, `premium:admin:${action}`, ACTIONS_MUTATING.has(action) ? 30 : 120, 60000);
+        if (!allowed) {
+            return sendJson(res, 429, { error: 'Too many requests' });
         }
 
         const callRpc = async (fn, params) => {
@@ -68,7 +73,7 @@ module.exports = async (req, res) => {
                     .eq('status', 'active').gt('expires_at', nowIso).lt('expires_at', soon);
                 const statuses = {};
                 for (const row of profiles.data || []) statuses[row.status] = (statuses[row.status] || 0) + 1;
-                return sendJson(req, res, 200, {
+                return sendJson(res, 200, {
                     generated_at: nowIso,
                     clients: { total: profiles.count, by_status: statuses },
                     active_subscriptions: subs.count,
@@ -100,12 +105,12 @@ module.exports = async (req, res) => {
                 if (search) query = query.ilike('email', `%${search}%`);
                 const { data, error, count } = await query;
                 if (error) throw error;
-                return sendJson(req, res, 200, { clients: data, total: count, page, page_size: pageSize });
+                return sendJson(res, 200, { clients: data, total: count, page, page_size: pageSize });
             }
 
             case 'client_detail': {
                 const id = String(args.user_id || '');
-                if (!id) return sendJson(req, res, 400, { error: 'Missing user_id' });
+                if (!id) return sendJson(res, 400, { error: 'Missing user_id' });
                 const [profile, subs, claims, sessions, contracts, journalAgg, commands] = await Promise.all([
                     supabase.from('profiles').select('*').eq('id', id).maybeSingle(),
                     supabase.from('subscriptions').select('*').eq('user_id', id).order('created_at', { ascending: false }),
@@ -121,7 +126,7 @@ module.exports = async (req, res) => {
                     (a, e) => ({ trades: a.trades + 1, net_pl: a.net_pl + (Number(e.profit) || 0) }),
                     { trades: 0, net_pl: 0 }
                 );
-                return sendJson(req, res, 200, {
+                return sendJson(res, 200, {
                     profile: profile.data,
                     trading_permission: permission,
                     subscriptions: subs.data || [],
@@ -134,7 +139,7 @@ module.exports = async (req, res) => {
             }
 
             case 'review_claim':
-                return sendJson(req, res, 200, await callRpc('fn_review_payment_claim', {
+                return sendJson(res, 200, await callRpc('fn_review_payment_claim', {
                     p_claim_id: args.claim_id, p_outcome: args.outcome, p_actor: 'admin', p_reason: args.reason || null,
                 }));
 
@@ -145,7 +150,7 @@ module.exports = async (req, res) => {
                     p_intended_email: args.intended_email ? String(args.intended_email).toLowerCase() : null,
                 });
                 // The plaintext code is returned exactly once, to the authorized admin.
-                return sendJson(req, res, 200, data);
+                return sendJson(res, 200, data);
             }
 
             case 'list_codes': {
@@ -155,11 +160,11 @@ module.exports = async (req, res) => {
                     .order('issued_at', { ascending: false })
                     .limit(200);
                 if (error) throw error;
-                return sendJson(req, res, 200, { codes: data }); // hashes never returned
+                return sendJson(res, 200, { codes: data }); // hashes never returned
             }
 
             case 'revoke_code':
-                return sendJson(req, res, 200, await (async () => {
+                return sendJson(res, 200, await (async () => {
                     const { data, error } = await supabase
                         .from('access_codes')
                         .update({ status: 'revoked' })
@@ -173,7 +178,7 @@ module.exports = async (req, res) => {
                 })());
 
             case 'approve_user':
-                return sendJson(req, res, 200, await callRpc('fn_approve_user', {
+                return sendJson(res, 200, await callRpc('fn_approve_user', {
                     p_user_id: args.user_id, p_actor: 'admin',
                     p_plan_id: args.plan_id || null,
                     p_start_mode: args.start_mode === 'scheduled' ? 'scheduled' : 'now',
@@ -181,17 +186,17 @@ module.exports = async (req, res) => {
                 }));
 
             case 'set_status':
-                return sendJson(req, res, 200, await callRpc('fn_set_profile_status', {
+                return sendJson(res, 200, await callRpc('fn_set_profile_status', {
                     p_user_id: args.user_id, p_status: args.status, p_actor: 'admin', p_reason: args.reason || null,
                 }));
 
             case 'set_trading':
-                return sendJson(req, res, 200, await callRpc('fn_set_trading_permission', {
+                return sendJson(res, 200, await callRpc('fn_set_trading_permission', {
                     p_user_id: args.user_id, p_enabled: args.enabled === true, p_actor: 'admin', p_reason: args.reason || null,
                 }));
 
             case 'extend_subscription':
-                return sendJson(req, res, 200, await callRpc('fn_extend_subscription', {
+                return sendJson(res, 200, await callRpc('fn_extend_subscription', {
                     p_subscription_id: args.subscription_id, p_unit: args.unit, p_count: Number(args.count) || 1,
                     p_actor: 'admin', p_reason: args.reason || null, p_request_id: args.request_id || null,
                 }));
@@ -199,11 +204,11 @@ module.exports = async (req, res) => {
             case 'list_plans': {
                 const { data, error } = await supabase.from('subscription_plans').select('*').order('created_at');
                 if (error) throw error;
-                return sendJson(req, res, 200, { plans: data });
+                return sendJson(res, 200, { plans: data });
             }
 
             case 'upsert_plan':
-                return sendJson(req, res, 200, await (async () => {
+                return sendJson(res, 200, await (async () => {
                     const { data, error } = await supabase
                         .from('subscription_plans')
                         .upsert({
@@ -234,7 +239,7 @@ module.exports = async (req, res) => {
                 if (statusFilter) query = query.eq('status', statusFilter);
                 const { data, error } = await query;
                 if (error) throw error;
-                return sendJson(req, res, 200, { sessions: data, server_time: new Date().toISOString() });
+                return sendJson(res, 200, { sessions: data, server_time: new Date().toISOString() });
             }
 
             case 'admin_stop_session': {
@@ -242,7 +247,7 @@ module.exports = async (req, res) => {
                     p_session_id: args.session_id, p_actor: 'admin', p_reason: args.reason || 'admin_stop',
                 });
                 await audit(supabase, 'admin', 'admin_stop_session', 'bot_session', args.session_id, null, data, args.reason || null, null);
-                return sendJson(req, res, 200, data);
+                return sendJson(res, 200, data);
             }
 
             case 'contracts': {
@@ -255,7 +260,7 @@ module.exports = async (req, res) => {
                 if (statusFilter) query = query.eq('status', statusFilter);
                 const { data, error } = await query;
                 if (error) throw error;
-                return sendJson(req, res, 200, { contracts: data, server_time: new Date().toISOString() });
+                return sendJson(res, 200, { contracts: data, server_time: new Date().toISOString() });
             }
 
             case 'audit': {
@@ -265,7 +270,7 @@ module.exports = async (req, res) => {
                     .order('created_at', { ascending: false })
                     .range(Number(args.offset) || 0, (Number(args.offset) || 0) + Math.min(Math.max(Number(args.limit) || 100, 1), 200) - 1);
                 if (error) throw error;
-                return sendJson(req, res, 200, { events: data });
+                return sendJson(res, 200, { events: data });
             }
 
             case 'incidents': {
@@ -275,11 +280,11 @@ module.exports = async (req, res) => {
                     .order('created_at', { ascending: false })
                     .limit(100);
                 if (error) throw error;
-                return sendJson(req, res, 200, { incidents: data });
+                return sendJson(res, 200, { incidents: data });
             }
 
             case 'set_incident_status':
-                return sendJson(req, res, 200, await (async () => {
+                return sendJson(res, 200, await (async () => {
                     const { data, error } = await supabase
                         .from('system_incidents')
                         .update({ status: ['open', 'investigating', 'resolved'].includes(args.status) ? args.status : 'investigating', updated_at: new Date().toISOString() })
@@ -306,20 +311,20 @@ module.exports = async (req, res) => {
                     byUser[key].net_pl += Number(row.profit) || 0;
                     byUser[key].stake += Number(row.stake) || 0;
                 }
-                return sendJson(req, res, 200, { by_user: byUser });
+                return sendJson(res, 200, { by_user: byUser });
             }
 
             case 'admin_set_setting': {
                 const key = String(args.key || '');
                 if (!/^premium_[a-z_]+$/.test(key)) {
-                    return sendJson(req, res, 400, { error: 'Only premium_* settings can be changed here' });
+                    return sendJson(res, 400, { error: 'Only premium_* settings can be changed here' });
                 }
                 const { error } = await supabase
                     .from('app_settings')
                     .upsert({ key, value: String(args.value), description: args.description || null, updated_at: new Date().toISOString() });
                 if (error) throw error;
                 await audit(supabase, 'admin', 'admin_set_setting', 'app_setting', key, null, { value: String(args.value) }, args.reason || null, null);
-                return sendJson(req, res, 200, { success: true });
+                return sendJson(res, 200, { success: true });
             }
 
             case 'get_settings': {
@@ -329,13 +334,13 @@ module.exports = async (req, res) => {
                     .like('key', 'premium_%')
                     .order('key');
                 if (error) throw error;
-                return sendJson(req, res, 200, { settings: data });
+                return sendJson(res, 200, { settings: data });
             }
 
             default:
-                return sendJson(req, res, 400, { error: `Unknown action: ${action}` });
+                return sendJson(res, 400, { error: `Unknown action: ${action}` });
         }
     } catch (error) {
-        return sendJson(req, res, 500, { error: error.message || 'Internal error' });
+        return sendJson(res, 500, { error: error.message || 'Internal error' });
     }
 };

@@ -6,9 +6,9 @@ const rateBuckets = new Map();
 
 const getClientAddress = request =>
     String(
-        request.headers['x-vercel-forwarded-for'] ||
-            request.headers['x-forwarded-for'] ||
-            request.socket?.remoteAddress ||
+        request?.headers?.['x-vercel-forwarded-for'] ||
+            request?.headers?.['x-forwarded-for'] ||
+            request?.socket?.remoteAddress ||
             'unknown'
     )
         .split(',')[0]
