@@ -32,8 +32,11 @@ const MarketingHome = () => {
                     <main className='mkt-page'>
                 <section className='mkt-hero'>
                     <div>
-                        <p className='mkt-eyebrow'>Smart Traders Premium</p>
-                        <h1 className='mkt-title'>A focused trading workspace, run on your rules.</h1>
+                        <p className='mkt-eyebrow'>The private trading desk</p>
+                        <h1 className='mkt-title'>
+                            Smart Traders <span className='mkt-title__gold'>Premium</span>
+                        </h1>
+                        <p className='mkt-tagline'>A focused trading workspace, run on your rules.</p>
                         <p className='mkt-lede'>
                             Smart Traders Premium brings automated Deriv trading, six purpose-built strategy
                             tools and a disciplined journal into one membership — with administrator-verified
@@ -60,6 +63,18 @@ const MarketingHome = () => {
                         </div>
                     </div>
                 </section>
+
+                <div className='mkt-ticker' role='presentation'>
+                    <div className='mkt-ticker__track'>
+                        {[0, 1].map(copy => (
+                            <span className='mkt-ticker__group' key={copy} aria-hidden={copy === 1}>
+                                {['Over/Under', 'Even/Odd', 'Rise/Fall', 'Boom & Crash', 'High/Low Tick', 'Digits Automation V2'].map(tool => (
+                                    <span className='mkt-ticker__item' key={`${copy}-${tool}`}>{tool}</span>
+                                ))}
+                            </span>
+                        ))}
+                    </div>
+                </div>
 
                 <section className='mkt-section'>
                     <div className='mkt-grid'>

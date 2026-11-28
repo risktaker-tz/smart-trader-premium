@@ -41,7 +41,11 @@ const MarketingLayout = () => {
             <nav className='mkt-nav' aria-label='Primary'>
                 <div className='mkt-nav__inner'>
                     <Link className='mkt-nav__brand' to={BASE} aria-label='Smart Traders Premium home'>
-                        <img src={LOGO_SRC} alt='Smart Traders Premium' />
+                        <img src={LOGO_SRC} alt='' />
+                        <span className='mkt-brand' aria-hidden='false'>
+                            <span className='mkt-brand__name'>Smart Traders</span>
+                            <span className='mkt-brand__tier'>Premium</span>
+                        </span>
                     </Link>
                     <div className={`mkt-nav__links ${menuOpen ? 'is-open' : ''}`} id='mkt-primary-links'>
                         {NAV_LINKS.map(link => (
