@@ -6,20 +6,8 @@
     "fra1"
   ],
   "functions": {
-    "api/premium/monitor.js": {
+    "api/premium/[action].js": {
       "maxDuration": 60
-    },
-    "api/premium/admin.js": {
-      "maxDuration": 30
-    },
-    "api/premium/positions.js": {
-      "maxDuration": 60
-    },
-    "api/premium/connections.js": {
-      "maxDuration": 60
-    },
-    "api/premium/sessions.js": {
-      "maxDuration": 30
     }
   },
   "crons": [
