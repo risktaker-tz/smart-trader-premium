@@ -10,19 +10,24 @@ const {
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
-    if (req.method !== 'GET') return sendJson(req, res, 405, { error: 'Method not allowed' });
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
+    if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
 
-    if (!consumeRateLimit('premium:me', 120, 60000, req)) {
-        return sendJson(req, res, 429, { error: 'Too many requests' });
+    const { allowed } = consumeRateLimit(req, 'premium:me', 120, 60000);
+        if (!allowed) {
+            return sendJson(res, 429, { error: 'Too many requests' });
     }
 
     try {
         const user = await getUserFromRequest(req);
-        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
         const profile = await getProfile(supabase, user.id);
-        if (!profile) return sendJson(req, res, 404, { error: 'Profile not found' });
+        if (!profile) return sendJson(res, 404, { error: 'Profile not found' });
 
         const emailConfirmed = Boolean(user.email_confirmed_at || user.confirmed_at);
 
@@ -64,7 +69,7 @@ module.exports = async (req, res) => {
             .eq('id', user.id)
             .then(() => {}, () => {});
 
-        return sendJson(req, res, 200, {
+        return sendJson(res, 200, {
             profile: {
                 id: profile.id,
                 email: profile.email,
@@ -88,6 +93,6 @@ module.exports = async (req, res) => {
             server_time: nowIso,
         });
     } catch (error) {
-        return sendJson(req, res, 500, { error: error.message || 'Internal error' });
+        return sendJson(res, 500, { error: error.message || 'Internal error' });
     }
 };

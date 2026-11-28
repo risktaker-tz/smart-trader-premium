@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import React from 'react';
-import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider, Navigate } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider, Outlet } from 'react-router-dom';
 import LocalStorageSyncWrapper from '@/components/localStorage-sync-wrapper';
 import RoutePromptDialog from '@/components/route-prompt-dialog';
 import { crypto_currencies_display_order, fiat_currencies_display_order } from '@/components/shared';
@@ -10,6 +10,12 @@ import Endpoint from '@/pages/endpoint';
 const AdminLayout = lazy(() => import('@/pages/admin_tz/AdminLayout'));
 const BotsManagementPage = lazy(() => import('@/pages/admin_tz/pages/BotsManagementPage'));
 const StatisticsPage = lazy(() => import('@/pages/admin_tz/pages/StatisticsPage'));
+import MarketingLayout from '@/pages/marketing/MarketingLayout';
+import MarketingHome from '@/pages/marketing/MarketingHome';
+import MarketingServices from '@/pages/marketing/MarketingServices';
+import MarketingHowItWorks from '@/pages/marketing/MarketingHowItWorks';
+import MarketingContact from '@/pages/marketing/MarketingContact';
+import MarketingApply from '@/pages/marketing/MarketingApply';
 import { TAuthData } from '@/types/api-types';
 import { initializeI18n, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
@@ -37,7 +43,7 @@ const router = createBrowserRouter(
                             <LocalStorageSyncWrapper>
                                 <RoutePromptDialog />
                                 <CoreStoreProvider>
-                                    <Layout />
+                                    <Outlet />
                                 </CoreStoreProvider>
                             </LocalStorageSyncWrapper>
                         </StoreProvider>
@@ -45,11 +51,20 @@ const router = createBrowserRouter(
                 </Suspense>
             }
         >
-            {/* All child routes will be passed as children to Layout */}
-            <Route index element={<Navigate to="/home" replace />} />
-            <Route path='home' element={<AppRoot />} />
-            <Route path='tutorials' element={<TutorialsPage />} />
-            <Route path='endpoint' element={<Endpoint />} />
+            {/* Public marketing layer — no authentication required. */}
+            <Route element={<MarketingLayout />}>
+                <Route index element={<MarketingHome />} />
+                <Route path='services' element={<MarketingServices />} />
+                <Route path='how-it-works' element={<MarketingHowItWorks />} />
+                <Route path='contact' element={<MarketingContact />} />
+                <Route path='apply' element={<MarketingApply />} />
+            </Route>
+            {/* Member application shell — premium-gated. */}
+            <Route element={<Layout />}>
+                <Route path='home' element={<AppRoot />} />
+                <Route path='tutorials' element={<TutorialsPage />} />
+                <Route path='endpoint' element={<Endpoint />} />
+            </Route>
             <Route path='callback' element={<CallbackPage />} />
             <Route path='admin_tz' element={<AdminLayout />}>
                 <Route index element={<BotsManagementPage />} />

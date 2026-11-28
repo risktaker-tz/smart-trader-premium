@@ -9,24 +9,29 @@ const {
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
     if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'DELETE') {
-        return sendJson(req, res, 405, { error: 'Method not allowed' });
+        return sendJson(res, 405, { error: 'Method not allowed' });
     }
 
     try {
         const user = await getUserFromRequest(req);
-        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
 
         // Journal reads require premium access; retention follows the policy
         // (user may delete their own records; audit/broker evidence untouched).
         if (req.method === 'GET') {
-            if (!consumeRateLimit('premium:journal', 120, 60000, req)) {
-                return sendJson(req, res, 429, { error: 'Too many requests' });
+            const { allowed } = consumeRateLimit(req, 'premium:journal', 120, 60000);
+                if (!allowed) {
+                    return sendJson(res, 429, { error: 'Too many requests' });
             }
             const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
-            if (entitled !== true) return sendJson(req, res, 403, { error: 'Premium access required' });
+            if (entitled !== true) return sendJson(res, 403, { error: 'Premium access required' });
 
             const url = new URL(req.url, 'https://internal');
             const page = Math.max(1, Number(url.searchParams.get('page')) || 1);
@@ -76,16 +81,17 @@ module.exports = async (req, res) => {
                         `"${String(e.notes || '').replace(/"/g, '""')}"`,
                     ].join(',')
                 );
-                return sendJson(req, res, 200, { csv: [header, ...rows].join('\n') });
+                return sendJson(res, 200, { csv: [header, ...rows].join('\n') });
             }
 
-            return sendJson(req, res, 200, { entries, totals, page, page_size: pageSize, total: count });
+            return sendJson(res, 200, { entries, totals, page, page_size: pageSize, total: count });
         }
 
         if (req.method === 'POST') {
             // Manual journal entry (user records a supervised trade themselves).
-            if (!consumeRateLimit('premium:journal-write', 30, 60000, req)) {
-                return sendJson(req, res, 429, { error: 'Too many requests' });
+            const { allowed } = consumeRateLimit(req, 'premium:journal-write', 30, 60000);
+                if (!allowed) {
+                    return sendJson(res, 429, { error: 'Too many requests' });
             }
             const body = await readJsonBody(req);
             const num = v => (v == null || v === '' ? null : Number(v));
@@ -112,7 +118,7 @@ module.exports = async (req, res) => {
                 .select('id')
                 .single();
             if (error) throw error;
-            return sendJson(req, res, 200, { entry: data });
+            return sendJson(res, 200, { entry: data });
         }
 
         // DELETE — { mode: 'soft' | 'hard', ids?: string[], before?: iso }
@@ -131,8 +137,8 @@ module.exports = async (req, res) => {
         }
         const { data, error } = await query.eq('user_id', user.id).eq('is_deleted', false).select('id');
         if (error) throw error;
-        return sendJson(req, res, 200, { deleted: (data || []).length, mode: 'soft' });
+        return sendJson(res, 200, { deleted: (data || []).length, mode: 'soft' });
     } catch (error) {
-        return sendJson(req, res, 500, { error: error.message || 'Internal error' });
+        return sendJson(res, 500, { error: error.message || 'Internal error' });
     }
 };

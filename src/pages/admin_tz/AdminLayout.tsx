@@ -20,6 +20,7 @@ import { useTranslations } from '@deriv-com/translations';
 import BotsManagementPage from './pages/BotsManagementPage';
 import PremiumAuditPage from './pages/premium/PremiumAuditPage';
 import PremiumBillingPage from './pages/premium/PremiumBillingPage';
+import AdminContactsPage from './pages/premium/AdminContactsPage';
 import PremiumClientsPage from './pages/premium/PremiumClientsPage';
 import PremiumOverviewPage from './pages/premium/PremiumOverviewPage';
 import PremiumSettingsPage from './pages/premium/PremiumSettingsPage';
@@ -103,6 +104,7 @@ const AdminLayout: React.FC = () => {
         { id: ADMIN_TABS.PREMIUM_BILLING, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Payments & Codes') },
         { id: ADMIN_TABS.PREMIUM_TRADING, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Desk') },
         { id: ADMIN_TABS.PREMIUM_AUDIT, icon: <LabelPairedFileShieldCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Audit & Security') },
+        { id: ADMIN_TABS.PREMIUM_CONTACTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Contact Channels') },
         { id: ADMIN_TABS.PREMIUM_SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Settings') },
         { id: ADMIN_TABS.BOTS_MANAGEMENT, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Bots Management') },
         { id: ADMIN_TABS.TRADING_LAB, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Lab Histogram Configuration') },
@@ -158,6 +160,7 @@ const AdminLayout: React.FC = () => {
                 {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
                 {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
                 {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}

@@ -1,0 +1,95 @@
+import { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { Menu, X } from 'lucide-react';
+import './marketing.scss';
+
+const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
+const LOGO_SRC = `${BASE}/custom-logos/tst-high-resolution-logo-transparent.png`;
+
+const NAV_LINKS = [
+    { to: BASE, label: 'Home', match: (exact: string) => exact === BASE || exact === `${BASE}/` },
+    { to: `${BASE}/services`, label: 'Premium Services' },
+    { to: `${BASE}/how-it-works`, label: 'How It Works' },
+    { to: `${BASE}/contact`, label: 'Contact' },
+];
+
+/**
+ * Public marketing shell: sticky navigation, audited Smart Traders logo,
+ * mobile drawer, risk notice and footer. All marketing routes render inside
+ * this layout; the member application shell remains separate.
+ */
+const MarketingLayout = ({ children }: { children?: React.ReactNode }) => {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const { pathname } = useLocation();
+
+    useEffect(() => {
+        setMenuOpen(false);
+    }, [pathname]);
+
+    return (
+        <div className='mkt'>
+            <nav className='mkt-nav' aria-label='Primary'>
+                <div className='mkt-nav__inner'>
+                    <Link className='mkt-nav__brand' to={BASE} aria-label='Smart Traders Premium home'>
+                        <img src={LOGO_SRC} alt='Smart Traders Premium' />
+                    </Link>
+                    <div className={`mkt-nav__links ${menuOpen ? 'is-open' : ''}`} id='mkt-primary-links'>
+                        {NAV_LINKS.map(link => (
+                            <a
+                                key={link.to}
+                                href={link.to}
+                                aria-current={
+                                    (link.match
+                                        ? link.match(pathname)
+                                        : pathname.startsWith(link.to))
+                                        ? 'page'
+                                        : undefined
+                                }
+                            >
+                                {link.label}
+                            </a>
+                        ))}
+                        <a href={`${BASE}/apply`} className='mkt-nav__login'>
+                            Member Login
+                        </a>
+                    </div>
+                    <button
+                        type='button'
+                        className='mkt-nav__toggle'
+                        aria-expanded={menuOpen}
+                        aria-controls='mkt-primary-links'
+                        aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+                        onClick={() => setMenuOpen(open => !open)}
+                    >
+                        {menuOpen ? <X size={20} /> : <Menu size={20} />}
+                    </button>
+                </div>
+            </nav>
+
+            {children}
+
+            <footer className='mkt-footer'>
+                <div className='mkt-footer__inner'>
+                    <span>© {new Date().getFullYear()} Smart Traders Premium. All rights reserved.</span>
+                    <div className='mkt-footer__links'>
+                        <a href={`${BASE}/services`}>Premium Services</a>
+                        <a href={`${BASE}/how-it-works`}>How It Works</a>
+                        <a href={`${BASE}/contact`}>Contact</a>
+                        <a href={`${BASE}/apply`}>Member Login</a>
+                    </div>
+                </div>
+            </footer>
+        </div>
+    );
+};
+
+export const RiskNotice = () => (
+    <div className='mkt-risk' role='note'>
+        <strong>Risk notice:</strong> Trading involves substantial risk of loss and is not suitable for every
+        investor. Automated tools follow your configured rules — they cannot guarantee profit or prevent losses.
+        Never trade with funds you cannot afford to lose. Past performance of any strategy does not predict
+        future results.
+    </div>
+);
+
+export default MarketingLayout;

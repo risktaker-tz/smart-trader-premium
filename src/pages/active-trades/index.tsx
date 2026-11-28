@@ -181,7 +181,7 @@ const SessionLauncher = ({ onStarted }: { onStarted: () => void }) => {
                         <select value={connectionId} onChange={e => setConnectionId(e.target.value)}>
                             {connections.map(c => (
                                 <option key={c.id} value={c.id}>
-                                    {c.loginid} {c.is_virtual ? '(Demo)' : '(Real)'} {c.currency || ''}
+                                    {c.loginid} {c.is_virtual ? '(Practice)' : '(Live)'} {c.currency || ''}
                                 </option>
                             ))}
                         </select>
@@ -481,7 +481,7 @@ const ActiveTradesPage = () => {
                                         <td>
                                             {session.loginid}{' '}
                                             <span className={`premium-chip ${session.is_virtual ? 'premium-chip--demo' : 'premium-chip--live'}`}>
-                                                {session.is_virtual ? 'DEMO' : 'LIVE'}
+                                                {session.is_virtual ? 'PRACTICE' : 'LIVE'}
                                             </span>
                                         </td>
                                         <td>{session.mode}</td>

@@ -68,7 +68,20 @@ export const PremiumProvider = ({ children }: { children: ReactNode }) => {
 export const usePremiumAccess = () => useContext(PremiumContext);
 
 /** Routes that bypass the premium gate (OAuth return, admin, public content). */
-const GATE_EXEMPT_PREFIXES = ['/callback', '/endpoint', '/admin_tz', '/adminTZ', '/tutorials'];
+const GATE_EXEMPT_PREFIXES = [
+    '/callback', '/endpoint', '/admin_tz', '/adminTZ', '/tutorials',
+    '/', '/services', '/how-it-works', '/contact', '/apply',
+];
 
-export const isGateExemptPath = (pathname: string) =>
-    GATE_EXEMPT_PREFIXES.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`) || pathname.startsWith(`${prefix}?`));
+export const isGateExemptPath = (rawPathname: string) => {
+    const base = (process.env.PREMIUM_BASE_PATH || '/premium').replace(/\/$/, '');
+    const pathname = rawPathname.startsWith(`${base}/`) || rawPathname === base
+        ? rawPathname.slice(base.length) || '/'
+        : rawPathname;
+    return GATE_EXEMPT_PREFIXES.some(
+        prefix =>
+            pathname === prefix ||
+            (prefix !== '/' && pathname.startsWith(`${prefix}/`)) ||
+            pathname.startsWith(`${prefix}?`)
+    );
+};

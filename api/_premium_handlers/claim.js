@@ -14,23 +14,28 @@ const ALLOWED_METHODS = new Set([
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
-    if (req.method !== 'POST') return sendJson(req, res, 405, { error: 'Method not allowed' });
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Method not allowed' });
 
-    if (!consumeRateLimit('premium:claim', 5, 60000, req)) {
-        return sendJson(req, res, 429, { error: 'Too many requests' });
+    const { allowed } = consumeRateLimit(req, 'premium:claim', 5, 60000);
+        if (!allowed) {
+            return sendJson(res, 429, { error: 'Too many requests' });
     }
 
     try {
         const user = await getUserFromRequest(req);
-        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         if (!user.email_confirmed_at && !user.confirmed_at) {
-            return sendJson(req, res, 403, { error: 'Email verification required' });
+            return sendJson(res, 403, { error: 'Email verification required' });
         }
         const body = await readJsonBody(req);
         const method = String(body?.method || 'manual').toLowerCase();
         if (!ALLOWED_METHODS.has(method)) {
-            return sendJson(req, res, 400, { error: 'Unsupported payment method' });
+            return sendJson(res, 400, { error: 'Unsupported payment method' });
         }
         const reference = String(body?.reference || '').slice(0, 120);
         const note = String(body?.note || '').slice(0, 1000);
@@ -45,7 +50,7 @@ module.exports = async (req, res) => {
             .single();
         if (error) {
             if (error.code === '23505') {
-                return sendJson(req, res, 409, { error: 'You already have a claim awaiting review' });
+                return sendJson(res, 409, { error: 'You already have a claim awaiting review' });
             }
             throw error;
         }
@@ -54,8 +59,8 @@ module.exports = async (req, res) => {
             claim_id: data.id,
             method,
         });
-        return sendJson(req, res, 200, { claim: data, message: 'Claim submitted for admin review' });
+        return sendJson(res, 200, { claim: data, message: 'Claim submitted for admin review' });
     } catch (error) {
-        return sendJson(req, res, 500, { error: error.message || 'Internal error' });
+        return sendJson(res, 500, { error: error.message || 'Internal error' });
     }
 };

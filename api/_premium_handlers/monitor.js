@@ -580,11 +580,15 @@ const processSession = async (supabase, session, settings) => {
 // ---------------------------------------------------------------------
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
 
     const supabase = serviceClient();
     const authorized = await hasMonitorAuth(req, supabase);
-    if (!authorized) return sendJson(req, res, 401, { error: 'Monitor authentication required' });
+    if (!authorized) return sendJson(res, 401, { error: 'Monitor authentication required' });
 
     const started = Date.now();
     const summary = { sessions_processed: 0, tasks_processed: 0, results: [], errors: [] };
@@ -665,11 +669,11 @@ module.exports = async (req, res) => {
         }
 
         summary.duration_ms = Date.now() - started;
-        return sendJson(req, res, 200, summary);
+        return sendJson(res, 200, summary);
     } catch (error) {
         summary.duration_ms = Date.now() - started;
         summary.fatal = String(error.message || error).slice(0, 300);
         await logIncident(supabase, 'monitor_fatal', 'critical', String(error.message || error).slice(0, 300), {});
-        return sendJson(req, res, 500, summary);
+        return sendJson(res, 500, summary);
     }
 };

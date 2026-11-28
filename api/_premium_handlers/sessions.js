@@ -38,21 +38,26 @@ const validateStrategyConfig = (cfg, settings) => {
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
 
     try {
         const user = await getUserFromRequest(req);
-        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
 
         if (req.method === 'GET') {
             const sessions = await listSessions(supabase, user.id);
-            return sendJson(req, res, 200, { sessions, server_time: new Date().toISOString() });
+            return sendJson(res, 200, { sessions, server_time: new Date().toISOString() });
         }
 
         if (req.method === 'POST') {
-            if (!consumeRateLimit('premium:sessions', 20, 60000, req)) {
-                return sendJson(req, res, 429, { error: 'Too many requests' });
+            const { allowed } = consumeRateLimit(req, 'premium:sessions', 20, 60000);
+                if (!allowed) {
+                    return sendJson(res, 429, { error: 'Too many requests' });
             }
             const body = await readJsonBody(req);
             const settings = await getEntitlement(supabase);
@@ -60,17 +65,17 @@ module.exports = async (req, res) => {
             // --- Server-side entitlement gate (every start) ---
             const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
             if (entitled !== true) {
-                return sendJson(req, res, 403, { error: 'Premium access required (active subscription + approval)' });
+                return sendJson(res, 403, { error: 'Premium access required (active subscription + approval)' });
             }
             const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
             if (tradingAllowed !== true) {
-                return sendJson(req, res, 403, {
+                return sendJson(res, 403, {
                     error: 'Trading is disabled for your account. An administrator must enable trading.',
                 });
             }
 
             if (!settings.globalNewBuysEnabled) {
-                return sendJson(req, res, 503, { error: 'New purchases are globally paused by the administrator' });
+                return sendJson(res, 503, { error: 'New purchases are globally paused by the administrator' });
             }
 
             const connectionId = String(body?.deriv_connection_id || '');
@@ -82,7 +87,7 @@ module.exports = async (req, res) => {
                 .eq('status', 'active')
                 .maybeSingle();
             if (!connection) {
-                return sendJson(req, res, 400, { error: 'Unknown or inactive Deriv connection' });
+                return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
             }
 
             const symbol = String(body?.symbol || '').trim();
@@ -91,18 +96,18 @@ module.exports = async (req, res) => {
             const durationSeconds = Math.max(0, Math.round(Number(body?.duration_seconds) || 0));
             const baseStake = Number(body?.base_stake) || 0;
             if (!symbol || !contractType) {
-                return sendJson(req, res, 400, { error: 'Symbol and contract type are required' });
+                return sendJson(res, 400, { error: 'Symbol and contract type are required' });
             }
             if (!(baseStake >= 0.35)) {
-                return sendJson(req, res, 400, { error: 'Base stake must be at least 0.35' });
+                return sendJson(res, 400, { error: 'Base stake must be at least 0.35' });
             }
             if (!settings.autonomousEnabled && mode === 'autonomous') {
-                return sendJson(req, res, 503, { error: 'Autonomous trading is currently disabled' });
+                return sendJson(res, 503, { error: 'Autonomous trading is currently disabled' });
             }
 
             // --- Mode boundary: >= 15 minutes for autonomous, supervised otherwise ---
             if (mode === 'autonomous' && durationSeconds < settings.minAutonomousSeconds) {
-                return sendJson(req, res, 400, {
+                return sendJson(res, 400, {
                     error: `Autonomous mode requires contract duration of at least ${settings.minAutonomousSeconds / 60} minutes`,
                 });
             }
@@ -131,7 +136,7 @@ module.exports = async (req, res) => {
                 .in('status', ['ready', 'scheduled', 'running', 'waiting_contract'])
                 .eq('mode', 'autonomous');
             if (mode === 'autonomous' && (existing || []).length > 0) {
-                return sendJson(req, res, 409, { error: 'You already have an active autonomous session. Stop it first.' });
+                return sendJson(res, 409, { error: 'You already have an active autonomous session. Stop it first.' });
             }
 
             const nowIso = new Date().toISOString();
@@ -177,7 +182,7 @@ module.exports = async (req, res) => {
                 payload: { mode, symbol, contract_type: contractType, duration_seconds: durationSeconds },
             });
 
-            return sendJson(req, res, 200, {
+            return sendJson(res, 200, {
                 session,
                 note:
                     mode === 'autonomous'
@@ -190,17 +195,17 @@ module.exports = async (req, res) => {
             // Stop: durable, fenced (generation bump). Manual stop has highest precedence.
             const body = await readJsonBody(req);
             const sessionId = String(body?.session_id || '');
-            if (!sessionId) return sendJson(req, res, 400, { error: 'Missing session_id' });
+            if (!sessionId) return sendJson(res, 400, { error: 'Missing session_id' });
             const { data, error } = await supabase.rpc('fn_user_request_stop', {
                 p_session_id: sessionId,
                 p_user_id: user.id,
             });
             if (error) throw error;
-            return sendJson(req, res, 200, data);
+            return sendJson(res, 200, data);
         }
 
-        return sendJson(req, res, 405, { error: 'Method not allowed' });
+        return sendJson(res, 405, { error: 'Method not allowed' });
     } catch (error) {
-        return sendJson(req, res, 500, { error: error.message || 'Internal error' });
+        return sendJson(res, 500, { error: error.message || 'Internal error' });
     }
 };

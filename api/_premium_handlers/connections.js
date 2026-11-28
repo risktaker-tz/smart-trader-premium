@@ -30,45 +30,50 @@ const listDerivAccounts = async (token, appId) => {
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
-    if (req.method === 'OPTIONS') return res.status(204).end();
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
 
     try {
         const user = await getUserFromRequest(req);
-        if (!user) return sendJson(req, res, 401, { error: 'Authentication required' });
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
 
         // Premium access required to register broker connections.
         const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
         if (entitled !== true) {
-            return sendJson(req, res, 403, { error: 'Premium access required' });
+            return sendJson(res, 403, { error: 'Premium access required' });
         }
 
         if (req.method === 'GET') {
             const { data, error } = await supabase.rpc('fn_list_my_connections', { p_user_id: user.id });
             if (error) throw error;
-            return sendJson(req, res, 200, { connections: data || [] });
+            return sendJson(res, 200, { connections: data || [] });
         }
 
         if (req.method === 'POST') {
-            if (!consumeRateLimit('premium:connections', 10, 60000, req)) {
-                return sendJson(req, res, 429, { error: 'Too many requests' });
+            const { allowed } = consumeRateLimit(req, 'premium:connections', 10, 60000);
+                if (!allowed) {
+                    return sendJson(res, 429, { error: 'Too many requests' });
             }
             const body = await readJsonBody(req);
             const apiToken = String(body?.api_token || '').trim();
             if (!/^[A-Za-z0-9_-]{8,128}$/.test(apiToken)) {
-                return sendJson(req, res, 400, { error: 'Invalid API token format' });
+                return sendJson(res, 400, { error: 'Invalid API token format' });
             }
             const appId = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
             const accounts = await listDerivAccounts(apiToken, appId);
             if (!Array.isArray(accounts) || accounts.length === 0) {
-                return sendJson(req, res, 400, { error: 'No Deriv accounts found for this token' });
+                return sendJson(res, 400, { error: 'No Deriv accounts found for this token' });
             }
             const chosenLoginid = String(body?.loginid || accounts[0]?.loginid || '').trim();
             const account = accounts.find(a => String(a.loginid || '').toLowerCase() === chosenLoginid.toLowerCase());
-            if (!account) return sendJson(req, res, 400, { error: 'Account not found under this token' });
+            if (!account) return sendJson(res, 400, { error: 'Account not found under this token' });
 
             const loginid = String(account.loginid || '');
-            if (!isDerivLoginid(loginid)) return sendJson(req, res, 400, { error: 'Invalid account id' });
+            if (!isDerivLoginid(loginid)) return sendJson(res, 400, { error: 'Invalid account id' });
             const isVirtual = account.is_virtual === 1 || account.is_virtual === true ||
                 String(account.account_type || account.type || '').toLowerCase() === 'demo';
 
@@ -94,7 +99,7 @@ module.exports = async (req, res) => {
                 .select('id,loginid,is_virtual,currency,auth_method,status,created_at,updated_at')
                 .single();
             if (error) throw error;
-            return sendJson(req, res, 200, {
+            return sendJson(res, 200, {
                 connection: data,
                 accounts: accounts.map(a => ({
                     loginid: a.loginid,
@@ -107,7 +112,7 @@ module.exports = async (req, res) => {
         if (req.method === 'DELETE') {
             const url = new URL(req.url, 'https://internal');
             const id = url.searchParams.get('id');
-            if (!id) return sendJson(req, res, 400, { error: 'Missing connection id' });
+            if (!id) return sendJson(res, 400, { error: 'Missing connection id' });
             const { data, error } = await supabase
                 .from('deriv_connections')
                 .update({ status: 'revoked', revoked_at: new Date().toISOString(), updated_at: new Date().toISOString() })
@@ -116,7 +121,7 @@ module.exports = async (req, res) => {
                 .select('id,status')
                 .single();
             if (error) throw error;
-            if (!data) return sendJson(req, res, 404, { error: 'Connection not found' });
+            if (!data) return sendJson(res, 404, { error: 'Connection not found' });
             // Stop active sessions bound to this connection (reconciliation continues).
             const { data: sessions } = await supabase
                 .from('bot_sessions')
@@ -131,12 +136,12 @@ module.exports = async (req, res) => {
                     p_reason: 'connection_revoked',
                 });
             }
-            return sendJson(req, res, 200, { revoked: true });
+            return sendJson(res, 200, { revoked: true });
         }
 
-        return sendJson(req, res, 405, { error: 'Method not allowed' });
+        return sendJson(res, 405, { error: 'Method not allowed' });
     } catch (error) {
         const status = error.statusCode || 500;
-        return sendJson(req, res, status, { error: error.message || 'Internal error' });
+        return sendJson(res, status, { error: error.message || 'Internal error' });
     }
 };
