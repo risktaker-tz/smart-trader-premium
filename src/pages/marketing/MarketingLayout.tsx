@@ -18,7 +18,7 @@ const NAV_LINKS = [
  * mobile drawer, risk notice and footer. All marketing routes render inside
  * this layout; the member application shell remains separate.
  */
-const MarketingLayout = ({ children }: { children?: React.ReactNode }) => {
+const MarketingLayout = () => {
     const [menuOpen, setMenuOpen] = useState(false);
     const { pathname } = useLocation();
 

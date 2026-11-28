@@ -11,6 +11,7 @@ import {
     resolveMatchesDigit,
     resolveMatchesRank,
     sortMatchesScannerResults,
+    EXCLUDED_TRADING_LAB_TOOLS,
     TRADING_LAB_CONTRACT_TYPE_OPTIONS,
 } from '../matches-tool-engine';
 
@@ -24,76 +25,26 @@ describe('Trading Lab Matches Tool', () => {
         100
     );
 
-    it('keeps the exact Trading Lab tool order', () => {
+    it('keeps the exact owner-approved six-tool order (blueprint §3.3)', () => {
+        // Excluded source tools were removed by the approved exclusions pass;
+        // the lab ships exactly these six, in this order.
         expect(TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value)).toEqual([
             'over_under',
-            // Advanced Over & Under Pro — directly below the original
-            // Over/Under entry.
-            'advanced_over_under_pro',
-            // Over & Under Automation (a lab-side automation over the
-            // existing DIGITOVER / DIGITUNDER purchase paths).
-            'over_under_automation',
-            // Signal Seeker — the lab-side rotation + four-state
-            // sequencer over the existing DIGITOVER / DIGITUNDER
-            // purchase paths.
-            'signal_seeker',
             'even_odd',
-            'matches_differs',
-            'matches_tool',
-            'differs_tool',
             'rise_fall',
-            // Rise/Fall Boom and Crash Indices — directly below Rise/Fall,
-            // above the Rise and Fall Tool.
             'rise_fall_boom_crash',
-            'rise_fall_tool',
-            'only_ups_downs',
             'high_low_tick',
-            // New contract families — independent cards (see
-            // deriv-contract-catalog.ts).
-            'in_out_contracts',
-            'between_contracts',
-            'touch_no_touch',
-            'reset_call_put',
-            'accumulators',
-            'multipliers',
-            'turbo_options',
-            'asian_options',
-            'vanilla_options',
-            // Hybrid Automation and Strategy Builder close the list;
-            // Digit Trading Automation V2 sits directly below Digit
-            // Trading Automation and directly above Strategy Builder
-            // (V2 master spec §3).
-            'hybrid_automation',
-            'digit_trading_automation',
             'digit_trading_automation_v2',
-            'strategy_builder',
         ]);
     });
 
-    it('anchors the exact 26-tool order with stable identifiers and no duplicates', () => {
-        const values: string[] = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value);
-        // Every tool appears exactly once.
-        expect(new Set(values).size).toBe(values.length);
-        expect(values.length).toBe(26);
-        const indexOf = (value: string) => values.indexOf(value);
-        // Advanced Over & Under Pro sits directly below Over/Under;
-        // Signal Seeker follows the Over and Under Automation.
-        expect(indexOf('advanced_over_under_pro')).toBe(indexOf('over_under') + 1);
-        expect(indexOf('signal_seeker')).toBe(indexOf('over_under_automation') + 1);
-        // Rise/Fall Boom and Crash Indices sits directly between Rise/Fall
-        // and the Rise and Fall Tool; Only Ups/Downs follows it.
-        expect(indexOf('rise_fall_boom_crash')).toBe(indexOf('rise_fall') + 1);
-        expect(indexOf('rise_fall_tool')).toBe(indexOf('rise_fall_boom_crash') + 1);
-        expect(indexOf('only_ups_downs')).toBe(indexOf('rise_fall_tool') + 1);
-        // In/Out precedes Ends Between/Stays Between inside the new
-        // contract families block.
-        expect(indexOf('between_contracts')).toBe(indexOf('in_out_contracts') + 1);
-        // Hybrid Automation, Digit Trading Automation, Digit Trading
-        // Automation V2 and Strategy Builder close the selector in that
-        // exact order (master spec §3 + V2 master spec §3).
-        expect(indexOf('digit_trading_automation')).toBe(indexOf('hybrid_automation') + 1);
-        expect(indexOf('digit_trading_automation_v2')).toBe(indexOf('digit_trading_automation') + 1);
-        expect(indexOf('strategy_builder')).toBe(indexOf('digit_trading_automation_v2') + 1);
+    it('excludes every non-approved source tool from the selector', () => {
+        const approved = new Set<string>(TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value));
+        EXCLUDED_TRADING_LAB_TOOLS.forEach(toolId => {
+            expect(approved.has(toolId)).toBe(false);
+        });
+        // No duplicates inside the approved list.
+        expect(new Set(approved).size).toBe(approved.size);
     });
 
     it('resolves deterministic most and least ranks from one distribution snapshot', () => {

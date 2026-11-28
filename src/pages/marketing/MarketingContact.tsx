@@ -3,7 +3,7 @@ import {
     Facebook, Globe, Instagram, Link2, Mail, MessageCircle, Music2,
     Phone, Send, Twitter, Youtube,
 } from 'lucide-react';
-import MarketingLayout from './MarketingLayout';
+
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
@@ -66,8 +66,7 @@ const MarketingContact = () => {
     const rest = ordered.filter(c => c !== featured);
 
     return (
-        <MarketingLayout>
-            <main className='mkt-page'>
+                    <main className='mkt-page'>
                 <p className='mkt-eyebrow'>Contact</p>
                 <h1 className='mkt-title'>Reach the administrator directly.</h1>
                 <p className='mkt-lede'>
@@ -141,8 +140,7 @@ const MarketingContact = () => {
                     </div>
                 </section>
             </main>
-        </MarketingLayout>
-    );
+            );
 };
 
 export default MarketingContact;

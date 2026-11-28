@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
-import MarketingLayout from './MarketingLayout';
+
 import { supabase } from '@/utils/supabase/client';
 import {
     fetchPremiumMe,
@@ -129,8 +129,7 @@ const MarketingApply = () => {
     ];
 
     return (
-        <MarketingLayout>
-            <main className='mkt-page'>
+                    <main className='mkt-page'>
                 <p className='mkt-eyebrow'>Apply / Member Login</p>
                 <h1 className='mkt-title'>Start your Premium membership application.</h1>
                 <p className='mkt-lede'>
@@ -314,8 +313,7 @@ const MarketingApply = () => {
                     </div>
                 )}
             </main>
-        </MarketingLayout>
-    );
+            );
 };
 
 export default MarketingApply;

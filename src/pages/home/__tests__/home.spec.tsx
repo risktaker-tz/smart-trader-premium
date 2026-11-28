@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -28,18 +29,26 @@ jest.mock('@/utils/supabase/competitions', () => ({
 }));
 
 describe('<Home /> shortcuts', () => {
-    it('places Auto Pattern Detector after Trading Lab and opens the APD workspace', async () => {
+    it('shows the approved shortcut cards and omits excluded modules', async () => {
         const handleMoreTabClick = jest.fn();
 
-        render(<Home handleTabChange={jest.fn()} handleMoreTabClick={handleMoreTabClick} />);
+        // Home uses useNavigate/usePremiumAccess, so it must render inside a Router.
+        render(
+            <MemoryRouter>
+                <Home handleTabChange={jest.fn()} handleMoreTabClick={handleMoreTabClick} />
+            </MemoryRouter>
+        );
 
         const cards = screen.getAllByRole('button').filter(button => button.closest('.smart-home__cards'));
         const cardLabels = cards.map(button => button.querySelector('strong')?.textContent);
 
-        expect(cardLabels.indexOf('Auto Pattern Detector')).toBe(cardLabels.indexOf('Trading Lab') + 1);
+        // Auto Pattern Detector was removed by the approved exclusions pass.
+        expect(cardLabels).not.toContain('Auto Pattern Detector');
+        // The approved order: Trading Lab → Trading Journal → Active Trades.
+        expect(cardLabels.indexOf('Trading Journal')).toBe(cardLabels.indexOf('Trading Lab') + 1);
+        expect(cardLabels.indexOf('Active Trades')).toBe(cardLabels.indexOf('Trading Journal') + 1);
 
-        await userEvent.click(screen.getByRole('button', { name: /Auto Pattern Detector/i }));
-
-        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.AUTO_PATTERN_DETECTOR);
+        await userEvent.click(screen.getByRole('button', { name: /Trading Journal/i }));
+        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.TRADING_JOURNAL);
     });
 });

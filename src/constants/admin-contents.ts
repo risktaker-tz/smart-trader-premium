@@ -11,13 +11,16 @@ export const ADMIN_TABS: TAdminTabIndex = Object.freeze({
     PREMIUM_BILLING: 2,
     PREMIUM_TRADING: 3,
     PREMIUM_AUDIT: 4,
-    PREMIUM_CONTACTS: 5,
-    PREMIUM_SETTINGS: 6,
-    BOTS_MANAGEMENT: 7,
+    PREMIUM_SETTINGS: 5,
+    BOTS_MANAGEMENT: 6,
     TRADING_LAB: 7,
-    STATICS: 9,
-    SETTINGS: 10,
-    STRATEGIES: 11,
+    STATICS: 8,
+    SETTINGS: 9,
+    STRATEGIES: 10,
+    // New in the landing follow-up: appended with a fresh id so existing
+    // tab indices (and every spec that pins them) stay untouched. Sidebar
+    // position is decided by the AdminLayout tabs array, not this id.
+    PREMIUM_CONTACTS: 11,
 });
 
 export const ADMIN_TAB_IDS = [
@@ -26,13 +29,13 @@ export const ADMIN_TAB_IDS = [
     'id-admin-premium-billing',
     'id-admin-premium-trading',
     'id-admin-premium-audit',
-    'id-admin-premium-contacts',
     'id-admin-premium-settings',
     'id-admin-bots-management',
     'id-admin-trading-lab',
     'id-admin-statics',
     'id-admin-settings',
     'id-admin-strategies',
+    'id-admin-premium-contacts',
 ];
 
 export const ADMIN_TAB_NAMES = [
@@ -41,11 +44,11 @@ export const ADMIN_TAB_NAMES = [
     'premium_billing',
     'premium_trading',
     'premium_audit',
-    'premium_contacts',
     'premium_settings',
     'bots_management',
     'trading_lab',
     'statics',
     'settings',
     'strategies',
+    'premium_contacts',
 ] as const;

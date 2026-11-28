@@ -1,12 +1,11 @@
 import { Bot, KeyRound, MailCheck, ShieldCheck, Wallet } from 'lucide-react';
-import MarketingLayout, { RiskNotice } from './MarketingLayout';
+import { RiskNotice } from './MarketingLayout';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
 /** How It Works — the two mandatory access layers, as numbered steps. */
 const MarketingHowItWorks = () => (
-    <MarketingLayout>
-        <main className='mkt-page'>
+            <main className='mkt-page'>
             <p className='mkt-eyebrow'>How It Works</p>
             <h1 className='mkt-title'>Access happens in two independent layers.</h1>
             <p className='mkt-lede'>
@@ -109,7 +108,6 @@ const MarketingHowItWorks = () => (
 
             <RiskNotice />
         </main>
-    </MarketingLayout>
-);
+    );
 
 export default MarketingHowItWorks;

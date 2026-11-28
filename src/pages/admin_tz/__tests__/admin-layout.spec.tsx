@@ -98,6 +98,7 @@ const EXPECTED_TAB_ORDER = [
     'Payments & Codes',
     'Trading Desk',
     'Audit & Security',
+    'Contact Channels',
     'Premium Settings',
     'Bots Management',
     'Trading Lab Histogram Configuration',

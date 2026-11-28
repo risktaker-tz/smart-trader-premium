@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-react';
-import MarketingLayout, { RiskNotice } from './MarketingLayout';
+import { RiskNotice } from './MarketingLayout';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 const LOGO_SRC = `${BASE}/custom-logos/tst-high-resolution-logo-transparent.png`;
@@ -29,8 +29,7 @@ const MarketingHome = () => {
     }, []);
 
     return (
-        <MarketingLayout>
-            <main className='mkt-page'>
+                    <main className='mkt-page'>
                 <section className='mkt-hero'>
                     <div>
                         <p className='mkt-eyebrow'>Smart Traders Premium</p>
@@ -135,8 +134,7 @@ const MarketingHome = () => {
 
                 <RiskNotice />
             </main>
-        </MarketingLayout>
-    );
+            );
 };
 
 export default MarketingHome;

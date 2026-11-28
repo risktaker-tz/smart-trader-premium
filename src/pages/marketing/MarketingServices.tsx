@@ -2,14 +2,13 @@ import {
     Bell, Bot, FileClock, FlaskConical, Gauge, MessageSquareShare, NotebookPen,
     ShieldCheck, TimerReset, Wallet,
 } from 'lucide-react';
-import MarketingLayout, { RiskNotice } from './MarketingLayout';
+import { RiskNotice } from './MarketingLayout';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
 /** Premium Services — detailed, grouped, vertically spaced feature information. */
 const MarketingServices = () => (
-    <MarketingLayout>
-        <main className='mkt-page'>
+            <main className='mkt-page'>
             <p className='mkt-eyebrow'>Premium Services</p>
             <h1 className='mkt-title'>What your membership includes</h1>
             <p className='mkt-lede'>
@@ -150,7 +149,6 @@ const MarketingServices = () => (
 
             <RiskNotice />
         </main>
-    </MarketingLayout>
-);
+    );
 
 export default MarketingServices;

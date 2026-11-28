@@ -1,10 +1,17 @@
 import { ADMIN_TAB_IDS, ADMIN_TAB_NAMES, ADMIN_TABS } from '../admin-contents';
 
 describe('admin tab registry', () => {
-    it('keeps the Mobile Services tab addressable under its current name', () => {
-        expect(ADMIN_TABS.MOBILE_PAYMENTS).toBe(6);
-        expect(ADMIN_TAB_NAMES[ADMIN_TABS.MOBILE_PAYMENTS]).toBe('mobile-payments');
-        expect(ADMIN_TAB_IDS[ADMIN_TABS.MOBILE_PAYMENTS]).toBe('id-admin-mobile-payments');
+    it('keeps the Contact Channels tab addressable under its registry entry', () => {
+        // Mobile Payments/Deripay was removed by the approved exclusion pass.
+        expect(ADMIN_TABS.MOBILE_PAYMENTS).toBeUndefined();
+        expect(ADMIN_TABS.PREMIUM_CONTACTS).toBe(11);
+        expect(ADMIN_TAB_NAMES[ADMIN_TABS.PREMIUM_CONTACTS]).toBe('premium_contacts');
+        expect(ADMIN_TAB_IDS[ADMIN_TABS.PREMIUM_CONTACTS]).toBe('id-admin-premium-contacts');
+    });
+
+    it('keeps every tab index unique so deep links stay deterministic', () => {
+        const indexes = Object.values(ADMIN_TABS);
+        expect(new Set(indexes).size).toBe(indexes.length);
     });
 
     it('aligns every tab index with a matching name and id entry', () => {
