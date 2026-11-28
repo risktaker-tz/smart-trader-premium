@@ -60,14 +60,13 @@ CREATE TABLE IF NOT EXISTS public.range_sessions (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE public.range_sessions ENABLE ROW LEVEL SECURITY;
-GRANT SELECT, INSERT ON TABLE public.range_sessions TO authenticated;
+REVOKE INSERT ON TABLE public.range_sessions FROM authenticated;
+GRANT SELECT ON TABLE public.range_sessions TO authenticated;
 GRANT ALL ON TABLE public.range_sessions TO service_role;
 DROP POLICY IF EXISTS "Own range session select" ON public.range_sessions;
 DROP POLICY IF EXISTS "Own range session insert" ON public.range_sessions;
 CREATE POLICY "Own range session select" ON public.range_sessions
     FOR SELECT USING (auth.uid() = user_id);
-CREATE POLICY "Own range session insert" ON public.range_sessions
-    FOR INSERT WITH CHECK (auth.uid() = user_id);
 CREATE INDEX IF NOT EXISTS idx_range_sessions_due ON public.range_sessions (status);
 CREATE INDEX IF NOT EXISTS idx_range_sessions_user ON public.range_sessions (user_id, created_at DESC);
 
@@ -314,7 +313,24 @@ CREATE INDEX IF NOT EXISTS idx_range_incidents_at ON public.range_incidents (at_
 CREATE INDEX IF NOT EXISTS idx_range_incidents_session ON public.range_incidents (session_id, at_utc DESC);
 
 -- ---------------------------------------------------------------------
--- 10. Fenced user stop — atomic generation bump + status + event cancel.
+-- 10. Range-specific command audit. The existing session_commands foreign key
+-- targets bot_sessions and cannot record a Range Trader session.
+-- ---------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.range_command_audit (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    session_id UUID NOT NULL REFERENCES public.range_sessions(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL,
+    command TEXT NOT NULL,
+    payload JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE public.range_command_audit ENABLE ROW LEVEL SECURITY;
+GRANT SELECT, INSERT ON TABLE public.range_command_audit TO service_role;
+CREATE INDEX IF NOT EXISTS idx_range_command_audit_session
+    ON public.range_command_audit (session_id, created_at DESC);
+
+-- ---------------------------------------------------------------------
+-- 11. Fenced user stop — atomic generation bump + status + event cancel.
 --     Mirrors fn_user_request_stop (bot_sessions) semantics for Range Trader.
 -- ---------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.fn_range_user_request_stop(p_session_id UUID, p_user_id UUID)
@@ -326,13 +342,19 @@ AS $$
 DECLARE
     v_count INTEGER;
 BEGIN
+    IF p_user_id IS NULL OR (
+        auth.role() IS DISTINCT FROM 'service_role' AND auth.uid() IS DISTINCT FROM p_user_id
+    ) THEN
+        RAISE EXCEPTION 'Not authorized to stop this range session' USING ERRCODE = '42501';
+    END IF;
+
     UPDATE public.range_sessions
        SET status = 'stop_requested',
            stop_reason = COALESCE(stop_reason, 'owner stop requested'),
            generation = generation + 1,
            updated_at = now()
      WHERE id = p_session_id AND user_id = p_user_id
-       AND status NOT IN ('stopped','completed','suspended','error_requires_review','manually_sold');
+       AND status NOT IN ('stop_requested','stopped','completed','suspended','error_requires_review','manually_sold');
     GET DIAGNOSTICS v_count = ROW_COUNT;
     IF v_count = 0 THEN
         RETURN jsonb_build_object('stopped', false, 'reason', 'not active or not owner');
@@ -341,15 +363,16 @@ BEGIN
        SET status = 'cancelled', updated_at = now()
      WHERE session_id = p_session_id AND status = 'pending'
        AND kind IN ('entry_due','prepare_entry','bridge_due','pre_expiry');
-    INSERT INTO public.session_commands (session_id, user_id, command, actor, payload)
-    VALUES (p_session_id, p_user_id, 'stop', 'user', jsonb_build_object('module', 'range_trader'));
+    INSERT INTO public.range_command_audit (session_id, actor, command, payload)
+    VALUES (p_session_id, 'user:' || p_user_id::text, 'stop', jsonb_build_object('reason', 'owner stop requested'));
     RETURN jsonb_build_object('stopped', true, 'generation_changed', true);
 END;
 $$;
-GRANT EXECUTE ON FUNCTION public.fn_range_user_request_stop(UUID, UUID) TO authenticated;
+REVOKE ALL ON FUNCTION public.fn_range_user_request_stop(UUID, UUID) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.fn_range_user_request_stop(UUID, UUID) TO authenticated, service_role;
 
 -- ---------------------------------------------------------------------
--- 11. Comment header for the audit ledger: range_settlements is the
+-- 12. Comment header for the audit ledger: range_settlements is the
 --     protected financial audit record (retention-managed); the user-facing
 --     journal is range_journal_entries with explicit user deletion only.
 -- ---------------------------------------------------------------------

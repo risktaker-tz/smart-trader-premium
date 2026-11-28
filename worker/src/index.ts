@@ -31,7 +31,8 @@ export interface Env {
     COORDINATOR_SECRET: string;
 }
 
-const API_PATH = /\/premium\/api\/(?:premium\/)?([a-zA-Z]+)/;
+const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z]+)$/;
+const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -47,8 +48,13 @@ export default {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
         const url = new URL(request.url);
         const path = url.pathname.replace(/\/+$/, '') || '/';
+        const isPremiumPath = url.pathname === '/premium' || url.pathname.startsWith('/premium/');
+        const isPublicHost = PUBLIC_HOSTS.has(url.hostname);
+        if (!isPremiumPath) {
+            if (isPublicHost) return fetch(request);
+            if (path !== '/healthz') return jsonResponse({ error: 'Not found' }, 404);
+        }
 
-        // Health probe for the staging workers.dev domain (never a final domain).
         if (path === '/premium/healthz' || path === '/healthz') {
             return jsonResponse({ ok: true, runtime: 'cloudflare-worker', time: new Date().toISOString() });
         }
@@ -56,11 +62,15 @@ export default {
         // Range coordinator wake-up (cron sweep / manual) — secret-gated,
         // before the API dispatch so the generic API matcher cannot shadow it.
         if (path.startsWith('/premium/api/range-coordinator/')) {
+            if (request.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
             const secret = request.headers.get('x-coordinator-secret');
             if (!env.COORDINATOR_SECRET || !secret || secret !== env.COORDINATOR_SECRET) {
                 return jsonResponse({ error: 'Coordinator secret missing or mismatched' }, 403);
             }
-            const sessionId = path.split('/').pop() || '';
+            const sessionId = path.slice('/premium/api/range-coordinator/'.length);
+            if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) {
+                return jsonResponse({ error: 'Invalid session ID' }, 400);
+            }
             const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(sessionId));
             return stub.fetch(new Request(`https://do/range/${sessionId}`, { method: 'POST' }));
         }
@@ -75,6 +85,10 @@ export default {
             } catch (error) {
                 return jsonResponse({ error: String((error as Error)?.message || error) }, 500);
             }
+        }
+
+        if (path === '/premium/api' || path.startsWith('/premium/api/')) {
+            return jsonResponse({ error: 'Unknown Premium API route' }, 404);
         }
 
         // Everything else: static SPA through the assets binding.

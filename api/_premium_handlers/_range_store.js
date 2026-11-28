@@ -171,13 +171,12 @@ class SupabaseRangeStore {
 
     async putCommandAudit(sessionId, actor, command, payload) {
         const { error } = await this.supabase.from('range_command_audit').insert({
-            id: makeId('rcm'),
+            id: makeId(),
             session_id: sessionId,
             actor,
             command,
             payload: payload || null,
         });
-        if (error && /relation|does not exist/i.test(String(error.message))) return; // audit table optional
         if (error) throw error;
     }
 

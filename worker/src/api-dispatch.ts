@@ -48,25 +48,49 @@ export const handlePremiumApi = async (
                 headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
             });
             const user = (await authRes.json()) as { id?: string; email?: string };
-            if (!user?.id) return jsonResponse({ error: 'Authentication required' }, 401);
+            if (!authRes.ok || !user?.id) return jsonResponse({ error: 'Authentication required' }, 401);
+
+            const entitlement = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/fn_has_active_subscription`, {
+                method: 'POST',
+                headers: supabaseHeaders,
+                body: JSON.stringify({ p_user_id: user.id }),
+            });
+            if (!entitlement.ok) return jsonResponse({ error: 'Premium entitlement check unavailable' }, 503);
+            if ((await entitlement.json()) !== true) return jsonResponse({ error: 'Premium access required' }, 403);
 
             if (request.method === 'GET' && url.searchParams.get('op') === 'sessions') {
                 const res = await fetch(
                     `${env.SUPABASE_URL}/rest/v1/range_sessions?select=*&user_id=eq.${user.id}&order=created_at.desc&limit=20`,
                     { headers: supabaseHeaders }
                 );
+                if (!res.ok) return jsonResponse({ error: 'Range sessions unavailable' }, 503);
                 const sessions = (await res.json()) as Array<Record<string, unknown>>;
                 return jsonResponse({ sessions: (sessions || []).map((s) => ({ session: s, layers: [], open_contracts: [] })), server_time: new Date().toISOString(), note: 'layers/open contracts resolve through the session coordinator' });
             }
 
             const body = (await request.json().catch(() => ({}))) as { op?: string; session_id?: string };
             if (request.method === 'POST' && (body.op === 'pump' || body.op === 'start' || body.op === 'stop')) {
-                if (body.session_id) {
-                    const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(body.session_id));
-                    const doRes = await stub.fetch(new Request(`https://do/range/${body.session_id}`, { method: 'POST' }));
-                    return jsonResponse(await doRes.json());
+                if (body.op === 'start') return jsonResponse({ error: 'Range start is pending Cloudflare migration', ported: false }, 501);
+                if (typeof body.session_id !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(body.session_id)) {
+                    return jsonResponse({ error: 'Valid session ID required' }, 400);
                 }
-                return jsonResponse({ processed: 0, note: 'no session id supplied' });
+                const params = new URLSearchParams({ select: 'id', id: `eq.${body.session_id}`, user_id: `eq.${user.id}`, limit: '1' });
+                const sessionRes = await fetch(`${env.SUPABASE_URL}/rest/v1/range_sessions?${params}`, { headers: supabaseHeaders });
+                if (!sessionRes.ok) return jsonResponse({ error: 'Range sessions unavailable' }, 503);
+                const sessions = (await sessionRes.json()) as Array<{ id: string }>;
+                if (sessions.length !== 1) return jsonResponse({ error: 'Session not found' }, 404);
+                if (body.op === 'stop') {
+                    const stopRes = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/fn_range_user_request_stop`, {
+                        method: 'POST',
+                        headers: supabaseHeaders,
+                        body: JSON.stringify({ p_session_id: body.session_id, p_user_id: user.id }),
+                    });
+                    if (!stopRes.ok) return jsonResponse({ error: 'Range session could not be stopped' }, 503);
+                    return jsonResponse(await stopRes.json());
+                }
+
+                const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(body.session_id));
+                return stub.fetch(new Request(`https://do/range/${body.session_id}`, { method: 'POST' }));
             }
             return jsonResponse({ error: 'Unknown range op on worker' }, 400);
         } catch (error) {

@@ -94,7 +94,7 @@ const journal = async (
     extra: Partial<import('./types').RangeJournalEntry> = {}
 ): Promise<void> => {
     await deps.store.putJournal({
-        id: makeId('rj'),
+        id: makeId(),
         session_id: sessionId,
         layer_id: layerId,
         kind,
@@ -124,7 +124,7 @@ const incident = async (
     context?: Record<string, unknown>
 ): Promise<void> => {
     await deps.store.putIncident({
-        id: makeId('ri'),
+        id: makeId(),
         session_id: sessionId,
         layer_id: layerId,
         kind,
@@ -163,7 +163,7 @@ const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer:
     const now = deps.clock.nowMs();
     const boundary = nextBoundaryMs(now, layer.boundary_seconds);
     const entry = makeEvent({
-        id: makeId('ev'),
+        id: makeId(),
         sessionId: session.id,
         layerId: layer.id,
         kind: 'entry_due',
@@ -177,7 +177,7 @@ const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer:
     // (auth/quote warming). It NEVER delays an entry that is already due.
     if (boundary - now > PREPARE_HORIZON_MS) {
         const prep = makeEvent({
-            id: makeId('ev'),
+            id: makeId(),
             sessionId: session.id,
             layerId: layer.id,
             kind: 'prepare_entry',
@@ -207,7 +207,7 @@ const settleContractOnce = async (
     if (duplicate) return { settled: true, profit: contract.profit ?? 0, status: contract.status as ContractStatus };
 
     await deps.store.saveSettlement({
-        id: makeId('rs'),
+        id: makeId(),
         session_id: session.id,
         layer_id: layer.id,
         contract_row_id: contract.id,
@@ -277,7 +277,7 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
 
     const nowIso = toUtcIso(now);
     const session: RangeSession = {
-        id: cmd.session_id ?? makeId('rse'),
+        id: cmd.session_id ?? makeId(),
         user_id: cmd.user_id,
         status: 'waiting_boundary',
         name: cmd.name,
@@ -308,7 +308,7 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
     for (const layerCmd of cmd.layers) {
         seq += 1;
         const layer: RangeLayer = {
-            id: makeId('rl'),
+            id: makeId(),
             session_id: session.id,
             seq,
             label: `L${seq}`,
@@ -433,7 +433,7 @@ export const forceSyncLayer = async (
     await deps.store.cancelEvents({ session_id: session.id, layer_id: layer.id, kinds: ['entry_due', 'prepare_entry'] });
     await deps.store.putEvent(
         makeEvent({
-            id: makeId('ev'),
+            id: makeId(),
             sessionId: session.id,
             layerId: layer.id,
             kind: 'bridge_due',
@@ -487,7 +487,7 @@ const attemptPurchase = async (
         return measured;
     }
     const intent: RangeTradeIntent = {
-        id: makeId('rin'),
+        id: makeId(),
         session_id: session.id,
         layer_id: layer.id,
         boundary_id: key,
@@ -618,7 +618,7 @@ const attemptPurchase = async (
         await journal(deps, session.id, layer.id, 'buy_outcome_unknown', { detail: { boundary_id: key, error: (e as Error).message } });
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'settlement_reconcile',
@@ -642,7 +642,7 @@ const attemptPurchase = async (
         await journal(deps, session.id, layer.id, 'buy_outcome_unknown', { detail: { boundary_id: key } });
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'settlement_reconcile',
@@ -662,7 +662,7 @@ const attemptPurchase = async (
     await deps.store.saveIntent(intent);
 
     const contract: RangeContract = {
-        id: makeId('rc'),
+        id: makeId(),
         session_id: session.id,
         layer_id: layer.id,
         intent_id: intent.id,
@@ -718,7 +718,7 @@ const attemptPurchase = async (
     if (expiryMs - now2 > PREPARE_HORIZON_MS) {
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'pre_expiry',
@@ -731,7 +731,7 @@ const attemptPurchase = async (
     }
     await deps.store.putEvent(
         makeEvent({
-            id: makeId('ev'),
+            id: makeId(),
             sessionId: session.id,
             layerId: layer.id,
             kind: 'settlement_reconcile',
@@ -848,7 +848,7 @@ const entryDue = async (
         });
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'settlement_reconcile',
@@ -935,7 +935,7 @@ const bridgeDue = async (
         // remaining time is an exact whole-unit multiple.
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'bridge_due',
@@ -987,7 +987,7 @@ const reconcileEvent = async (
                     detail: { matched_via: 'portfolio' },
                 });
                 const contract: RangeContract = {
-                    id: makeId('rc'),
+                    id: makeId(),
                     session_id: session.id,
                     layer_id: layer.id,
                     intent_id: intent.id,
@@ -1017,7 +1017,7 @@ const reconcileEvent = async (
                 }
                 await deps.store.putEvent(
                     makeEvent({
-                        id: makeId('ev'),
+                        id: makeId(),
                         sessionId: session.id,
                         layerId: layer.id,
                         kind: 'settlement_reconcile',
@@ -1052,7 +1052,7 @@ const reconcileEvent = async (
         // Still open: bounded re-poll — no permanent watch loop.
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'settlement_reconcile',
@@ -1138,7 +1138,7 @@ const recoverySweep = async (
         if (intent.status === 'outcome_unknown') {
             await deps.store.putEvent(
                 makeEvent({
-                    id: makeId('ev'),
+                    id: makeId(),
                     sessionId: session.id,
                     layerId: intent.layer_id,
                     kind: 'settlement_reconcile',
@@ -1155,7 +1155,7 @@ const recoverySweep = async (
     for (const c of open) {
         await deps.store.putEvent(
             makeEvent({
-                id: makeId('ev'),
+                id: makeId(),
                 sessionId: session.id,
                 layerId: c.layer_id,
                 kind: 'settlement_reconcile',
@@ -1263,7 +1263,7 @@ export const sellContracts = async (
                 const duplicate = await deps.store.hasSettlement(contract.broker_contract_id, contract.loginid);
                 if (!duplicate) {
                     await deps.store.saveSettlement({
-                        id: makeId('rs'),
+                        id: makeId(),
                         session_id: session.id,
                         layer_id: contract.layer_id,
                         contract_row_id: contract.id,
@@ -1313,7 +1313,7 @@ export const addLayer = async (
         throw new EngineError(`Layer cap (${session.strategy.max_layers}) reached.`, 'LAYER_CAP');
     const nowIso = toUtcIso(deps.clock.nowMs());
     const layer: RangeLayer = {
-        id: makeId('rl'),
+        id: makeId(),
         session_id: session.id,
         seq: layers.length + 1,
         label: `L${layers.length + 1}`,

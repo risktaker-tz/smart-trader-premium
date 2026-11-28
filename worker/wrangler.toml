@@ -37,6 +37,5 @@ SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS
 # ── PRODUCTION ROUTES (applied ONLY after the owner-approved Namecheap
 #    delegation; verified against an active zone — MASTER BRIEF §13) ──
 # routes = [
-#   { pattern = "dsmarttraders.com/premium", zone_name = "dsmarttraders.com" },
-#   { pattern = "dsmarttraders.com/premium/*", zone_name = "dsmarttraders.com" },
+#   { pattern = "dsmarttraders.com/premium*", zone_name = "dsmarttraders.com" },
 # ]
