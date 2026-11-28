@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, Outlet, useLocation } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import './marketing.scss';
 
@@ -65,13 +65,13 @@ const MarketingLayout = () => {
         <div className='mkt'>
             <nav className='mkt-nav' aria-label='Primary'>
                 <div className='mkt-nav__inner'>
-                    <Link className='mkt-nav__brand' to={BASE} aria-label='Smart Traders Premium home'>
+                    <a className='mkt-nav__brand' href={BASE} aria-label='Smart Traders Premium home'>
                         <img src={LOGO_SRC} alt='' />
                         <span className='mkt-brand' aria-hidden='false'>
                             <span className='mkt-brand__name'>Smart Traders</span>
                             <span className='mkt-brand__tier'>Premium</span>
                         </span>
-                    </Link>
+                    </a>
                     <div className={`mkt-nav__links ${menuOpen ? 'is-open' : ''}`} id='mkt-primary-links'>
                         {NAV_LINKS.map(link => (
                             <a
