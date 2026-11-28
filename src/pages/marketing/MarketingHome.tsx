@@ -3,7 +3,7 @@ import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-
 import { RiskNotice } from './MarketingLayout';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
-const LOGO_SRC = `${BASE}/custom-logos/tst-high-resolution-logo-transparent.png`;
+const LOGO_SRC = `${BASE}/custom-logos/ds-mark-rounded.png`;
 
 type TChannel = { id: string; type: string; label: string; href: string; featured: boolean };
 

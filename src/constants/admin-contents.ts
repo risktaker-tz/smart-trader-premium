@@ -21,6 +21,8 @@ export const ADMIN_TABS: TAdminTabIndex = Object.freeze({
     // tab indices (and every spec that pins them) stay untouched. Sidebar
     // position is decided by the AdminLayout tabs array, not this id.
     PREMIUM_CONTACTS: 11,
+    // Landing/cutover follow-up: Live Signals console.
+    PREMIUM_SIGNALS: 12,
 });
 
 export const ADMIN_TAB_IDS = [
@@ -36,6 +38,7 @@ export const ADMIN_TAB_IDS = [
     'id-admin-settings',
     'id-admin-strategies',
     'id-admin-premium-contacts',
+    'id-admin-premium-signals',
 ];
 
 export const ADMIN_TAB_NAMES = [
@@ -51,4 +54,5 @@ export const ADMIN_TAB_NAMES = [
     'settings',
     'strategies',
     'premium_contacts',
+    'premium_signals',
 ] as const;

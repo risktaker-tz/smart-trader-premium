@@ -1,0 +1,24 @@
+
+.signals-admin-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+    gap: 10px;
+    margin-bottom: 16px;
+}
+
+.signals-admin-kpi {
+    border: 1px solid var(--border-divider, #d6dadd);
+    border-radius: 12px;
+    padding: 12px 14px;
+    background: var(--grouped-section-background, #fff);
+}
+
+.signals-admin-kpi strong {
+    display: block;
+    font-size: 1.3rem;
+}
+
+.signals-admin-kpi span {
+    color: var(--text-less-prominent);
+    font-size: 0.78rem;
+}

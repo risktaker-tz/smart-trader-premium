@@ -4,7 +4,9 @@ import { Menu, X } from 'lucide-react';
 import './marketing.scss';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
-const LOGO_SRC = `${BASE}/custom-logos/tst-high-resolution-logo-transparent.png`;
+// Derived Premium asset: rounded-corner version of the authentic red ds mark
+// (source file preserved; see docs/design/FIRST_ACCESS_UI_UX_GUIDELINES.md).
+const LOGO_SRC = `${BASE}/custom-logos/ds-mark-rounded.png`;
 
 const NAV_LINKS = [
     { to: BASE, label: 'Home', match: (exact: string) => exact === BASE || exact === `${BASE}/` },
@@ -75,8 +77,15 @@ const MarketingLayout = () => {
                         <a href={`${BASE}/services`}>Premium Services</a>
                         <a href={`${BASE}/how-it-works`}>How It Works</a>
                         <a href={`${BASE}/contact`}>Contact</a>
+                        <a href={`${BASE}/terms`}>Terms</a>
+                        <a href={`${BASE}/privacy`}>Privacy</a>
                         <a href={`${BASE}/apply`}>Member Login</a>
                     </div>
+                    <p style={{ margin: '10px 0 0', fontSize: '0.8rem', lineHeight: 1.55, color: 'var(--mkt-muted)', flexBasis: '100%' }}>
+                        Trading involves substantial risk of loss. Smart Traders Premium provides software and
+                        optional advisory signals; it is not financial advice, does not guarantee outcomes, and
+                        members remain responsible for their own Deriv accounts and orders.
+                    </p>
                 </div>
             </footer>
         </div>

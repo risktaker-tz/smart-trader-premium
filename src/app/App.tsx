@@ -16,6 +16,8 @@ import MarketingServices from '@/pages/marketing/MarketingServices';
 import MarketingHowItWorks from '@/pages/marketing/MarketingHowItWorks';
 import MarketingContact from '@/pages/marketing/MarketingContact';
 import MarketingApply from '@/pages/marketing/MarketingApply';
+import MarketingTerms from '@/pages/marketing/MarketingTerms';
+import MarketingPrivacy from '@/pages/marketing/MarketingPrivacy';
 import { TAuthData } from '@/types/api-types';
 import { initializeI18n, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
@@ -58,6 +60,8 @@ const router = createBrowserRouter(
                 <Route path='how-it-works' element={<MarketingHowItWorks />} />
                 <Route path='contact' element={<MarketingContact />} />
                 <Route path='apply' element={<MarketingApply />} />
+                <Route path='terms' element={<MarketingTerms />} />
+                <Route path='privacy' element={<MarketingPrivacy />} />
             </Route>
             {/* Member application shell — premium-gated. */}
             <Route element={<Layout />}>
