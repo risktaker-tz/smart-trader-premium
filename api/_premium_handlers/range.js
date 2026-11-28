@@ -113,7 +113,7 @@ module.exports = async (req, res) => {
                     .order('created_at', { ascending: false })
                     .limit(20);
                 if (error) {
-                    if (/relation|does not exist/i.test(String(error.message))) {
+                    if (/relation|does not exist|schema cache|Could not find the table/i.test(String(error.message))) {
                         return sendJson(res, 503, {
                             error: 'Range Trader schema not migrated yet — run supabase/migrations/premium/0006_range_trader.sql',
                         });
@@ -303,11 +303,19 @@ module.exports = async (req, res) => {
             // Called by client heartbeat and the monitor sweep; after the
             // Cloudflare migration the Durable Object alarm owns this.
             const store = new SupabaseRangeStore(supabase);
-            const { data: sessions } = await supabase
+            const { data: sessions, error: sessErr } = await supabase
                 .from('range_sessions')
                 .select('id,deriv_connection_id,status')
                 .eq('user_id', user.id)
                 .in('status', ['waiting_boundary', 'preparing_entry', 'buy_outcome_unknown', 'open', 'reconciling', 'stop_requested']);
+            if (sessErr) {
+                if (/relation|does not exist|schema cache|Could not find the table/i.test(String(sessErr.message))) {
+                    return sendJson(res, 503, {
+                        error: 'Range Trader schema not migrated yet — run supabase/migrations/premium/0006_range_trader.sql',
+                    });
+                }
+                throw sessErr;
+            }
             const processed = [];
             for (const s of (sessions || []).slice(0, 5)) {
                 const conn = await getConnection(supabase, user.id, s.deriv_connection_id);

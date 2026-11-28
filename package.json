@@ -99,6 +99,7 @@
     "@babel/preset-env": "^7.24.7",
     "@babel/preset-react": "^7.24.7",
     "@babel/preset-typescript": "^7.24.1",
+    "@cloudflare/workers-types": "^5.20261128.1",
     "@deriv-com/shiftai-cli": "^1.0.7",
     "@deriv/api-types": "^1.0.2463",
     "@jest/globals": "^29.7.0",
@@ -162,7 +163,8 @@
     "url": "^0.11.3",
     "webpack": "^5.92.1",
     "webpack-cli": "^5.1.4",
-    "webpack-dev-server": "^5.1.0"
+    "webpack-dev-server": "^5.1.0",
+    "wrangler": "^4.169.0"
   },
   "optionalDependencies": {
     "@rspack/binding-linux-x64-gnu": "1.0.14",
