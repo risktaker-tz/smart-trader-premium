@@ -12,6 +12,7 @@ const {
     getUserFromRequest,
     getProfile,
     prepareCors,
+    readJsonBody,
     sendJson,
     serviceClient,
 } = require('./_prem');
