@@ -1,0 +1,1378 @@
+/**
+ * Range Trader — autonomous engine state machine (MASTER BRIEF §4–§8).
+ *
+ * Pure, framework-portable logic over injected Store/Broker/Clock. The same
+ * `processDueEvents` pump runs from a Vercel monitor invocation today and
+ * from a Cloudflare Durable Object alarm after migration. Every handler is
+ * idempotent (at-least-once alarm delivery safe), re-checks freshness, and
+ * treats broker-confirmed terminal state as the ONLY authoritative signal.
+ *
+ * STOP has highest priority over timers, purchase intents and recovery.
+ * A sold leg is never auto-replaced. Dependent trades never fire on stale or
+ * speculative settlements.
+ */
+
+import {
+    AccountSnapshot,
+    EntitlementSnapshot,
+    ProcessedEventResult,
+    RangeContract,
+    RangeEvent,
+    RangeLayer,
+    RangeSession,
+    RangeTradeIntent,
+    SellResult,
+    TERMINAL_SESSION_STATUSES,
+    ContractStatus,
+    GRID_PRESETS_SECONDS,
+} from './types';
+import {
+    boundaryId,
+    fromUtcIso,
+    isBoundaryDue,
+    nextBoundaryMs,
+    toUtcIso,
+} from './clock';
+import { BrokerDurationCaps, planBridge } from './force-sync';
+import { Broker } from './broker';
+import { UNIT_MS } from './types';
+import { buildDedupeKey, makeEvent, PREPARE_HORIZON_MS } from './events';
+import { evaluateRisk, nextRecoveryStake } from './risk';
+import { makeId, RangeStore } from './store';
+
+export interface EngineDeps {
+    store: RangeStore;
+    broker: Broker;
+    clock: { nowMs(): number };
+    /** Verified broker clock offset + latency tolerance — measured, not invented. */
+    onBoundaryToleranceMs: number;
+    /** Measured quote+network+broker latency budget for bridge feasibility. */
+    executionLatencyMs: number;
+    /** Documented grid alignment tolerance. */
+    alignmentToleranceMs: number;
+    /** Bounded reconciliation polling interval while a contract is open. */
+    reconcilePollMs?: number;
+    /** Request id for audit correlation. */
+    requestId?: string;
+}
+
+export interface StartCommand {
+    session_id?: string;
+    name: string;
+    user_id: string;
+    strategy: RangeSession['strategy'];
+    account_kind: 'practice' | 'live';
+    deriv_connection_id: string;
+    loginid: string;
+    is_virtual: boolean;
+    currency: string;
+    layers: Array<{
+        symbol: string;
+        contract_type: string;
+        direction: RangeLayer['config']['direction'];
+        barrier?: string | null;
+        barrier_offset?: number | null;
+    }>;
+    nowMs?: number;
+}
+
+export class EngineError extends Error {
+    constructor(message: string, public readonly code: string) {
+        super(message);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+const journal = async (
+    deps: EngineDeps,
+    sessionId: string,
+    layerId: string | null,
+    kind: import('./types').RangeJournalKind,
+    extra: Partial<import('./types').RangeJournalEntry> = {}
+): Promise<void> => {
+    await deps.store.putJournal({
+        id: makeId('rj'),
+        session_id: sessionId,
+        layer_id: layerId,
+        kind,
+        at_utc: toUtcIso(deps.clock.nowMs()),
+        planned_entry_utc: null,
+        actual_entry_utc: null,
+        planned_settlement_utc: null,
+        actual_settlement_utc: null,
+        broker_contract_id: null,
+        symbol: null,
+        grid_seconds: null,
+        drift_ms: null,
+        amount: null,
+        profit: null,
+        detail: null,
+        ...extra,
+    });
+};
+
+const incident = async (
+    deps: EngineDeps,
+    kind: string,
+    severity: 'info' | 'warn' | 'critical',
+    message: string,
+    sessionId: string | null,
+    layerId: string | null,
+    context?: Record<string, unknown>
+): Promise<void> => {
+    await deps.store.putIncident({
+        id: makeId('ri'),
+        session_id: sessionId,
+        layer_id: layerId,
+        kind,
+        severity,
+        message,
+        context: context ?? null,
+        at_utc: toUtcIso(deps.clock.nowMs()),
+    });
+};
+
+const capsFromFamilies = (
+    families: Awaited<ReturnType<Broker['getContractsFor']>>,
+    contractType: string
+): Record<string, BrokerDurationCaps> | null => {
+    const family = families.find(f => f.contract_type === contractType);
+    if (!family) return null;
+    const out: Record<string, BrokerDurationCaps> = {};
+    for (const r of family.duration_ranges) out[r.duration_unit] = { min: r.min, max: r.max, unit: r.duration_unit };
+    return out;
+};
+
+/** Qualification gate re-run before EVERY purchase (§3, §7). */
+const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boolean; reason?: string; caps?: Record<string, BrokerDurationCaps> }> => {
+    const symbols = await deps.broker.listActiveSymbols();
+    const info = symbols.find(s => s.symbol === layer.config.symbol);
+    if (!info) return { ok: false, reason: `Symbol ${layer.config.symbol} is no longer active.` };
+    if (!info.exchange_is_open || info.is_trading_suspended)
+        return { ok: false, reason: `Market ${layer.config.symbol} is closed or suspended — boundary skipped.` };
+    const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);
+    const caps = capsFromFamilies(families, layer.config.contract_type);
+    if (!caps) return { ok: false, reason: `Contract family ${layer.config.contract_type} is not offered for ${layer.config.symbol}.` };
+    return { ok: true, caps };
+};
+
+const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer: RangeLayer): Promise<void> => {
+    const now = deps.clock.nowMs();
+    const boundary = nextBoundaryMs(now, layer.boundary_seconds);
+    const entry = makeEvent({
+        id: makeId('ev'),
+        sessionId: session.id,
+        layerId: layer.id,
+        kind: 'entry_due',
+        dueMs: boundary,
+        dedupeKey: buildDedupeKey(layer.id, 'entry_due', boundary),
+        nowMs: now,
+        payload: { boundary_ms: boundary, grid_seconds: layer.boundary_seconds },
+    });
+    await deps.store.putEvent(entry);
+    // Optional prepare horizon: only when there is a meaningful gap to fill
+    // (auth/quote warming). It NEVER delays an entry that is already due.
+    if (boundary - now > PREPARE_HORIZON_MS) {
+        const prep = makeEvent({
+            id: makeId('ev'),
+            sessionId: session.id,
+            layerId: layer.id,
+            kind: 'prepare_entry',
+            dueMs: boundary - PREPARE_HORIZON_MS,
+            dedupeKey: buildDedupeKey(layer.id, 'prepare_entry', boundary),
+            nowMs: now,
+            payload: { boundary_ms: boundary },
+        });
+        await deps.store.putEvent(prep);
+    }
+    layer.status = 'waiting_boundary';
+    layer.next_boundary_utc = toUtcIso(boundary);
+    await deps.store.saveLayer(layer);
+};
+
+const settleContractOnce = async (
+    deps: EngineDeps,
+    session: RangeSession,
+    layer: RangeLayer,
+    contract: RangeContract
+): Promise<{ settled: boolean; profit: number | null; status: ContractStatus }> => {
+    const view = await deps.broker.openContract(contract.broker_contract_id);
+    if (view.status !== 'won' && view.status !== 'lost' && view.status !== 'sold') {
+        return { settled: false, profit: null, status: view.status };
+    }
+    const duplicate = await deps.store.hasSettlement(contract.broker_contract_id, contract.loginid);
+    if (duplicate) return { settled: true, profit: contract.profit ?? 0, status: contract.status as ContractStatus };
+
+    await deps.store.saveSettlement({
+        id: makeId('rs'),
+        session_id: session.id,
+        layer_id: layer.id,
+        contract_row_id: contract.id,
+        broker_contract_id: contract.broker_contract_id,
+        loginid: contract.loginid,
+        status: view.status,
+        profit: view.profit,
+        settled_utc: toUtcIso(view.observedTerminalMs ?? deps.clock.nowMs()),
+        is_manual_sale: view.status === 'sold',
+        created_at: toUtcIso(deps.clock.nowMs()),
+    });
+
+    contract.status = view.status;
+    contract.profit = view.profit;
+    contract.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveContract(contract);
+
+    session.cumulative_pl = Math.round((session.cumulative_pl + view.profit) * 100) / 100;
+    session.trade_count = session.trade_count; // unchanged here; counted at buy
+    if (view.status === 'won') session.win_count += 1;
+    if (view.status === 'lost') session.loss_count += 1;
+    session.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveSession(session);
+
+    const plannedExpiry = contract.expiry_time_utc ? fromUtcIso(contract.expiry_time_utc) : null;
+    const drift = plannedExpiry && view.observedTerminalMs ? view.observedTerminalMs - plannedExpiry : null;
+    await journal(deps, session.id, layer.id, 'settlement', {
+        broker_contract_id: contract.broker_contract_id,
+        symbol: contract.symbol,
+        planned_settlement_utc: contract.expiry_time_utc,
+        actual_settlement_utc: toUtcIso(view.observedTerminalMs ?? deps.clock.nowMs()),
+        drift_ms: drift,
+        profit: view.profit,
+        detail: { status: view.status, stake: contract.stake, currency: contract.currency },
+    });
+    return { settled: true, profit: view.profit, status: view.status };
+};
+
+/* ------------------------------------------------------------------ */
+/* Session lifecycle                                                   */
+/* ------------------------------------------------------------------ */
+
+export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise<RangeSession> => {
+    const now = cmd.nowMs ?? deps.clock.nowMs();
+    if (!GRID_PRESETS_SECONDS.includes(cmd.strategy.grid_seconds as (typeof GRID_PRESETS_SECONDS)[number])) {
+        throw new EngineError(`Grid preset ${cmd.strategy.grid_seconds}s is not an approved preset.`, 'BAD_GRID');
+    }
+    if (!(cmd.strategy.duration_value > 0)) throw new EngineError('Duration must be positive.', 'BAD_DURATION');
+    if (cmd.layers.length < 1) throw new EngineError('At least one layer is required.', 'BAD_LAYERS');
+    if (cmd.layers.length > cmd.strategy.max_layers)
+        throw new EngineError(`At most ${cmd.strategy.max_layers} layers may start together.`, 'TOO_MANY_LAYERS');
+
+    // Below-15-minute durations are a supervised exception; the engine refuses
+    // to schedule sub-grid-minimum entries outside the one-time Force Sync
+    // bridge (which is flagged is_bridge and handled separately).
+    const durationSeconds =
+        cmd.strategy.duration_unit === 'd'
+            ? cmd.strategy.duration_value * 86400
+            : cmd.strategy.duration_unit === 'h'
+              ? cmd.strategy.duration_value * 3600
+              : cmd.strategy.duration_unit === 'm'
+                ? cmd.strategy.duration_value * 60
+                : cmd.strategy.duration_value;
+    if (durationSeconds < 900 && !cmd.strategy.allow_sub_15m_supervised) {
+        throw new EngineError('Durations under 15 minutes require supervised mode.', 'SUB_GRID_MIN');
+    }
+
+    const nowIso = toUtcIso(now);
+    const session: RangeSession = {
+        id: cmd.session_id ?? makeId('rse'),
+        user_id: cmd.user_id,
+        status: 'waiting_boundary',
+        name: cmd.name,
+        strategy: cmd.strategy,
+        generation: 1,
+        permission_epoch: 0,
+        account_kind: cmd.account_kind,
+        deriv_connection_id: cmd.deriv_connection_id,
+        loginid: cmd.loginid,
+        currency: cmd.currency,
+        trade_count: 0,
+        win_count: 0,
+        loss_count: 0,
+        cumulative_pl: 0,
+        session_start_utc: nowIso,
+        session_end_utc: cmd.strategy.trading_deadline_utc,
+        stop_reason: null,
+        last_error: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+    };
+    await deps.store.saveSession(session);
+    await journal(deps, session.id, null, 'session_started', {
+        detail: { grid_seconds: cmd.strategy.grid_seconds, duration: `${cmd.strategy.duration_value}${cmd.strategy.duration_unit}`, layers: cmd.layers.length },
+    });
+
+    let seq = 0;
+    for (const layerCmd of cmd.layers) {
+        seq += 1;
+        const layer: RangeLayer = {
+            id: makeId('rl'),
+            session_id: session.id,
+            seq,
+            label: `L${seq}`,
+            config: {
+                symbol: layerCmd.symbol,
+                contract_type: layerCmd.contract_type,
+                direction: layerCmd.direction,
+                barrier: layerCmd.barrier ?? null,
+                barrier_offset: layerCmd.barrier_offset ?? null,
+                account_kind: cmd.account_kind,
+                deriv_connection_id: cmd.deriv_connection_id,
+                loginid: cmd.loginid,
+                currency: cmd.currency,
+            },
+            status: 'waiting_boundary',
+            is_bridge: false,
+            bridge_target_boundary_utc: null,
+            suppress_auto_replace: false,
+            boundary_seconds: cmd.strategy.grid_seconds,
+            next_boundary_utc: null,
+            last_entry_utc: null,
+            trade_count: 0,
+            cumulative_pl: 0,
+            recovery_level: 0,
+            generation: session.generation,
+            created_at: nowIso,
+            updated_at: nowIso,
+        };
+        await deps.store.saveLayer(layer);
+        await journal(deps, session.id, layer.id, 'layer_added', {
+            symbol: layer.config.symbol,
+            grid_seconds: layer.boundary_seconds,
+            detail: { contract_type: layer.config.contract_type, direction: layer.config.direction },
+        });
+        await scheduleNextEntry(deps, session, layer);
+    }
+    await deps.store.putCommandAudit(session.id, `user:${cmd.user_id}`, 'start', {
+        layers: cmd.layers.length,
+        grid_seconds: cmd.strategy.grid_seconds,
+    });
+    return session;
+};
+
+export const stopBot = async (deps: EngineDeps, sessionId: string, actor: string, reason: string): Promise<void> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    const nowIso = toUtcIso(deps.clock.nowMs());
+    session.generation += 1;
+    session.status = 'stop_requested';
+    session.stop_reason = reason;
+    session.updated_at = nowIso;
+    await deps.store.saveSession(session);
+    // Cancel all future purchase/bridge events; settlement reconciliation
+    // events for already-open contracts are intentionally kept.
+    await deps.store.cancelEvents({ session_id: session.id, kinds: ['entry_due', 'prepare_entry', 'bridge_due', 'pre_expiry'] });
+    await journal(deps, session.id, null, 'stop_requested', { detail: { reason } });
+    await deps.store.putCommandAudit(session.id, actor, 'stop', { reason });
+    session.status = 'stopped';
+    session.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveSession(session);
+    await journal(deps, session.id, null, 'stopped', { detail: { reason } });
+};
+
+/* ------------------------------------------------------------------ */
+/* Force Sync                                                          */
+/* ------------------------------------------------------------------ */
+
+export const forceSyncLayer = async (
+    deps: EngineDeps,
+    sessionId: string,
+    layerId: string,
+    actor: string
+): Promise<{ planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (TERMINAL_SESSION_STATUSES.has(session.status))
+        throw new EngineError('Session is stopped/completed — Force Sync unavailable.', 'TERMINAL');
+    const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
+    if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
+    if (layer.is_bridge) throw new EngineError('This leg is already a Force Sync bridge.', 'ALREADY_BRIDGE');
+    // Never double-count an already-open contract: a leg with an open or
+    // unresolved contract cannot bridge-buy another one on top.
+    const openForLayer = (await deps.store.listOpenContracts(sessionId)).filter(c => c.layer_id === layerId);
+    if (openForLayer.length > 0) {
+        throw new EngineError(
+            'This leg still has an open or unresolved contract — settle or sell it before Force Sync.',
+            'CONTRACT_OPEN'
+        );
+    }
+
+    const now = deps.clock.nowMs();
+    const boundary = nextBoundaryMs(now, layer.boundary_seconds);
+    const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);
+    const caps = capsFromFamilies(families, layer.config.contract_type);
+    if (!caps) throw new EngineError('Contract family unsupported — bridge refused.', 'NO_FAMILY');
+
+    const plan = planBridge({
+        nowMs: now,
+        boundaryMs: boundary,
+        supportedUnits: Object.keys(caps) as Array<keyof typeof caps & import('./types').DurationUnit>,
+        caps: caps as never,
+        executionLatencyMs: deps.executionLatencyMs,
+        alignmentToleranceMs: deps.alignmentToleranceMs,
+    });
+
+    if (!plan.feasible) {
+        await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: plan.reason } });
+        await deps.store.putCommandAudit(session.id, actor, 'force_sync_skip', { reason: plan.reason });
+        return { planned: false, reason: plan.reason, waitMs: 0, durationUnits: 0, unit: plan.durationUnit };
+    }
+
+    // The bridge leg is marked is_bridge so limits and audits treat it as the
+    // one authorized sub-15-minute exception. The purchase intent itself is
+    // created by attemptPurchase at the moment of purchase (waitMs == 0) so a
+    // replayed alarm can never double-buy.
+    layer.is_bridge = true;
+    layer.bridge_target_boundary_utc = toUtcIso(boundary);
+    layer.status = 'bridge_pending';
+    await deps.store.saveLayer(layer);
+    // The bridge replaces this cycle's normal entry for the leg — cancel its
+    // pending entry/prepare events so the boundary cannot double-buy.
+    await deps.store.cancelEvents({ session_id: session.id, layer_id: layer.id, kinds: ['entry_due', 'prepare_entry'] });
+    await deps.store.putEvent(
+        makeEvent({
+            id: makeId('ev'),
+            sessionId: session.id,
+            layerId: layer.id,
+            kind: 'bridge_due',
+            dueMs: now + plan.waitMs,
+            dedupeKey: buildDedupeKey(layer.id, 'bridge_due', boundary),
+            nowMs: now,
+            payload: { boundary_ms: boundary, duration_units: plan.durationUnits, duration_unit: plan.durationUnit },
+        })
+    );
+    await journal(deps, session.id, layer.id, 'bridge_planned', {
+        planned_entry_utc: toUtcIso(now + plan.waitMs),
+        detail: {
+            reason: plan.reason,
+            duration_units: plan.durationUnits,
+            duration_unit: plan.durationUnit,
+            target_boundary_utc: toUtcIso(boundary),
+        },
+    });
+    await deps.store.putCommandAudit(session.id, actor, 'force_sync', {
+        wait_ms: plan.waitMs,
+        duration: `${plan.durationUnits}${plan.durationUnit}`,
+    });
+    return { planned: true, reason: plan.reason, waitMs: plan.waitMs, durationUnits: plan.durationUnits, unit: plan.durationUnit };
+};
+
+/* ------------------------------------------------------------------ */
+/* Purchase (single idempotent attempt per boundary)                   */
+/* ------------------------------------------------------------------ */
+
+const attemptPurchase = async (
+    deps: EngineDeps,
+    session: RangeSession,
+    layer: RangeLayer,
+    boundaryMs: number,
+    opts: { isBridge: boolean; durationOverride?: { value: number; unit: import('./types').DurationUnit } }
+): Promise<ProcessedEventResult['measured']> => {
+    const now = deps.clock.nowMs();
+    const measured: Record<string, number> = { planned_boundary_ms: boundaryMs };
+
+    // STOP wins over everything.
+    const fresh = await deps.store.loadSession(session.id);
+    if (!fresh || fresh.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(fresh.status)) {
+        return measured;
+    }
+
+    // Idempotency: intent persisted BEFORE any broker call; duplicate delivery
+    // of the same boundary event can never double-purchase.
+    const key = boundaryId(session.id, layer.id, layer.boundary_seconds, boundaryMs);
+    const existing = await deps.store.findIntent(key);
+    if (existing && existing.status !== 'rejected' && existing.status !== 'aborted') {
+        return measured;
+    }
+    const intent: RangeTradeIntent = {
+        id: makeId('rin'),
+        session_id: session.id,
+        layer_id: layer.id,
+        boundary_id: key,
+        attempt_slot: 0,
+        stake: session.strategy.base_stake,
+        is_bridge: opts.isBridge,
+        status: 'persisted',
+        proposal_id: null,
+        broker_contract_id: null,
+        requested_expiry_utc: toUtcIso(boundaryMs),
+        broker_expiry_utc: null,
+        submitted_utc: null,
+        confirmed_utc: null,
+        error: null,
+        created_at: toUtcIso(now),
+        updated_at: toUtcIso(now),
+    };
+    await deps.store.putIntent(intent);
+
+    // Entitlement + risk gates, server-derived, immediately before dispatch.
+    const entitlement = await deps.store.getEntitlement(session.user_id);
+    const account = await deps.store.getAccount(session.loginid);
+    const decision = evaluateRisk(fresh, { stake: intent.stake, is_bridge: opts.isBridge, layer, nowMs: now }, entitlement, account);
+    if (!decision.ok) {
+        intent.status = 'rejected';
+        intent.error = decision.violations.map(x => `${x.code}: ${x.message}`).join(' | ');
+        intent.updated_at = toUtcIso(now);
+        await deps.store.saveIntent(intent);
+        await incident(deps, 'risk_block', 'warn', intent.error, session.id, layer.id, { boundary_id: key });
+        await journal(deps, session.id, layer.id, 'error', { detail: { risk: decision.violations, boundary_id: key } });
+        return measured;
+    }
+
+    // Fresh qualification of symbol/family/duration.
+    const q = await requalify(deps, layer);
+    if (!q.ok || !q.caps) {
+        intent.status = 'aborted';
+        intent.error = q.reason ?? 'Qualification failed';
+        intent.updated_at = toUtcIso(now);
+        await deps.store.saveIntent(intent);
+        await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', { detail: { reason: q.reason } });
+        return measured;
+    }
+
+    // Duration: full-grid config, or the bridge override recomputed NOW.
+    let durationValue = opts.durationOverride?.value ?? fresh.strategy.duration_value;
+    let durationUnit = opts.durationOverride?.unit ?? fresh.strategy.duration_unit;
+
+    // Bridge: recalculate immediately before purchase (never trust the stale
+    // countdown); refuse if the fresh remaining time no longer fits.
+    if (opts.isBridge && !opts.durationOverride) {
+        const boundary = nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
+        const plan = planBridge({
+            nowMs: deps.clock.nowMs(),
+            boundaryMs: boundary,
+            supportedUnits: Object.keys(q.caps) as Array<keyof typeof q.caps & import('./types').DurationUnit>,
+            caps: q.caps as never,
+            executionLatencyMs: deps.executionLatencyMs,
+            alignmentToleranceMs: deps.alignmentToleranceMs,
+        });
+        if (!plan.feasible) {
+            intent.status = 'aborted';
+            intent.error = `Bridge infeasible at purchase time: ${plan.reason}`;
+            await deps.store.saveIntent(intent);
+            await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: plan.reason } });
+            return measured;
+        }
+        durationValue = plan.durationUnits;
+        durationUnit = plan.durationUnit;
+    }
+
+    // Proposal, then verify the broker's expiry against the target boundary.
+    let proposal;
+    try {
+        proposal = await deps.broker.propose({
+            accountCurrency: session.currency,
+            amount: intent.stake,
+            basis: 'stake',
+            contract_type: layer.config.contract_type,
+            currency: session.currency,
+            duration: durationValue,
+            duration_unit: durationUnit,
+            symbol: layer.config.symbol,
+            barrier: layer.config.barrier ?? undefined,
+            barrier_offset: layer.config.barrier_offset ?? undefined,
+            loginid: session.loginid,
+        });
+    } catch (e) {
+        intent.status = 'rejected';
+        intent.error = `Proposal failed: ${(e as Error).message}`;
+        await deps.store.saveIntent(intent);
+        return measured;
+    }
+    intent.status = 'proposal_ok';
+    intent.proposal_id = proposal.id;
+    intent.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveIntent(intent);
+
+    // Full-grid entries: expiry ≈ boundary + configured duration (grid and
+    // duration are independent — §3). Bridges: expiry ≈ the target boundary.
+    const expiryTarget =
+        opts.isBridge ? boundaryMs : boundaryMs + durationValue * UNIT_MS[durationUnit];
+    if (proposal.expiryMs != null && Math.abs(proposal.expiryMs - expiryTarget) > deps.alignmentToleranceMs) {
+        intent.status = 'aborted';
+        intent.error = `Broker expiry ${proposal.expiryMs} is off the targeted boundary ${expiryTarget} beyond tolerance — entry blocked (no off-grid purchase).`;
+        await deps.store.saveIntent(intent);
+        await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
+            detail: { broker_expiry_ms: proposal.expiryMs, target_ms: expiryTarget },
+        });
+        return measured;
+    }
+
+    // Submit one purchase.
+    intent.submitted_utc = toUtcIso(deps.clock.nowMs());
+    measured.submitted_ms = deps.clock.nowMs();
+    let buyResult;
+    try {
+        buyResult = await deps.broker.buy(proposal.id, proposal.ask_price);
+    } catch (e) {
+        intent.status = 'outcome_unknown';
+        intent.error = `Buy response lost: ${(e as Error).message}`;
+        await deps.store.saveIntent(intent);
+        session.status = 'buy_outcome_unknown';
+        await deps.store.saveSession(session);
+        await incident(deps, 'buy_unknown', 'critical', 'Buy outcome unknown — portfolio reconciliation required.', session.id, layer.id, {
+            boundary_id: key,
+        });
+        await journal(deps, session.id, layer.id, 'buy_outcome_unknown', { detail: { boundary_id: key, error: (e as Error).message } });
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: layer.id,
+                kind: 'settlement_reconcile',
+                dueMs: deps.clock.nowMs() + 5000,
+                dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', boundaryMs),
+                nowMs: deps.clock.nowMs(),
+                payload: { reconcile_unknown_intent: intent.id },
+            })
+        );
+        return measured;
+    }
+
+    if (!('contract_id' in buyResult)) {
+        intent.status = 'outcome_unknown';
+        await deps.store.saveIntent(intent);
+        session.status = 'buy_outcome_unknown';
+        await deps.store.saveSession(session);
+        await incident(deps, 'buy_unknown', 'critical', 'Buy response lost — matching against portfolio.', session.id, layer.id, {
+            boundary_id: key,
+        });
+        await journal(deps, session.id, layer.id, 'buy_outcome_unknown', { detail: { boundary_id: key } });
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: layer.id,
+                kind: 'settlement_reconcile',
+                dueMs: deps.clock.nowMs() + 5000,
+                dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', boundaryMs),
+                nowMs: deps.clock.nowMs(),
+                payload: { reconcile_unknown_intent: intent.id },
+            })
+        );
+        return measured;
+    }
+
+    intent.status = 'confirmed';
+    intent.broker_contract_id = buyResult.contract_id;
+    intent.broker_expiry_utc = buyResult.expiryMs != null ? toUtcIso(buyResult.expiryMs) : null;
+    intent.confirmed_utc = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveIntent(intent);
+
+    const contract: RangeContract = {
+        id: makeId('rc'),
+        session_id: session.id,
+        layer_id: layer.id,
+        intent_id: intent.id,
+        broker_contract_id: buyResult.contract_id,
+        loginid: session.loginid,
+        is_virtual: session.account_kind === 'practice',
+        symbol: layer.config.symbol,
+        contract_type: layer.config.contract_type,
+        currency: session.currency,
+        stake: buyResult.buy_price,
+        payout: proposal.payout,
+        purchase_time_utc: buyResult.purchase_timeMs != null ? toUtcIso(buyResult.purchase_timeMs) : null,
+        expiry_time_utc: buyResult.expiryMs != null ? toUtcIso(buyResult.expiryMs) : null,
+        expiry_drift_ms: buyResult.expiryMs != null ? buyResult.expiryMs - expiryTarget : null,
+        status: 'open',
+        profit: null,
+        sell_requested: false,
+        sold_for: null,
+        sold_utc: null,
+        created_at: toUtcIso(deps.clock.nowMs()),
+        updated_at: toUtcIso(deps.clock.nowMs()),
+    };
+    await deps.store.saveContract(contract);
+
+    fresh.trade_count += 1;
+    layer.trade_count += 1;
+    layer.last_entry_utc = intent.submitted_utc;
+    layer.status = 'open_contract';
+    layer.suppress_auto_replace = false;
+    await deps.store.saveLayer(layer);
+    await deps.store.saveSession(fresh);
+
+    measured.broker_purchase_ms = buyResult.purchase_timeMs ?? deps.clock.nowMs();
+    measured.broker_expiry_ms = buyResult.expiryMs ?? 0;
+    measured.expiry_drift_ms = contract.expiry_drift_ms ?? 0;
+
+    await journal(deps, session.id, layer.id, opts.isBridge ? 'bridge_executed' : 'entry_executed', {
+        planned_entry_utc: toUtcIso(boundaryMs),
+        actual_entry_utc: contract.purchase_time_utc,
+        planned_settlement_utc: toUtcIso(expiryTarget),
+        broker_contract_id: buyResult.contract_id,
+        symbol: layer.config.symbol,
+        grid_seconds: layer.boundary_seconds,
+        drift_ms: contract.expiry_drift_ms,
+        amount: contract.stake,
+        detail: { is_bridge: opts.isBridge, longcode: buyResult.longcode },
+    });
+
+    // Arm only useful future events: near-expiry preparation and settlement
+    // reconciliation (plus a bounded poll fallback).
+    const expiryMs = buyResult.expiryMs ?? expiryTarget;
+    const now2 = deps.clock.nowMs();
+    if (expiryMs - now2 > PREPARE_HORIZON_MS) {
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: layer.id,
+                kind: 'pre_expiry',
+                dueMs: expiryMs - PREPARE_HORIZON_MS,
+                dedupeKey: buildDedupeKey(layer.id, 'pre_expiry', expiryMs),
+                nowMs: now2,
+                payload: { broker_contract_id: buyResult.contract_id },
+            })
+        );
+    }
+    await deps.store.putEvent(
+        makeEvent({
+            id: makeId('ev'),
+            sessionId: session.id,
+            layerId: layer.id,
+            kind: 'settlement_reconcile',
+            dueMs: expiryMs + (deps.reconcilePollMs ?? 2000),
+            dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', expiryMs),
+            nowMs: now2,
+            payload: { broker_contract_id: buyResult.contract_id },
+        })
+    );
+    return measured;
+};
+
+/* ------------------------------------------------------------------ */
+/* The main pump                                                       */
+/* ------------------------------------------------------------------ */
+
+export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Promise<ProcessedEventResult[]> => {
+    const now = deps.clock.nowMs();
+    const results: ProcessedEventResult[] = [];
+    const events = await deps.store.listPendingEvents(sessionId ?? null);
+    const due = events
+        .filter(e => Date.parse(e.due_utc) <= now && e.status === 'pending')
+        .sort((a, b) => Date.parse(a.due_utc) - Date.parse(b.due_utc));
+
+    for (const event of due) {
+        await deps.store.markEvent(event.id, 'running', 1);
+        try {
+            const r = await handleEvent(deps, event);
+            results.push(r);
+            await deps.store.markEvent(event.id, 'done');
+        } catch (e) {
+            await deps.store.markEvent(event.id, 'failed', 1);
+            results.push({
+                event_id: event.id,
+                kind: event.kind,
+                session_id: event.session_id,
+                layer_id: event.layer_id,
+                action: 'error',
+                error: (e as Error).message,
+            });
+            await incident(deps, 'event_failed', 'warn', `Event ${event.kind} failed: ${(e as Error).message}`, event.session_id, event.layer_id);
+        }
+    }
+    return results;
+};
+
+const handleEvent = async (deps: EngineDeps, event: RangeEvent): Promise<ProcessedEventResult> => {
+    const base = {
+        event_id: event.id,
+        kind: event.kind,
+        session_id: event.session_id,
+        layer_id: event.layer_id,
+        action: 'noop',
+    };
+    const session = await deps.store.loadSession(event.session_id);
+    if (!session) return { ...base, action: 'session_missing' };
+
+    // STOP is authoritative regardless of which event woke us.
+    if (session.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(session.status)) {
+        if (event.kind === 'settlement_reconcile') return reconcileEvent(deps, event, session, base);
+        return { ...base, action: 'halted_by_stop' };
+    }
+
+    switch (event.kind) {
+        case 'prepare_entry': {
+            // Optional preparation: refresh broker timing/availability only if
+            // the entry is still meaningful. Never a forced wait.
+            const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
+            if (!layer || layer.suppress_auto_replace || layer.status === 'manually_sold') {
+                return { ...base, action: 'prepare_skipped_layer_inactive' };
+            }
+            const boundaryMs = Number((event.payload as { boundary_ms?: number })?.boundary_ms ?? 0);
+            const q = await requalify(deps, layer);
+            return {
+                ...base,
+                action: q.ok ? 'prepared' : `prepare_market_unavailable: ${q.reason}`,
+                measured: { boundary_ms: boundaryMs },
+            };
+        }
+        case 'entry_due':
+            return entryDue(deps, event, session, base);
+        case 'bridge_due':
+            return bridgeDue(deps, event, session, base);
+        case 'pre_expiry':
+        case 'settlement_reconcile':
+            return reconcileEvent(deps, event, session, base);
+        case 'recovery_sweep':
+            return recoverySweep(deps, session, base);
+        case 'authorization_deadline':
+            return authorizationDeadline(deps, session, base);
+        default:
+            return { ...base, action: 'unknown_kind' };
+    }
+};
+
+const entryDue = async (
+    deps: EngineDeps,
+    event: RangeEvent,
+    session: RangeSession,
+    base: Omit<ProcessedEventResult, 'action'>
+): Promise<ProcessedEventResult> => {
+    const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
+    if (!layer) return { ...base, action: 'layer_missing' };
+    if (layer.suppress_auto_replace || layer.status === 'manually_sold' || layer.status === 'stopped') {
+        return { ...base, action: 'suppressed_no_auto_replace' };
+    }
+
+    // Never purchase a dependent trade while a previous contract on this leg
+    // is open or unconfirmed — reconcile first.
+    const openForLayer = (await deps.store.listOpenContracts(session.id)).filter(c => c.layer_id === layer.id);
+    if (openForLayer.length > 0) {
+        await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
+            detail: { reason: 'previous contract not settled at entry boundary — reconcile first, no chase' },
+        });
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: layer.id,
+                kind: 'settlement_reconcile',
+                dueMs: deps.clock.nowMs(),
+                dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', Date.now()),
+                nowMs: deps.clock.nowMs(),
+                payload: { broker_contract_id: openForLayer[0].broker_contract_id },
+            })
+        );
+        // The follow-up entry is scheduled by the settlement handler at the
+        // next ELIGIBLE boundary — never off-grid chasing.
+        return { ...base, action: 'deferred_previous_open' };
+    }
+
+    // On-boundary check with the verified tolerance: "due now" purchases
+    // immediately; a boundary already missed beyond tolerance is skipped
+    // without chasing the price off-grid.
+    const payload = (event.payload ?? {}) as { boundary_ms?: number };
+    const targetBoundary = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
+    const now = deps.clock.nowMs();
+    if (!isBoundaryDue(now, targetBoundary, deps.onBoundaryToleranceMs) && now - targetBoundary > deps.onBoundaryToleranceMs) {
+        // Boundary passed beyond tolerance: do NOT buy late — schedule next.
+        await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
+            detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },
+        });
+        await scheduleNextEntry(deps, session, layer);
+        return { ...base, action: 'skipped_offgrid_next_boundary' };
+    }
+
+    const measured = await attemptPurchase(deps, session, layer, targetBoundary, { isBridge: false });
+    // After a purchase (or skip), schedule the next eligible boundary only if
+    // the session continues. If no contract was opened, the settlement path
+    // (or a later sweep) keeps the cadence alive.
+    const fresh = await deps.store.loadSession(session.id);
+    if (fresh && !TERMINAL_SESSION_STATUSES.has(fresh.status) && fresh.status !== 'buy_outcome_unknown') {
+        const layerFresh = (await deps.store.listLayers(session.id)).find(l => l.id === layer.id);
+        if (layerFresh && layerFresh.status !== 'open_contract' && layerFresh.status !== 'bridge_pending') {
+            await scheduleNextEntry(deps, fresh, layerFresh);
+        }
+    }
+    return { ...base, action: 'purchase_attempted', measured };
+};
+
+const bridgeDue = async (
+    deps: EngineDeps,
+    event: RangeEvent,
+    session: RangeSession,
+    base: Omit<ProcessedEventResult, 'action'>
+): Promise<ProcessedEventResult> => {
+    const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
+    if (!layer) return { ...base, action: 'layer_missing' };
+    if (layer.suppress_auto_replace || layer.status === 'manually_sold' || layer.status === 'stopped') {
+        return { ...base, action: 'bridge_suppressed' };
+    }
+    const payload = (event.payload ?? {}) as { boundary_ms?: number };
+    const boundaryMs = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
+
+    // Recompute the plan NOW (never trust the earlier countdown).
+    const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);
+    const caps = capsFromFamilies(families, layer.config.contract_type);
+    if (!caps) {
+        await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: 'family unsupported at bridge time' } });
+        return { ...base, action: 'bridge_family_unsupported' };
+    }
+    const plan = planBridge({
+        nowMs: deps.clock.nowMs(),
+        boundaryMs,
+        supportedUnits: Object.keys(caps) as Array<keyof typeof caps & import('./types').DurationUnit>,
+        caps: caps as never,
+        executionLatencyMs: deps.executionLatencyMs,
+        alignmentToleranceMs: deps.alignmentToleranceMs,
+    });
+    if (!plan.feasible) {
+        layer.is_bridge = false;
+        layer.status = 'waiting_boundary';
+        await deps.store.saveLayer(layer);
+        await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: plan.reason } });
+        await scheduleNextEntry(deps, session, layer);
+        return { ...base, action: 'bridge_skipped_next_boundary', measured: { reason_ms: deps.clock.nowMs() } };
+    }
+    if (!plan.exactMultiple && plan.waitMs > 0) {
+        // Owner-approved policy: wait the sub-unit remainder, then purchase the
+        // exact whole units — the alarm loop reschedules itself until the
+        // remaining time is an exact whole-unit multiple.
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: layer.id,
+                kind: 'bridge_due',
+                dueMs: deps.clock.nowMs() + plan.waitMs,
+                dedupeKey: buildDedupeKey(layer.id, 'bridge_due', boundaryMs),
+                nowMs: deps.clock.nowMs(),
+                payload: { boundary_ms: boundaryMs },
+            })
+        );
+        return { ...base, action: `bridge_wait_${Math.round(plan.waitMs / 1000)}s`, measured: { wait_ms: plan.waitMs, boundary_ms: boundaryMs } };
+    }
+    const measured = await attemptPurchase(deps, session, layer, boundaryMs, {
+        isBridge: true,
+        durationOverride: { value: plan.durationUnits, unit: plan.durationUnit },
+    });
+    return { ...base, action: 'bridge_attempted', measured };
+};
+
+const reconcileEvent = async (
+    deps: EngineDeps,
+    event: RangeEvent,
+    session: RangeSession,
+    base: Omit<ProcessedEventResult, 'action'>
+): Promise<ProcessedEventResult> => {
+    const payload = (event.payload ?? {}) as { broker_contract_id?: string; reconcile_unknown_intent?: string };
+    const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
+    if (!layer) return { ...base, action: 'layer_missing' };
+
+    // UNKNOWN buy outcome: match against portfolio by intent window.
+    if (payload.reconcile_unknown_intent) {
+        const positions = await deps.broker.portfolio();
+        const intent = await deps.store
+            .listStuckIntents(toUtcIso(0))
+            .then(list => list.find(i => i.id === payload.reconcile_unknown_intent));
+        if (intent) {
+            const match = positions.find(
+                p => p.symbol === layer.config.symbol &&
+                     p.contract_type === layer.config.contract_type &&
+                     intent.submitted_utc != null &&
+                     p.purchase_timeMs != null &&
+                     Math.abs(p.purchase_timeMs - Date.parse(intent.submitted_utc)) < 60000
+            );
+            if (match) {
+                intent.status = 'confirmed';
+                intent.broker_contract_id = match.contract_id;
+                await deps.store.saveIntent(intent);
+                await journal(deps, session.id, layer.id, 'buy_outcome_resolved', {
+                    broker_contract_id: match.contract_id,
+                    detail: { matched_via: 'portfolio' },
+                });
+                const contract: RangeContract = {
+                    id: makeId('rc'),
+                    session_id: session.id,
+                    layer_id: layer.id,
+                    intent_id: intent.id,
+                    broker_contract_id: match.contract_id,
+                    loginid: session.loginid,
+                    is_virtual: session.account_kind === 'practice',
+                    symbol: match.symbol,
+                    contract_type: match.contract_type,
+                    currency: match.currency,
+                    stake: match.stake,
+                    payout: null,
+                    purchase_time_utc: match.purchase_timeMs ? toUtcIso(match.purchase_timeMs) : null,
+                    expiry_time_utc: match.expiry_timeMs ? toUtcIso(match.expiry_timeMs) : null,
+                    expiry_drift_ms: null,
+                    status: 'open',
+                    profit: null,
+                    sell_requested: false,
+                    sold_for: null,
+                    sold_utc: null,
+                    created_at: toUtcIso(deps.clock.nowMs()),
+                    updated_at: toUtcIso(deps.clock.nowMs()),
+                };
+                await deps.store.saveContract(contract);
+                if (session.status !== 'stop_requested' && !TERMINAL_SESSION_STATUSES.has(session.status)) {
+                    session.status = 'open';
+                    await deps.store.saveSession(session);
+                }
+                await deps.store.putEvent(
+                    makeEvent({
+                        id: makeId('ev'),
+                        sessionId: session.id,
+                        layerId: layer.id,
+                        kind: 'settlement_reconcile',
+                        dueMs: (match.expiry_timeMs ?? deps.clock.nowMs()) + (deps.reconcilePollMs ?? 2000),
+                        dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', match.expiry_timeMs ?? 0),
+                        nowMs: deps.clock.nowMs(),
+                        payload: { broker_contract_id: match.contract_id },
+                    })
+                );
+                return { ...base, action: 'unknown_resolved_matched' };
+            }
+            // No match after a bounded window → the buy did not execute; abort
+            // the intent and resume the grid at the next eligible boundary.
+            intent.status = 'aborted';
+            intent.error = 'No broker position matched the lost buy response — treated as not executed.';
+            await deps.store.saveIntent(intent);
+            session.status = 'waiting_boundary';
+            await deps.store.saveSession(session);
+            await journal(deps, session.id, layer.id, 'buy_outcome_resolved', { detail: { matched_via: 'none' } });
+            await scheduleNextEntry(deps, session, layer);
+            return { ...base, action: 'unknown_resolved_no_match' };
+        }
+    }
+
+    const brokerContractId = payload.broker_contract_id;
+    if (!brokerContractId) return { ...base, action: 'reconcile_missing_contract' };
+    const contract = await deps.store.loadContractByBrokerId(brokerContractId, session.loginid);
+    if (!contract) return { ...base, action: 'contract_missing' };
+
+    const outcome = await settleContractOnce(deps, session, layer, contract);
+    if (!outcome.settled) {
+        // Still open: bounded re-poll — no permanent watch loop.
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: layer.id,
+                kind: 'settlement_reconcile',
+                dueMs: deps.clock.nowMs() + (deps.reconcilePollMs ?? 2000),
+                dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', Date.now()),
+                nowMs: deps.clock.nowMs(),
+                payload: { broker_contract_id: brokerContractId },
+            })
+        );
+        return { ...base, action: 'still_open_repolled' };
+    }
+
+    layer.status = 'waiting_boundary';
+    layer.cumulative_pl = Math.round((layer.cumulative_pl + (outcome.profit ?? 0)) * 100) / 100;
+    await deps.store.saveLayer(layer);
+
+    // Manually sold legs must never auto-replace; everything else evaluates
+    // continuation rules from the confirmed settlement.
+    if (contract.sell_requested || outcome.status === 'sold') {
+        layer.suppress_auto_replace = true;
+        layer.status = 'manually_sold';
+        await deps.store.saveLayer(layer);
+        return { ...base, action: 'manual_sale_no_auto_replace' };
+    }
+
+    const fresh = await deps.store.loadSession(session.id);
+    if (!fresh) return { ...base, action: 'session_missing' };
+    if (fresh.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(fresh.status)) {
+        return { ...base, action: 'settled_no_continuation' };
+    }
+    if (fresh.status === 'open' || fresh.status === 'buy_outcome_unknown') {
+        fresh.status = 'waiting_boundary';
+        await deps.store.saveSession(fresh);
+    }
+
+    // TP / SL / limits / deadline — from the confirmed settlement only.
+    if (fresh.strategy.take_profit != null && fresh.cumulative_pl >= fresh.strategy.take_profit) {
+        await journal(deps, fresh.id, layer.id, 'tp_hit', { profit: fresh.cumulative_pl });
+        await stopBot(deps, fresh.id, 'engine:tp', 'take-profit reached');
+        return { ...base, action: 'tp_hit_stopped' };
+    }
+    if (fresh.strategy.stop_loss != null && fresh.cumulative_pl <= -fresh.strategy.stop_loss) {
+        await journal(deps, fresh.id, layer.id, 'sl_hit', { profit: fresh.cumulative_pl });
+        await stopBot(deps, fresh.id, 'engine:sl', 'stop-loss reached');
+        return { ...base, action: 'sl_hit_stopped' };
+    }
+    if (fresh.trade_count >= fresh.strategy.max_trades_per_session) {
+        await journal(deps, fresh.id, layer.id, 'max_trades_hit', {});
+        await stopBot(deps, fresh.id, 'engine:max_trades', 'max trades reached');
+        return { ...base, action: 'max_trades_stopped' };
+    }
+    if (fresh.strategy.trading_deadline_utc && deps.clock.nowMs() >= Date.parse(fresh.strategy.trading_deadline_utc)) {
+        await journal(deps, fresh.id, layer.id, 'deadline_reached', {});
+        await stopBot(deps, fresh.id, 'engine:deadline', 'trading deadline reached');
+        return { ...base, action: 'deadline_stopped' };
+    }
+
+    // Recovery is per-leg by default; the next entry is the NEXT ELIGIBLE
+    // boundary — never a blind immediate buy.
+    const lossRounds = outcome.status === 'lost' ? layer.recovery_level + 1 : 0;
+    layer.recovery_level = lossRounds;
+    await deps.store.saveLayer(layer);
+    const recoveryStake = outcome.status === 'lost' ? nextRecoveryStake(fresh, contract.stake, lossRounds) : null;
+    if (recoveryStake != null) {
+        await journal(deps, fresh.id, layer.id, 'recovery', { amount: recoveryStake, detail: { round: lossRounds } });
+    }
+
+    await scheduleNextEntry(deps, fresh, layer);
+    return { ...base, action: 'settled_next_scheduled' };
+};
+
+const recoverySweep = async (
+    deps: EngineDeps,
+    session: RangeSession,
+    base: Omit<ProcessedEventResult, 'action'>
+): Promise<ProcessedEventResult> => {
+    // Low-frequency supervisory sweep: find stuck intents and open contracts
+    // without pending reconciliation. It runs the SAME state machine and
+    // freshness checks; it never buys blindly.
+    const stuck = await deps.store.listStuckIntents(toUtcIso(deps.clock.nowMs() - 10 * 60 * 1000));
+    let rearm = 0;
+    for (const intent of stuck) {
+        if (intent.status === 'outcome_unknown') {
+            await deps.store.putEvent(
+                makeEvent({
+                    id: makeId('ev'),
+                    sessionId: session.id,
+                    layerId: intent.layer_id,
+                    kind: 'settlement_reconcile',
+                    dueMs: deps.clock.nowMs(),
+                    dedupeKey: buildDedupeKey(intent.layer_id, 'settlement_reconcile', intent.id.length),
+                    nowMs: deps.clock.nowMs(),
+                    payload: { reconcile_unknown_intent: intent.id },
+                })
+            );
+            rearm += 1;
+        }
+    }
+    const open = await deps.store.listOpenContracts(session.id);
+    for (const c of open) {
+        await deps.store.putEvent(
+            makeEvent({
+                id: makeId('ev'),
+                sessionId: session.id,
+                layerId: c.layer_id,
+                kind: 'settlement_reconcile',
+                dueMs: deps.clock.nowMs(),
+                dedupeKey: buildDedupeKey(c.layer_id, 'settlement_reconcile', c.broker_contract_id.length),
+                nowMs: deps.clock.nowMs(),
+                payload: { broker_contract_id: c.broker_contract_id },
+            })
+        );
+        rearm += 1;
+    }
+    return { ...base, action: `sweep_rearmed_${rearm}` };
+};
+
+const authorizationDeadline = async (
+    deps: EngineDeps,
+    session: RangeSession,
+    base: Omit<ProcessedEventResult, 'action'>
+): Promise<ProcessedEventResult> => {
+    const entitlement = await deps.store.getEntitlement(session.user_id);
+    const blocked =
+        !entitlement.subscription_active ||
+        !entitlement.trading_enabled ||
+        !entitlement.global_new_buys_enabled ||
+        !entitlement.deriv_token_valid;
+    if (blocked) {
+        session.status = 'suspended';
+        session.last_error = 'Authorization expired/revoked while offline — buys blocked, reconciliation continues.';
+        session.updated_at = toUtcIso(deps.clock.nowMs());
+        await deps.store.saveSession(session);
+        await deps.store.cancelEvents({ session_id: session.id, kinds: ['entry_due', 'prepare_entry', 'bridge_due'] });
+        await incident(deps, 'authorization_lost', 'critical', session.last_error, session.id, null, {
+            subscription_active: entitlement.subscription_active,
+            trading_enabled: entitlement.trading_enabled,
+        });
+        return { ...base, action: 'suspended_authorization' };
+    }
+    return { ...base, action: 'authorization_ok' };
+};
+
+/* ------------------------------------------------------------------ */
+/* Manual selling                                                      */
+/* ------------------------------------------------------------------ */
+
+export const sellContracts = async (
+    deps: EngineDeps,
+    sessionId: string,
+    scope: 'one' | 'selected' | 'all_eligible',
+    contractRowIds: string[],
+    actor: string
+): Promise<SellResult[]> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    const layers = await deps.store.listLayers(sessionId);
+    const open = await deps.store.listOpenContracts(sessionId);
+    const targets =
+        scope === 'all_eligible' ? open : open.filter(c => contractRowIds.includes(c.id));
+    const results: SellResult[] = [];
+
+    for (const contract of targets) {
+        const layer = layers.find(l => l.id === contract.layer_id);
+        const result: SellResult = {
+            contract_row_id: contract.id,
+            broker_contract_id: contract.broker_contract_id,
+            state: 'failed',
+            sold_for: null,
+            profit: null,
+            error: null,
+        };
+        try {
+            const view = await deps.broker.openContract(contract.broker_contract_id);
+            if (view.status !== 'open') {
+                result.state = 'not_sellable';
+                result.error = 'Contract already settled.';
+            } else if (!view.is_valid_to_sell) {
+                result.state = 'not_sellable';
+                result.error = 'Broker reports the contract is not currently sellable.';
+            } else {
+                // Mark suppression BEFORE the sell so a delayed settlement can
+                // never trigger auto-replacement of a sold leg.
+                if (layer) {
+                    layer.suppress_auto_replace = true;
+                    contract.sell_requested = true;
+                    await deps.store.saveContract(contract);
+                    await deps.store.saveLayer(layer);
+                }
+                const sell = await deps.broker.sell(contract.broker_contract_id);
+                if ('outcome' in sell) {
+                    result.state = 'unknown';
+                    result.error = 'Sell response lost — reconcile via broker statement.';
+                    results.push(result);
+                    continue;
+                }
+                result.state = 'sold';
+                result.sold_for = sell.sold_for;
+                contract.status = 'sold';
+                contract.sold_for = sell.sold_for;
+                contract.sold_utc = toUtcIso(deps.clock.nowMs());
+                await deps.store.saveContract(contract);
+                if (layer) {
+                    layer.status = 'manually_sold';
+                    layer.cumulative_pl = Math.round((layer.cumulative_pl + (sell.sold_for - contract.stake)) * 100) / 100;
+                    await deps.store.saveLayer(layer);
+                }
+                const duplicate = await deps.store.hasSettlement(contract.broker_contract_id, contract.loginid);
+                if (!duplicate) {
+                    await deps.store.saveSettlement({
+                        id: makeId('rs'),
+                        session_id: session.id,
+                        layer_id: contract.layer_id,
+                        contract_row_id: contract.id,
+                        broker_contract_id: contract.broker_contract_id,
+                        loginid: contract.loginid,
+                        status: 'sold',
+                        profit: Math.round((sell.sold_for - contract.stake) * 100) / 100,
+                        settled_utc: toUtcIso(deps.clock.nowMs()),
+                        is_manual_sale: true,
+                        created_at: toUtcIso(deps.clock.nowMs()),
+                    });
+                }
+                session.cumulative_pl = Math.round((session.cumulative_pl + (sell.sold_for - contract.stake)) * 100) / 100;
+                await deps.store.saveSession(session);
+                await journal(deps, session.id, contract.layer_id, 'manual_sell', {
+                    broker_contract_id: contract.broker_contract_id,
+                    profit: Math.round((sell.sold_for - contract.stake) * 100) / 100,
+                    amount: sell.sold_for,
+                });
+            }
+        } catch (e) {
+            const msg = (e as Error).message.toLowerCase();
+            result.state = msg.includes('not') || msg.includes('sell') ? 'not_sellable' : 'failed';
+            result.error = (e as Error).message;
+        }
+        results.push(result);
+    }
+    await journal(deps, session.id, null, 'bulk_sell_result', {
+        detail: { scope, requested: contractRowIds.length, results: results.map(r => r.state) },
+    });
+    await deps.store.putCommandAudit(session.id, actor, `sell_${scope}`, { count: contractRowIds.length });
+    return results;
+};
+
+/** Add a layer to a running session (independent leg, own schedule). */
+export const addLayer = async (
+    deps: EngineDeps,
+    sessionId: string,
+    layerCmd: StartCommand['layers'][number],
+    actor: string
+): Promise<RangeLayer> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (TERMINAL_SESSION_STATUSES.has(session.status)) throw new EngineError('Session is terminal.', 'TERMINAL');
+    const layers = await deps.store.listLayers(sessionId);
+    if (layers.length >= session.strategy.max_layers)
+        throw new EngineError(`Layer cap (${session.strategy.max_layers}) reached.`, 'LAYER_CAP');
+    const nowIso = toUtcIso(deps.clock.nowMs());
+    const layer: RangeLayer = {
+        id: makeId('rl'),
+        session_id: session.id,
+        seq: layers.length + 1,
+        label: `L${layers.length + 1}`,
+        config: {
+            symbol: layerCmd.symbol,
+            contract_type: layerCmd.contract_type,
+            direction: layerCmd.direction,
+            barrier: layerCmd.barrier ?? null,
+            barrier_offset: layerCmd.barrier_offset ?? null,
+            account_kind: session.account_kind,
+            deriv_connection_id: session.deriv_connection_id,
+            loginid: session.loginid,
+            currency: session.currency,
+        },
+        status: 'waiting_boundary',
+        is_bridge: false,
+        bridge_target_boundary_utc: null,
+        suppress_auto_replace: false,
+        boundary_seconds: session.strategy.grid_seconds,
+        next_boundary_utc: null,
+        last_entry_utc: null,
+        trade_count: 0,
+        cumulative_pl: 0,
+        recovery_level: 0,
+        generation: session.generation,
+        created_at: nowIso,
+        updated_at: nowIso,
+    };
+    await deps.store.saveLayer(layer);
+    await journal(deps, session.id, layer.id, 'layer_added', { symbol: layer.config.symbol, grid_seconds: layer.boundary_seconds });
+    await scheduleNextEntry(deps, session, layer);
+    await deps.store.putCommandAudit(session.id, actor, 'add_layer', { symbol: layer.config.symbol });
+    return layer;
+};
+
+/** Stop one layer only — its future entries are cancelled; open contract reconciles. */
+export const stopLayer = async (deps: EngineDeps, sessionId: string, layerId: string, actor: string): Promise<void> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
+    if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
+    layer.suppress_auto_replace = true;
+    layer.status = 'stopped';
+    layer.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveLayer(layer);
+    await deps.store.cancelEvents({ session_id: sessionId, layer_id: layerId, kinds: ['entry_due', 'prepare_entry', 'bridge_due'] });
+    await journal(deps, sessionId, layerId, 'stopped', { detail: { scope: 'layer' } });
+    await deps.store.putCommandAudit(sessionId, actor, 'stop_layer', { layer_id: layerId });
+};
+
+export const sessionSnapshot = async (
+    deps: EngineDeps,
+    sessionId: string
+): Promise<{ session: RangeSession; layers: RangeLayer[]; open: RangeContract[]; entitlement: EntitlementSnapshot; account: AccountSnapshot } | null> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) return null;
+    const layers = await deps.store.listLayers(sessionId);
+    const open = await deps.store.listOpenContracts(sessionId);
+    const entitlement = await deps.store.getEntitlement(session.user_id);
+    const account = await deps.store.getAccount(session.loginid);
+    return { session, layers, open, entitlement, account };
+};

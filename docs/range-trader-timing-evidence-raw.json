@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-11-28T12:40:11.493Z",
+  "engine": "range-trader core",
+  "measurements": [
+    {
+      "scenario": "S1_immediate_entry",
+      "planned_boundary_ms": 36000000,
+      "submitted_ms": 36000000,
+      "broker_purchase_ms": 36000100,
+      "broker_expiry_ms": 36900800,
+      "expiry_drift_ms": 800
+    },
+    {
+      "scenario": "S4_force_sync_bridge",
+      "planned_boundary_ms": 36900000,
+      "submitted_ms": 36660000,
+      "broker_purchase_ms": 36660100,
+      "broker_expiry_ms": 36900800,
+      "expiry_drift_ms": 800
+    }
+  ]
+}

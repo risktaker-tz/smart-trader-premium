@@ -1,0 +1,326 @@
+/**
+ * Smart Traders Premium — Range Trader API handler (action=range).
+ * /premium/api/premium/range
+ *
+ * Layer-1 (membership + subscription) and the independent trading_enabled
+ * permission are re-derived server-side on every protected operation; live
+ * purchases additionally require PRODUCTION_TRADING_ENABLED=true (owner
+ * approval flag) — fail closed otherwise. Practice flows run immediately.
+ */
+const {
+    consumeRateLimit,
+    decryptSecret,
+    getUserFromRequest,
+    prepareCors,
+    readJsonBody,
+    sendJson,
+    serviceClient,
+} = require('./_prem');
+const { DerivBroker } = require('./_range_broker');
+const { SupabaseRangeStore } = require('./_range_store');
+const {
+    startSession,
+    stopBot,
+    stopLayer,
+    addLayer,
+    forceSyncLayer,
+    sellContracts,
+    processDueEvents,
+    sessionSnapshot,
+} = require('../_range_core/engine');
+
+const SYSTEM_CLOCK = { nowMs: () => Date.now() };
+
+const buildDeps = (supabase, broker) => ({
+    store: new SupabaseRangeStore(supabase),
+    broker,
+    clock: SYSTEM_CLOCK,
+    // Measured-and-tunable tolerances (see docs/RANGE_TRADER_TIMING_EVIDENCE.md).
+    onBoundaryToleranceMs: Number(process.env.RANGE_BOUNDARY_TOLERANCE_MS || 2000),
+    executionLatencyMs: Number(process.env.RANGE_EXECUTION_LATENCY_MS || 700),
+    alignmentToleranceMs: Number(process.env.RANGE_ALIGNMENT_TOLERANCE_MS || 5000),
+    reconcilePollMs: 20000,
+});
+
+const getConnection = async (supabase, userId, connectionId) => {
+    const { data: connection, error } = await supabase
+        .from('deriv_connections')
+        .select('id,loginid,is_virtual,currency,status,encrypted_token,token_iv,token_tag')
+        .eq('id', connectionId)
+        .eq('user_id', userId)
+        .eq('status', 'active')
+        .maybeSingle();
+    if (error) throw error;
+    if (!connection) return null;
+    return {
+        row: connection,
+        creds: {
+            token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
+            loginid: connection.loginid,
+        },
+    };
+};
+
+const liveBlocked = (accountKind) =>
+    accountKind === 'live' && process.env.PRODUCTION_TRADING_ENABLED !== 'true';
+
+const sanitizeStrategy = (raw) => ({
+    duration_value: Math.max(1, Math.round(Number(raw && raw.duration_value) || 15)),
+    duration_unit: ['s', 'm', 'h', 'd'].includes(raw && raw.duration_unit) ? raw.duration_unit : 'm',
+    grid_seconds: Math.max(15 * 60, Math.round(Number(raw && raw.grid_seconds) || 900)),
+    base_stake: Number(raw && raw.base_stake) || 0,
+    max_stake: Number(raw && raw.max_stake) || 0,
+    max_layer_stake: Number(raw && raw.max_layer_stake) || 0,
+    max_open_exposure: Number(raw && raw.max_open_exposure) || 0,
+    max_daily_loss: Number(raw && raw.max_daily_loss) || 0,
+    max_trades_per_session: Math.min(Math.max(Math.round(Number(raw && raw.max_trades_per_session) || 50), 1), 500),
+    max_layers: Math.min(Math.max(Math.round(Number(raw && raw.max_layers) || 3), 1), 8),
+    max_recovery_rounds: Math.min(Math.max(Math.round(Number(raw && raw.max_recovery_rounds) || 0), 0), 8),
+    recovery_enabled: (raw && raw.recovery_enabled) === true,
+    recovery_multiplier: Math.min(Math.max(Number(raw && raw.recovery_multiplier) || 2, 1), 5),
+    take_profit: raw && raw.take_profit != null && Number(raw.take_profit) > 0 ? Number(raw.take_profit) : null,
+    stop_loss: raw && raw.stop_loss != null && Number(raw.stop_loss) > 0 ? Number(raw.stop_loss) : null,
+    trading_deadline_utc: raw && raw.trading_deadline_utc ? String(raw.trading_deadline_utc) : null,
+    allow_sub_15m_supervised: (raw && raw.allow_sub_15m_supervised) === true,
+});
+
+module.exports = async (req, res) => {
+    prepareCors(req, res);
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
+
+    try {
+        const user = await getUserFromRequest(req);
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
+        const supabase = serviceClient();
+
+        /* ---------------- GET: sessions | snapshot | journal | catalog -------- */
+        if (req.method === 'GET') {
+            const url = new URL(req.url || `https://x${req.path || ''}`);
+            const op = url.searchParams.get('op') || url.searchParams.get('session_id') || 'sessions';
+
+            if (op === 'sessions' || op === 'snapshot') {
+                const { allowed } = consumeRateLimit(req, 'premium:range:get', 120, 60000);
+                if (!allowed) return sendJson(res, 429, { error: 'Too many requests' });
+                const store = new SupabaseRangeStore(supabase);
+                const { data: sessions, error } = await supabase
+                    .from('range_sessions')
+                    .select('*')
+                    .eq('user_id', user.id)
+                    .order('created_at', { ascending: false })
+                    .limit(20);
+                if (error) {
+                    if (/relation|does not exist/i.test(String(error.message))) {
+                        return sendJson(res, 503, {
+                            error: 'Range Trader schema not migrated yet — run supabase/migrations/premium/0006_range_trader.sql',
+                        });
+                    }
+                    throw error;
+                }
+                const out = [];
+                for (const s of sessions || []) {
+                    const snap = await sessionSnapshot(buildDeps(supabase, null), s.id).catch(() => null);
+                    out.push({
+                        session: s,
+                        layers: snap ? snap.layers : [],
+                        open_contracts: snap ? snap.open : [],
+                        entitlement: snap ? { subscription_active: snap.entitlement.subscription_active, trading_enabled: snap.entitlement.trading_enabled } : null,
+                        account: snap ? { balance: snap.account.balance, open_exposure: snap.account.open_exposure } : null,
+                    });
+                }
+                return sendJson(res, 200, { sessions: out, server_time: new Date().toISOString() });
+            }
+
+            if (op === 'catalog') {
+                const connId = url.searchParams.get('connection_id') || '';
+                const sym = url.searchParams.get('symbol') || 'R_100';
+                const conn = await getConnection(supabase, user.id, connId);
+                if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
+                const broker = new DerivBroker(conn.creds);
+                const [symbols, families] = await Promise.all([
+                    broker.listActiveSymbols(),
+                    broker.getContractsFor(sym, conn.row.currency || 'USD').catch(() => []),
+                ]);
+                return sendJson(res, 200, { symbols, families, server_time: new Date().toISOString() });
+            }
+
+            if (op === 'journal') {
+                const sessionId = url.searchParams.get('session_id');
+                let q = supabase
+                    .from('range_journal_entries')
+                    .select('*')
+                    .order('at_utc', { ascending: false })
+                    .limit(200);
+                if (sessionId) q = q.eq('session_id', sessionId);
+                const { data, error } = await q;
+                if (error) throw error;
+                return sendJson(res, 200, { entries: data || [] });
+            }
+            return sendJson(res, 400, { error: 'Unknown GET op' });
+        }
+
+        /* ---------------- POST: commands -------------------------------------- */
+        const { allowed } = consumeRateLimit(req, 'premium:range:post', 40, 60000);
+        if (!allowed) return sendJson(res, 429, { error: 'Too many requests' });
+        const body = await readJsonBody(req);
+        const op = String(body && body.op || '');
+        const actor = `user:${user.id}`;
+
+        if (op === 'start') {
+            const settings = await (async () => {
+                const { data: rows } = await supabase.from('app_settings').select('*').limit(200);
+                const map = {};
+                for (const r of rows || []) map[r.key] = r.value;
+                return map;
+            })();
+            const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
+            if (entitled !== true) return sendJson(res, 403, { error: 'Premium access required (active subscription + approval)' });
+            const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
+            if (tradingAllowed !== true)
+                return sendJson(res, 403, { error: 'Trading is disabled for your account. An administrator must enable trading.' });
+            if (settings.premium_global_new_buys_enabled === 'false')
+                return sendJson(res, 503, { error: 'New purchases are globally paused by the administrator' });
+            if (settings.premium_autonomous_enabled === 'false')
+                return sendJson(res, 503, { error: 'Autonomous trading is currently disabled' });
+
+            const conn = await getConnection(supabase, user.id, String(body.deriv_connection_id || ''));
+            if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
+
+            const strategy = sanitizeStrategy(body.strategy);
+            const layers = Array.isArray(body.layers) ? body.layers.slice(0, 8) : [];
+            if (!layers.length) return sendJson(res, 400, { error: 'At least one layer configuration is required' });
+
+            // Live accounts require the owner-approved production flag.
+            if (liveBlocked(conn.row.is_virtual ? 'practice' : 'live')) {
+                return sendJson(res, 403, { error: 'Live-account trading is not yet enabled (owner approval pending). Practice accounts are fully available.' });
+            }
+
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            // Verify the broker authorization up front (fail closed on expired token).
+            const identity = await deps.broker.identity();
+            if (!identity || !identity.loginid) return sendJson(res, 401, { error: 'Deriv authorization failed — reconnect your account.' });
+
+            const session = await startSession(deps, {
+                name: String(body.name || 'Range session').slice(0, 80),
+                user_id: user.id,
+                strategy,
+                account_kind: conn.row.is_virtual ? 'practice' : 'live',
+                deriv_connection_id: conn.row.id,
+                loginid: conn.row.loginid,
+                is_virtual: conn.row.is_virtual,
+                currency: conn.row.currency || identity.currency || 'USD',
+                layers: layers.map((l) => ({
+                    symbol: String(l.symbol || ''),
+                    contract_type: String(l.contract_type || ''),
+                    direction: String(l.direction || 'call'),
+                    barrier: l.barrier ?? null,
+                    barrier_offset: l.barrier_offset ?? null,
+                })),
+            });
+            return sendJson(res, 200, {
+                session,
+                note: 'Range session armed on the UTC grid. The coordinator purchases at eligible boundaries even when your browser is offline.',
+            });
+        }
+
+        if (op === 'stop') {
+            const { data, error } = await supabase.rpc('fn_range_user_request_stop', {
+                p_session_id: String(body.session_id || ''),
+                p_user_id: user.id,
+            });
+            if (error) throw error;
+            return sendJson(res, 200, data);
+        }
+
+        if (op === 'force_sync') {
+            const session = await (new SupabaseRangeStore(supabase)).loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
+            if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor);
+            return sendJson(res, 200, result);
+        }
+
+        if (op === 'add_layer') {
+            const store = new SupabaseRangeStore(supabase);
+            const session = await store.loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
+            if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            const layer = await addLayer(deps, session.id, {
+                symbol: String(body.layer && body.layer.symbol || ''),
+                contract_type: String(body.layer && body.layer.contract_type || ''),
+                direction: String(body.layer && body.layer.direction || 'call'),
+                barrier: body.layer && body.layer.barrier,
+                barrier_offset: body.layer && body.layer.barrier_offset,
+            }, actor);
+            return sendJson(res, 200, { layer });
+        }
+
+        if (op === 'stop_layer') {
+            const store = new SupabaseRangeStore(supabase);
+            const session = await store.loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const deps = buildDeps(supabase, null);
+            await stopLayer(deps, session.id, String(body.layer_id || ''), actor);
+            return sendJson(res, 200, { stopped: true });
+        }
+
+        if (op === 'sell') {
+            const store = new SupabaseRangeStore(supabase);
+            const session = await store.loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
+            if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            const scope = ['one', 'selected', 'all_eligible'].includes(body.scope) ? body.scope : 'one';
+            const ids = Array.isArray(body.contract_row_ids) ? body.contract_row_ids.map(String) : [];
+            const results = await sellContracts(deps, session.id, scope, ids, actor);
+            return sendJson(res, 200, { results });
+        }
+
+        if (op === 'journal_delete') {
+            const ids = Array.isArray(body.entry_ids) ? body.entry_ids.map(String) : [];
+            if (!ids.length) return sendJson(res, 400, { error: 'No journal entries selected' });
+            const { data: sessions } = await supabase.from('range_sessions').select('id').eq('user_id', user.id);
+            const own = new Set((sessions || []).map((s) => s.id));
+            const { error, count } = await supabase
+                .from('range_journal_entries')
+                .delete({ count: 'exact' })
+                .in('id', ids)
+                .in('session_id', [...own]);
+            if (error) throw error;
+            return sendJson(res, 200, { deleted: count || 0 });
+        }
+
+        if (op === 'pump') {
+            // Drive the durable event pump for this user's active sessions.
+            // Called by client heartbeat and the monitor sweep; after the
+            // Cloudflare migration the Durable Object alarm owns this.
+            const store = new SupabaseRangeStore(supabase);
+            const { data: sessions } = await supabase
+                .from('range_sessions')
+                .select('id,deriv_connection_id,status')
+                .eq('user_id', user.id)
+                .in('status', ['waiting_boundary', 'preparing_entry', 'buy_outcome_unknown', 'open', 'reconciling', 'stop_requested']);
+            const processed = [];
+            for (const s of (sessions || []).slice(0, 5)) {
+                const conn = await getConnection(supabase, user.id, s.deriv_connection_id);
+                if (!conn) continue;
+                const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+                const r = await processDueEvents(deps, s.id);
+                processed.push({ session_id: s.id, events: r.length });
+            }
+            return sendJson(res, 200, { processed, server_time: new Date().toISOString() });
+        }
+
+        return sendJson(res, 400, { error: 'Unknown range op' });
+    } catch (error) {
+        return sendJson(res, 500, { error: String((error && error.message) || error) });
+    }
+};

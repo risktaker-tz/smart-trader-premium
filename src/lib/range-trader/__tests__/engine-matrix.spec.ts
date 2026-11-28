@@ -1,0 +1,560 @@
+/**
+ * Range Trader verification matrix — engine scenarios (MASTER BRIEF §9).
+ * Scenarios 1-3, 7, 9-20 run against the pure engine with a FakeClock,
+ * MockBroker (drift/latency/failure injectable) and the in-memory store.
+ * Measured timings are emitted as JSON for TIMING_EVIDENCE.
+ */
+import * as fs from 'fs';
+import { FakeClock } from '../clock';
+import { MockBroker } from '../broker';
+import { InMemoryRangeStore } from '../test-support/in-memory-store';
+import {
+    EngineDeps,
+    EngineError,
+    addLayer,
+    forceSyncLayer,
+    processDueEvents,
+    sellContracts,
+    startSession,
+    stopBot,
+    stopLayer,
+    StartCommand,
+} from '../engine';
+import { GRID_PRESETS_SECONDS } from '../types';
+
+const HOUR = 3600_000;
+const G15 = 900; // 15M grid seconds
+const T0 = 10 * HOUR; // 10:00 UTC — a 15M boundary
+
+const buildCmd = (overrides: Partial<StartCommand> = {}): StartCommand => ({
+    session_id: undefined,
+    name: 'Matrix session',
+    user_id: 'u1',
+    strategy: {
+        duration_value: 15,
+        duration_unit: 'm',
+        grid_seconds: G15,
+        base_stake: 1,
+        max_stake: 5,
+        max_layer_stake: 5,
+        max_open_exposure: 10,
+        max_daily_loss: 50,
+        max_trades_per_session: 10,
+        max_layers: 3,
+        max_recovery_rounds: 3,
+        recovery_enabled: false,
+        recovery_multiplier: 2,
+        take_profit: null,
+        stop_loss: null,
+        trading_deadline_utc: null,
+        allow_sub_15m_supervised: false,
+    },
+    account_kind: 'practice',
+    deriv_connection_id: 'conn1',
+    loginid: 'VRX12345',
+    is_virtual: true,
+    currency: 'USD',
+    layers: [{ symbol: 'R_100', contract_type: 'CALL', direction: 'call' }],
+    ...overrides,
+});
+
+interface Harness {
+    store: InMemoryRangeStore;
+    broker: MockBroker;
+    clock: FakeClock;
+    deps: () => EngineDeps;
+}
+
+const harness = (overrides: Partial<MockBrokerConfig0> = {}): Harness => {
+    const clock = new FakeClock(T0);
+    const broker = new MockBroker({ latencyMs: 100, expiryDriftMs: 800, balance: 10000, ...overrides } as never);
+    broker.timeSource = () => clock.nowMs();
+    const store = new InMemoryRangeStore();
+    const deps = (): EngineDeps => ({
+        store,
+        broker,
+        clock,
+        onBoundaryToleranceMs: 2000,
+        executionLatencyMs: 300,
+        alignmentToleranceMs: 5000,
+        reconcilePollMs: 1000,
+    });
+    return { store, broker, clock, deps };
+};
+type MockBrokerConfig0 = ConstructorParameters<typeof MockBroker>[0];
+
+const timingEvidence: Array<Record<string, unknown>> = [];
+const record = (scenario: string, measured?: Record<string, number>) => {
+    if (measured) timingEvidence.push({ scenario, ...measured });
+};
+
+afterAll(() => {
+    try {
+        fs.writeFileSync(
+            '/home/z/my-project/work/premium/docs/range-trader-timing-evidence-raw.json',
+            JSON.stringify({ generated_at: new Date().toISOString(), engine: 'range-trader core', measurements: timingEvidence }, null, 2)
+        );
+    } catch {
+        /* evidence file is best-effort */
+    }
+});
+
+describe('verification matrix — engine scenarios', () => {
+    test('S1: start exactly at a boundary → executes immediately once, no 3-minute wait', async () => {
+        const h = harness();
+        h.clock.setTo(T0); // exactly on a 15M boundary
+        const session = await startSession(h.deps(), buildCmd());
+        let results = await processDueEvents(h.deps());
+        expect(results.filter(r => r.kind === 'entry_due')).toHaveLength(1);
+        expect(h.broker.stats.buys).toBe(1);
+        expect(session.trade_count).toBe(0); // session object is a snapshot; store has the count
+        const fresh = await h.store.loadSession(session.id);
+        expect(fresh?.trade_count).toBe(1);
+        // No forced wait: the purchase happened at the same clock tick.
+        expect(h.clock.nowMs()).toBe(T0);
+        // Replay safety: pumping again at the same instant buys nothing more.
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+        record('S1_immediate_entry', results[0]?.measured);
+    });
+
+    test('S2: start ~2s before the boundary → schedules the upcoming boundary, not the following one', async () => {
+        const h = harness();
+        h.clock.setTo(T0 - 2000);
+        const session = await startSession(h.deps(), buildCmd());
+        const events = await h.store.listPendingEvents(session.id);
+        const entry = events.find(e => e.kind === 'entry_due')!;
+        expect(Date.parse(entry.due_utc)).toBe(T0); // the imminent boundary
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(0); // not yet due
+        h.clock.advance(2000);
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+        const contract = (await h.store.listOpenContracts(session.id))[0];
+        expect(contract?.purchase_time_utc).toBeTruthy();
+    });
+
+    test('S3: start 12 minutes before → preparation scheduled only when useful; executes next boundary', async () => {
+        const h = harness();
+        h.clock.setTo(T0 - 12 * 60_000);
+        const session = await startSession(h.deps(), buildCmd());
+        const events = await h.store.listPendingEvents(session.id);
+        const kinds = events.map(e => e.kind);
+        expect(kinds).toContain('prepare_entry'); // optional horizon present
+        expect(kinds).toContain('entry_due');
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(0);
+        h.clock.advance(9 * 60_000); // to prepare horizon
+        const prep = await processDueEvents(h.deps());
+        expect(prep.some(r => r.action.startsWith('prepared'))).toBe(true);
+        expect(h.broker.stats.buys).toBe(0); // preparation never buys
+        h.clock.advance(3 * 60_000); // to the boundary
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+    });
+
+    test('S4: Force Sync with 4m40s remaining → wait 40s → verified 4-minute bridge → full grid resumes', async () => {
+        const h = harness();
+        h.clock.setTo(T0 + 10 * 60_000 + 20_000); // 10:20 into the 15M grid
+        const session = await startSession(h.deps(), buildCmd()); // normal entry armed at 10:30
+        const boundary = T0 + 15 * 60_000; // 10:30 boundary
+        h.clock.setTo(boundary - 280_000); // 4m40s remaining (10:25:20)
+
+        const bridge = await forceSyncLayer(h.deps(), session.id, (await h.store.listLayers(session.id))[0].id, 'user:u1');
+        expect(bridge.planned).toBe(true);
+        expect(bridge.waitMs).toBe(40_000);
+        expect(bridge.durationUnits).toBe(4);
+        expect(bridge.unit).toBe('m');
+
+        // During the wait nothing is purchased.
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(0);
+        h.clock.advance(40_000); // wait elapses → remaining is exactly 4m
+        const res = await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+        const layer = (await h.store.listLayers(session.id))[0];
+        expect(layer.is_bridge).toBe(true);
+        const contract = (await h.store.listOpenContracts(session.id))[0];
+        expect(contract.stake).toBe(1);
+        // Bridge expiry targets the boundary; broker drift is measured, not assumed.
+        expect(Date.parse(contract.expiry_time_utc ?? '') - boundary).toBe(800); // MockBroker drift 800ms
+        record('S4_force_sync_bridge', res.find(r => r.kind === 'bridge_due')?.measured);
+        // Bridge settles late by drift; the NEXT FULL boundary must be scheduled.
+        h.clock.setTo(boundary + 2000);
+        await processDueEvents(h.deps());
+        h.clock.setTo(boundary + 1200 + 2000);
+        await processDueEvents(h.deps()); // settle (expiry 800ms + poll 1000)
+        const events = await h.store.listPendingEvents(session.id);
+        const nextEntry = events.find(e => e.kind === 'entry_due');
+        expect(nextEntry).toBeTruthy();
+        expect(Date.parse(nextEntry!.due_utc)).toBe(boundary + G15 * 1000); // full-grid continuation
+    });
+
+    test('S5: Force Sync with 59s remaining and no seconds contract → skip, wait for next full boundary', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd());
+        const layerId = (await h.store.listLayers(session.id))[0].id;
+        h.clock.setTo(T0 + 15 * 60_000 - 59_000);
+        const bridge = await forceSyncLayer(h.deps(), session.id, layerId, 'user:u1');
+        expect(bridge.planned).toBe(false);
+        expect(bridge.reason).toMatch(/below one whole|skip/i);
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(0);
+        const events = await h.store.listPendingEvents(session.id);
+        const entry = events.find(e => e.kind === 'entry_due')!;
+        expect(Date.parse(entry.due_utc)).toBe(T0 + 15 * 60_000); // the next full boundary
+    });
+
+    test('S6: Force Sync for 2h07m25s remaining → exact 127m encoding (long grid) or explicit unsupported', async () => {
+        const h = harness();
+        // A 2h07m25s remaining is only reachable on a long grid — use 23H.
+        const boundary23H = 23 * HOUR; // 23:00 UTC
+        h.clock.setTo(boundary23H - (2 * HOUR + 7 * 60_000 + 25_000)); // 20:52:35
+        const session = await startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), grid_seconds: 23 * 3600 } }));
+        const layerId = (await h.store.listLayers(session.id))[0].id;
+        const bridge = await forceSyncLayer(h.deps(), session.id, layerId, 'user:u1');
+        expect(bridge.planned).toBe(true);
+        expect(bridge.waitMs).toBe(25_000);
+        expect(bridge.durationUnits).toBe(127); // exactly 2h07m in minutes
+        expect(bridge.unit).toBe('m');
+        // After the 25s wait the purchase lands expiry on the 23:00 boundary.
+        h.clock.advance(25_000);
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+        const contract = (await h.store.listOpenContracts(session.id))[0];
+        expect(Date.parse(contract.expiry_time_utc ?? '') - boundary23H).toBeLessThanOrEqual(6000);
+    });
+
+    test('S7: Force Sync while another layer runs → only the specified leg changes', async () => {
+        const h = harness();
+        h.clock.setTo(T0 - 12 * 60_000); // mid-cycle start, nothing purchased yet
+        const session = await startSession(h.deps(), buildCmd({ layers: [
+            { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+            { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' },
+        ] }));
+        const layers = await h.store.listLayers(session.id);
+        const boundary = T0;
+        h.clock.setTo(boundary - 280_000); // 4m40s before the upcoming boundary
+        await forceSyncLayer(h.deps(), session.id, layers[0].id, 'user:u1');
+        const after = await h.store.listLayers(session.id);
+        expect(after[0].is_bridge).toBe(true);
+        expect(after[1].is_bridge).toBe(false);
+        const events = await h.store.listPendingEvents(session.id);
+        const l2Entries = events.filter(e => e.layer_id === after[1].id && e.kind === 'entry_due');
+        expect(l2Entries).toHaveLength(1);
+        expect(Date.parse(l2Entries[0].due_utc)).toBe(boundary); // untouched schedule
+        expect(h.broker.stats.buys).toBe(0); // bridge wait pending; nothing bought
+        // A bridge leg cannot bridge again; a leg with an open contract cannot bridge on top:
+        h.clock.advance(40_000);
+        await processDueEvents(h.deps()); // bridge buys (1) at the awaited instant
+        expect(h.broker.stats.buys).toBe(1);
+        h.clock.setTo(T0); // the boundary → layer 2's untouched schedule fires
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(2);
+        await expect(forceSyncLayer(h.deps(), session.id, after[0].id, 'user:u1')).rejects.toMatchObject({ code: 'ALREADY_BRIDGE' });
+        await expect(forceSyncLayer(h.deps(), session.id, after[1].id, 'user:u1')).rejects.toMatchObject({ code: 'CONTRACT_OPEN' });
+    });
+
+    test('S8: default presets 15M…23H, 1D are all approved', () => {
+        expect(GRID_PRESETS_SECONDS).toHaveLength(27);
+        expect(GRID_PRESETS_SECONDS[0]).toBe(900);
+        expect(GRID_PRESETS_SECONDS[GRID_PRESETS_SECONDS.length - 1]).toBe(86400);
+    });
+
+    test('S9: selector changes never hide prior open trades; no cross-account leakage', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const sA = await startSession(h.deps(), buildCmd({ loginid: 'VRX12345' }));
+        const sB = await startSession(h.deps(), buildCmd({ loginid: 'CRX99999', account_kind: 'live', deriv_connection_id: 'conn2' }));
+        await processDueEvents(h.deps());
+        const openA = await h.store.listOpenContracts(sA.id);
+        const openB = await h.store.listOpenContracts(sB.id);
+        expect(openA).toHaveLength(1);
+        expect(openB).toHaveLength(1);
+        expect(openA[0].loginid).toBe('VRX12345');
+        expect(openB[0].loginid).toBe('CRX99999');
+    });
+
+    test('S10: two layers same+different market → independent records; aggregate exposure enforced across layers', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({
+            strategy: { ...(buildCmd().strategy), max_open_exposure: 1.5 }, // stake 1 → second layer must block
+            layers: [
+                { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+                { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' },
+            ],
+        }));
+        await processDueEvents(h.deps());
+        // Layer 1 buys; layer 2 would push aggregate to 2 > 1.5 → fail closed.
+        expect(h.broker.stats.buys).toBe(1);
+        const rejected = h.store.intents.filter(i => i.status === 'rejected');
+        expect(rejected.some(i => i.error?.includes('MAX_EXPOSURE'))).toBe(true);
+        // Both layers exist independently regardless of the gate:
+        expect(await h.store.listLayers(session.id)).toHaveLength(2);
+        const account = await h.store.getAccount('VRX12345');
+        expect(account.open_exposure).toBe(1);
+    });
+
+    test('S11: sell one layer mid-duration → only that leg is sold/suppressed; the other continues', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({ layers: [
+            { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+            { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' },
+        ] }));
+        await processDueEvents(h.deps());
+        const open = await h.store.listOpenContracts(session.id);
+        expect(open).toHaveLength(2);
+        const l1 = (await h.store.listLayers(session.id)).find(l => l.seq === 1)!;
+        const results = await sellContracts(h.deps(), session.id, 'one', [open.find(c => c.layer_id === l1.id)!.id], 'user:u1');
+        expect(results[0].state).toBe('sold');
+        const layers = await h.store.listLayers(session.id);
+        expect(layers.find(l => l.seq === 1)!.suppress_auto_replace).toBe(true);
+        expect(layers.find(l => l.seq === 2)!.suppress_auto_replace).toBe(false);
+        // Let everything settle; layer 2 schedules the next boundary, layer 1 never re-enters.
+        h.clock.advance(G15 * 1000 + 3000);
+        await processDueEvents(h.deps());
+        h.clock.advance(2000);
+        await processDueEvents(h.deps());
+        const events = await h.store.listPendingEvents(session.id);
+        const l1Entries = events.filter(e => e.layer_id === l1.id && e.kind === 'entry_due');
+        expect(l1Entries).toHaveLength(0);
+        const buysAfterSell = h.broker.stats.buys;
+        h.clock.advance(G15 * 1000);
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys - buysAfterSell).toBe(1); // only layer 2
+    });
+
+    test('S12: Sell Selected with a non-sellable contract → partial results accurately shown', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({ layers: [
+            { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+            { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' },
+        ] }));
+        await processDueEvents(h.deps());
+        const open = await h.store.listOpenContracts(session.id);
+        h.broker.cfg.rejectSellFor = [open[1].broker_contract_id];
+        const results = await sellContracts(h.deps(), session.id, 'selected', open.map(c => c.id), 'user:u1');
+        expect(results.map(r => r.state).sort()).toEqual(['not_sellable', 'sold']);
+    });
+
+    test('S13: Sell All while contracts settle concurrently → no duplicate settlement, no auto-replacement', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({ layers: [
+            { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+            { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' },
+        ] }));
+        await processDueEvents(h.deps());
+        const open = await h.store.listOpenContracts(session.id);
+        await sellContracts(h.deps(), session.id, 'all_eligible', [], 'user:u1');
+        // A delayed settle callback arrives after the manual sale:
+        h.clock.advance(G15 * 1000 + 3000);
+        await processDueEvents(h.deps());
+        h.clock.advance(2000);
+        await processDueEvents(h.deps());
+        // exactly one settlement per broker contract, marked manual
+        expect(h.store.settlements).toHaveLength(2);
+        expect(h.store.settlements.every(s => s.is_manual_sale)).toBe(true);
+        expect(h.store.settlements.filter(s => open.some(o => o.broker_contract_id === s.broker_contract_id))).toHaveLength(2);
+        // no auto-replacement purchases after sale
+        expect(h.broker.stats.buys).toBe(2);
+    });
+
+    test('S14: STOP during buy-unknown / alarm replay / after logout → no unauthorized new trades', async () => {
+        const h = harness({ loseBuyResponse: true });
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd());
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1); // buy submitted, response lost
+        const fresh = await h.store.loadSession(session.id);
+        expect(fresh?.status).toBe('buy_outcome_unknown');
+        // STOP lands while outcome unknown:
+        await stopBot(h.deps(), session.id, 'user:u1', 'owner stop');
+        // The reconciliation event still runs (reconcile accepted contracts) but buys nothing:
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+        const after = await h.store.loadSession(session.id);
+        expect(after?.status).toBe('stopped');
+        const pending = await h.store.listPendingEvents(session.id);
+        expect(pending.every(e => e.kind === 'settlement_reconcile' || e.status === 'cancelled')).toBe(true);
+    });
+
+    test('S15: broker settles late → next ELIGIBLE boundary decision, no blind recovery buy', async () => {
+        const h = harness({ delayedSettleMs: 2000 });
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd());
+        await processDueEvents(h.deps());
+        const contract = (await h.store.listOpenContracts(session.id))[0];
+        const expiry = Date.parse(contract.expiry_time_utc ?? '');
+        // At expiry+1s: still open (broker late) → repoll, no purchase.
+        h.clock.setTo(expiry + 1000);
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(1);
+        const events1 = await h.store.listPendingEvents(session.id);
+        expect(events1.some(e => e.kind === 'settlement_reconcile')).toBe(true);
+        // Settle at expiry+2.5s (past the boundary by drift+2.5s): the next
+        // entry is the following boundary, never a mid-cycle chase.
+        h.clock.setTo(expiry + 2500);
+        const res = await processDueEvents(h.deps());
+        expect(res.some(r => r.action === 'settled_next_scheduled')).toBe(true);
+        const events = await h.store.listPendingEvents(session.id);
+        const entry = events.find(e => e.kind === 'entry_due')!;
+        expect(Date.parse(entry.due_utc)).toBeGreaterThanOrEqual(expiry);
+        expect(Date.parse(entry.due_utc) % (G15 * 1000)).toBe(0); // on-grid
+    });
+
+    test('S16: session finished with no future work → no pointless watchers remain', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd());
+        await processDueEvents(h.deps());
+        await stopBot(h.deps(), session.id, 'user:u1', 'done');
+        h.clock.advance(G15 * 1000 + 5000);
+        await processDueEvents(h.deps());
+        h.clock.advance(5000);
+        await processDueEvents(h.deps());
+        const pending = await h.store.listPendingEvents(session.id);
+        expect(pending.filter(e => e.status === 'pending')).toHaveLength(0);
+    });
+
+    test('S17: subscription/token expiry while offline → buys blocked, reconciliation continues', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd());
+        await processDueEvents(h.deps());
+        // Membership lapses while a contract is open.
+        h.store.entitlement = { ...h.store.entitlement, subscription_active: false };
+        const expiry = Date.parse((await h.store.listOpenContracts(session.id))[0].expiry_time_utc ?? '');
+        h.clock.setTo(expiry + 3000);
+        await processDueEvents(h.deps());
+        // Settlement still processed (ledger), but the next entry is gated:
+        expect(h.store.settlements.length).toBeGreaterThanOrEqual(1);
+        h.clock.advance(G15 * 1000);
+        await processDueEvents(h.deps());
+        const rejected = h.store.intents.filter(i => i.status === 'rejected');
+        expect(rejected.some(i => i.error?.includes('MEMBERSHIP'))).toBe(true);
+        expect(h.store.incidents.some(i => i.kind === 'risk_block')).toBe(true);
+    });
+
+    test('S18: balance/exposure depletion → fail closed without extra Martingale', async () => {
+        const h = harness({ balance: 0.5 });
+        h.clock.setTo(T0);
+        await startSession(h.deps(), buildCmd());
+        h.store.accounts.set('VRX12345', {
+            loginid: 'VRX12345', is_virtual: true, currency: 'USD', balance: 0.5,
+            open_exposure: 0, open_contract_count: 0, today_realized_pl: 0,
+        });
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(0);
+        const rejected = h.store.intents.filter(i => i.status === 'rejected');
+        expect(rejected.some(i => i.error?.includes('INSUFFICIENT_FUNDS'))).toBe(true);
+    });
+
+    test('S19: journal persists across pump restarts; deletion is only explicit', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd());
+        void session;
+        await processDueEvents(h.deps());
+        const count1 = h.store.journal.length;
+        expect(count1).toBeGreaterThanOrEqual(3); // session_started, layer_added, entry_executed
+        // "Restart": new engine deps over the SAME store.
+        h.clock.advance(G15 * 1000 + 3000);
+        await processDueEvents(h.deps());
+        h.clock.advance(2000);
+        await processDueEvents(h.deps());
+        expect(h.store.journal.length).toBeGreaterThan(count1); // settlement recorded
+        // No journal entry is ever auto-removed:
+        const kinds = h.store.journal.map(j => j.kind);
+        expect(kinds).toContain('session_started');
+        expect(kinds).toContain('settlement');
+    });
+
+    test('S20: practice and live operate separately — mismatch fails closed', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({ account_kind: 'practice', loginid: 'VRX12345' }));
+        const layer = (await h.store.listLayers(session.id))[0];
+        expect(layer.config.account_kind).toBe('practice');
+        // Tampered layer targeting live must fail the risk gate:
+        layer.config.account_kind = 'live';
+        layer.config.deriv_connection_id = 'conn2';
+        await h.store.saveLayer(layer);
+        await processDueEvents(h.deps());
+        const rejected = h.store.intents.filter(i => i.status === 'rejected');
+        expect(rejected.some(i => i.error?.includes('ACCOUNT_MISMATCH'))).toBe(true);
+    });
+
+    test('engine guards: bad grid preset, sub-15m without supervised flag, layer cap', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        await expect(startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), grid_seconds: 617 } }))).rejects.toBeInstanceOf(EngineError);
+        await expect(
+            startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), duration_value: 5, duration_unit: 'm' } }))
+        ).rejects.toMatchObject({ code: 'SUB_GRID_MIN' });
+        await expect(
+            startSession(h.deps(), buildCmd({ layers: [
+                { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+                { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+                { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+                { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+            ] }))
+        ).rejects.toMatchObject({ code: 'TOO_MANY_LAYERS' });
+    });
+
+    test('addLayer enforces the independent layer cap and schedules its own boundary', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({
+            strategy: { ...(buildCmd().strategy), max_layers: 2 },
+            layers: [{ symbol: 'R_100', contract_type: 'CALL', direction: 'call' }],
+        }));
+        const layer = await addLayer(h.deps(), session.id, { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' }, 'user:u1');
+        expect(layer.seq).toBe(2);
+        const events = await h.store.listPendingEvents(session.id);
+        expect(events.filter(e => e.layer_id === layer.id && e.kind === 'entry_due')).toHaveLength(1);
+        await expect(addLayer(h.deps(), session.id, { symbol: 'R_100', contract_type: 'PUT', direction: 'put' }, 'user:u1')).rejects.toMatchObject({ code: 'LAYER_CAP' });
+    });
+
+    test('stopLayer stops one leg only; open contracts keep reconciling', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const session = await startSession(h.deps(), buildCmd({ layers: [
+            { symbol: 'R_100', contract_type: 'CALL', direction: 'call' },
+            { symbol: 'frxEURUSD', contract_type: 'CALL', direction: 'call' },
+        ] }));
+        await processDueEvents(h.deps());
+        const l1 = (await h.store.listLayers(session.id)).find(l => l.seq === 1)!;
+        await stopLayer(h.deps(), session.id, l1.id, 'user:u1');
+        const events = await h.store.listPendingEvents(session.id);
+        expect(events.filter(e => e.layer_id === l1.id && e.kind === 'entry_due')).toHaveLength(0);
+        // open contracts still reconcile
+        h.clock.advance(G15 * 1000 + 5000);
+        await processDueEvents(h.deps());
+        expect(h.store.settlements.length).toBe(2);
+    });
+
+    test('full session lifecycle: buy → settle won/lost → TP stop when reached', async () => {
+        const h = harness();
+        h.clock.setTo(T0);
+        const cmd = buildCmd({ strategy: { ...(buildCmd().strategy), take_profit: 0.5 } });
+        const session = await startSession(h.deps(), cmd);
+        await processDueEvents(h.deps());
+        const contract = (await h.store.listOpenContracts(session.id))[0];
+        // Force a winning settlement with payout 1.95 → profit 0.95 ≥ TP 0.5
+        h.broker.forceSettle(contract.broker_contract_id, 'won');
+        h.clock.advance(G15 * 1000 + 3000);
+        await processDueEvents(h.deps());
+        h.clock.advance(2000);
+        await processDueEvents(h.deps());
+        const fresh = await h.store.loadSession(session.id);
+        expect(fresh?.status).toBe('stopped');
+        expect(fresh?.cumulative_pl).toBeGreaterThanOrEqual(0.5);
+        const pending = await h.store.listPendingEvents(session.id);
+        expect(pending.filter(e => e.status === 'pending' && e.kind !== 'settlement_reconcile')).toHaveLength(0);
+    });
+});

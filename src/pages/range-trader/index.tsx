@@ -1,0 +1,712 @@
+/**
+ * Smart Traders Premium — Premium Range Trader (flagship module).
+ * Card order is mandatory (MASTER BRIEF §2):
+ *   1. Market & Contract Configuration
+ *   2. Timeframe, Duration & Synchronization
+ *   3. Unified Active Trades & Layer Manager
+ *   4. Start / Stop / Force Sync Controls
+ *   5. Trade Settings (penultimate)
+ *   6. Premium Range Trader Journal (final)
+ * Shared core logic lives in src/lib/range-trader (same engine as the
+ * server) so the client preview and the backend decision agree by
+ * construction. No gains or exact-fill promises anywhere in this UI.
+ */
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2 } from 'lucide-react';
+import { localize } from '@deriv-com/translations';
+import { premiumRequest } from '@/utils/premium/api';
+import '../../components/premium/premium.scss';
+import './range-trader.scss';
+import { GRID_PRESETS_SECONDS } from '@/lib/range-trader/types';
+import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
+import { planBridge } from '@/lib/range-trader/force-sync';
+
+type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string };
+type TSymbolInfo = { symbol: string; display_name: string; market: string; exchange_is_open: number; is_trading_suspended: number };
+type TFamily = { contract_type: string; duration_ranges: { duration_unit: string; min: number; max: number }[] };
+type TLayer = {
+    id: string; session_id: string; seq: number; label: string; status: string; is_bridge: boolean;
+    suppress_auto_replace: boolean; boundary_seconds: number; next_boundary_utc: string | null;
+    trade_count: number; cumulative_pl: number; config: { symbol: string; contract_type: string; direction: string; loginid: string; account_kind: string };
+};
+type TContract = {
+    id: string; layer_id: string; broker_contract_id: string; symbol: string; contract_type: string;
+    stake: number; payout: number | null; purchase_time_utc: string | null; expiry_time_utc: string | null;
+    status: string; profit: number | null;
+};
+type TSession = {
+    id: string; name: string; status: string; account_kind: string; loginid: string; currency: string;
+    trade_count: number; win_count: number; loss_count: number; cumulative_pl: number;
+    strategy: Record<string, unknown>; generation: number; stop_reason: string | null; last_error: string | null;
+};
+type TJournalEntry = {
+    id: string; session_id: string; kind: string; at_utc: string; symbol: string | null;
+    planned_entry_utc: string | null; actual_entry_utc: string | null; planned_settlement_utc: string | null;
+    actual_settlement_utc: string | null; drift_ms: number | null; amount: number | null; profit: number | null; detail: Record<string, unknown> | null;
+};
+
+const money = (v: number | null | undefined, currency?: string | null) => {
+    if (v == null) return '—';
+    const f = Number(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    return currency ? `${f} ${currency}` : f;
+};
+const signed = (v: number | null | undefined) => (v == null ? '' : v > 0 ? 'pl-positive' : v < 0 ? 'pl-negative' : '');
+const localTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(undefined, { hour12: false }) : '—');
+const shortLocal = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour12: false }) : '—');
+
+const PRESETS = GRID_PRESETS_SECONDS.map((s) => ({ value: s, label: gridLabel(s) }));
+
+/* ------------------------------------------------------------------ */
+/* Card shell                                                          */
+/* ------------------------------------------------------------------ */
+const RangeCard = ({
+    index,
+    title,
+    icon,
+    hint,
+    children,
+}: {
+    index: number;
+    title: string;
+    icon: React.ReactNode;
+    hint?: string;
+    children: React.ReactNode;
+}) => (
+    <section className='range-card' aria-label={title}>
+        <header className='range-card__head'>
+            <span className='range-card__index'>{String(index).padStart(2, '0')}</span>
+            <span className='range-card__icon'>{icon}</span>
+            <h3 className='range-card__title'>{title}</h3>
+            {hint ? <span className='range-card__hint'>{hint}</span> : null}
+        </header>
+        <div className='range-card__body'>{children}</div>
+    </section>
+);
+
+const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
+    <label className='range-field'>
+        <span className='range-field__label'>{label}</span>
+        {children}
+    </label>
+);
+
+const Chip = ({ tone, children }: { tone: string; children: React.ReactNode }) => (
+    <span className={`premium-chip premium-chip--${tone}`}>{children}</span>
+);
+
+/* ================================================================== */
+/* Page                                                               */
+/* ================================================================== */
+const RangeTraderPage = () => {
+    /* connections + catalog */
+    const [connections, setConnections] = useState<TConnection[]>([]);
+    const [connectionId, setConnectionId] = useState('');
+    const [symbols, setSymbols] = useState<TSymbolInfo[]>([]);
+    const [families, setFamilies] = useState<TFamily[]>([]);
+    const [symbol, setSymbol] = useState('R_100');
+    const [family, setFamily] = useState('CALL');
+    const [direction, setDirection] = useState('call');
+
+    /* card 2 — grid + duration */
+    const [gridSeconds, setGridSeconds] = useState(900);
+    const [durationValue, setDurationValue] = useState(15);
+    const [durationUnit, setDurationUnit] = useState('m');
+    const [nowMs, setNowMs] = useState(Date.now());
+
+    /* card 5 — settings */
+    const [baseStake, setBaseStake] = useState('1');
+    const [maxStake, setMaxStake] = useState('5');
+    const [maxExposure, setMaxExposure] = useState('10');
+    const [maxLayers, setMaxLayers] = useState('3');
+    const [maxTrades, setMaxTrades] = useState('20');
+    const [takeProfit, setTakeProfit] = useState('');
+    const [stopLoss, setStopLoss] = useState('');
+    const [recoveryEnabled, setRecoveryEnabled] = useState(false);
+    const [recoveryRounds, setRecoveryRounds] = useState('2');
+    const [recoveryMultiplier, setRecoveryMultiplier] = useState('2');
+    const [deadline, setDeadline] = useState('');
+
+    /* runtime state */
+    const [sessions, setSessions] = useState<Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }>>([]);
+    const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+    const [journal, setJournal] = useState<TJournalEntry[]>([]);
+    const [selectedContracts, setSelectedContracts] = useState<Set<string>>(new Set());
+    const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
+    const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const pumpTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+    const active = sessions.find((s) => s.session.id === activeSessionId) ?? sessions[0] ?? null;
+
+    const notify = (tone: 'info' | 'error', text: string) => setMessage({ tone, text });
+
+    /* -------- data loading -------- */
+    const loadConnections = useCallback(async () => {
+        const res = await premiumRequest<{ connections: TConnection[] }>('/connections');
+        const list = (res.data && (res.data.connections as TConnection[])) || [];
+        setConnections(list.filter((c) => c.status === 'active'));
+        if (!connectionId && list.length) setConnectionId(list.find((c) => c.status === 'active')?.id || '');
+    }, [connectionId]);
+
+    const loadCatalog = useCallback(async () => {
+        if (!connectionId) return;
+        const res = await premiumRequest<{ symbols: TSymbolInfo[]; families: TFamily[] }>('/range', {
+            query: { op: 'catalog', connection_id: connectionId, symbol },
+        });
+        if (res.ok && res.data) {
+            setSymbols(res.data.symbols || []);
+            const fams = res.data.families || [];
+            setFamilies(fams);
+            if (fams.length && !fams.some((f) => f.contract_type === family)) setFamily(fams[0].contract_type);
+        } else if (res.error) notify('error', res.error);
+    }, [connectionId, symbol, family]);
+
+    const loadSessions = useCallback(async () => {
+        const res = await premiumRequest<{ sessions: Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }> }>('/range', {
+            query: { op: 'sessions' },
+        });
+        if (res.ok && res.data) {
+            setSessions(res.data.sessions || []);
+            const activeOne = (res.data.sessions || []).find((s) =>
+                ['waiting_boundary', 'preparing_entry', 'open', 'reconciling', 'buy_outcome_unknown', 'stop_requested'].includes(s.session.status)
+            );
+            setActiveSessionId((prev) => prev ?? activeOne?.session.id ?? null);
+        } else if (res.error) notify('error', res.error);
+    }, []);
+
+    const loadJournal = useCallback(async () => {
+        const res = await premiumRequest<{ entries: TJournalEntry[] }>('/range', { query: { op: 'journal' } });
+        if (res.ok && res.data) setJournal(res.data.entries || []);
+    }, []);
+
+    /* -------- pump heartbeat: drives the durable event pump while open -------- */
+    const pump = useCallback(async () => {
+        const res = await premiumRequest<{ processed: Array<{ session_id: string; events: number }> }>('/range', {
+            method: 'POST',
+            body: { op: 'pump' },
+        });
+        if (res.ok && res.data && (res.data.processed || []).some((p) => p.events > 0)) {
+            await Promise.all([loadSessions(), loadJournal()]);
+        }
+    }, [loadSessions, loadJournal]);
+
+    useEffect(() => {
+        loadConnections();
+        loadSessions();
+        loadJournal();
+        const clock = setInterval(() => setNowMs(Date.now()), 1000);
+        pumpTimer.current = setInterval(() => {
+            pump();
+        }, 30000);
+        return () => {
+            clearInterval(clock);
+            if (pumpTimer.current) clearInterval(pumpTimer.current);
+        };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
+
+    useEffect(() => {
+        loadCatalog();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [connectionId, symbol]);
+
+    /* -------- derived scheduling preview (shared core, client side) -------- */
+    const boundary = useMemo(() => nextBoundaryMs(nowMs, gridSeconds), [nowMs, gridSeconds]);
+    const msToBoundary = boundary - nowMs;
+    const chosenFamily = families.find((f) => f.contract_type === family) ?? null;
+    const capsForUnit = (unit: string) => chosenFamily?.duration_ranges.find((r) => r.duration_unit === unit) ?? null;
+    const durationSupported = !!capsForUnit(durationUnit) && Number(durationValue) >= (capsForUnit(durationUnit)?.min ?? 0) && Number(durationValue) <= (capsForUnit(durationUnit)?.max ?? 0);
+
+    const bridgePreview = useMemo(() => {
+        const caps: Record<string, { unit: string; min: number; max: number }> = {};
+        for (const r of chosenFamily?.duration_ranges ?? []) caps[r.duration_unit] = { unit: r.duration_unit, min: r.min, max: r.max };
+        return planBridge({
+            nowMs,
+            boundaryMs: boundary,
+            supportedUnits: ['m', 'h', 'd', 's'].filter((u) => caps[u]) as never,
+            caps: caps as never,
+            executionLatencyMs: 700,
+            alignmentToleranceMs: 5000,
+        });
+    }, [nowMs, boundary, chosenFamily]);
+
+    /* -------- commands -------- */
+    const guard = async (): Promise<boolean> => {
+        if (busy) return false;
+        setBusy(true);
+        return true;
+    };
+
+    const startSession = async () => {
+        if (!(await guard())) return;
+        try {
+            const res = await premiumRequest<{ session: TSession; note?: string }>('/range', {
+                method: 'POST',
+                body: {
+                    op: 'start',
+                    name: `Range ${gridLabel(gridSeconds)} ${symbol}`,
+                    deriv_connection_id: connectionId,
+                    strategy: {
+                        duration_value: Number(durationValue),
+                        duration_unit: durationUnit,
+                        grid_seconds: gridSeconds,
+                        base_stake: Number(baseStake) || 0,
+                        max_stake: Number(maxStake) || 0,
+                        max_layer_stake: Number(maxStake) || 0,
+                        max_open_exposure: Number(maxExposure) || 0,
+                        max_daily_loss: Number(maxExposure) || 0,
+                        max_trades_per_session: Number(maxTrades) || 20,
+                        max_layers: Number(maxLayers) || 3,
+                        max_recovery_rounds: Number(recoveryRounds) || 0,
+                        recovery_enabled: recoveryEnabled,
+                        recovery_multiplier: Number(recoveryMultiplier) || 2,
+                        take_profit: takeProfit ? Number(takeProfit) : null,
+                        stop_loss: stopLoss ? Number(stopLoss) : null,
+                        trading_deadline_utc: deadline ? new Date(deadline).toISOString() : null,
+                        allow_sub_15m_supervised: false,
+                    },
+                    layers: [{ symbol, contract_type: family, direction }],
+                },
+            });
+            if (res.ok && res.data?.session) {
+                setActiveSessionId(res.data.session.id);
+                notify('info', res.data.note || 'Session armed on the UTC grid.');
+                await Promise.all([loadSessions(), loadJournal()]);
+            } else notify('error', res.error || 'Could not start the session');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const stopSession = async () => {
+        if (!active || !(await guard())) return;
+        try {
+            const res = await premiumRequest('/range', { method: 'POST', body: { op: 'stop', session_id: active.session.id } });
+            if (res.ok) notify('info', 'Stop requested — open contracts keep reconciling; no further purchases.');
+            else notify('error', res.error || 'Stop failed');
+            await loadSessions();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const forceSync = async () => {
+        if (!active || !(await guard())) return;
+        try {
+            const layer = active.layers.find((l) => !l.is_bridge && !l.suppress_auto_replace);
+            if (!layer) {
+                notify('error', 'No eligible layer for Force Sync.');
+                return;
+            }
+            const res = await premiumRequest<{ planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }>('/range', {
+                method: 'POST',
+                body: { op: 'force_sync', session_id: active.session.id, layer_id: layer.id },
+            });
+            if (res.ok && res.data) {
+                notify(
+                    'info',
+                    res.data.planned
+                        ? `Bridge planned: wait ${Math.round(res.data.waitMs / 1000)}s, then a ${res.data.durationUnits}${res.data.unit} contract to land on the boundary.`
+                        : `Bridge skipped: ${res.data.reason}`
+                );
+                await Promise.all([loadSessions(), loadJournal()]);
+            } else notify('error', res.error || 'Force Sync failed');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const addLayer = async () => {
+        if (!active || !(await guard())) return;
+        try {
+            const res = await premiumRequest('/range', {
+                method: 'POST',
+                body: { op: 'add_layer', session_id: active.session.id, layer: { symbol, contract_type: family, direction } },
+            });
+            if (res.ok) notify('info', 'Layer added with its own independent schedule.');
+            else notify('error', res.error || 'Could not add layer');
+            await loadSessions();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const stopLayer = async (layerId: string) => {
+        if (!active || !(await guard())) return;
+        try {
+            await premiumRequest('/range', { method: 'POST', body: { op: 'stop_layer', session_id: active.session.id, layer_id: layerId } });
+            await loadSessions();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const sell = async (scope: 'one' | 'selected' | 'all_eligible', ids: string[] = []) => {
+        if (!active || !(await guard())) return;
+        try {
+            const res = await premiumRequest<{ results: Array<{ state: string; broker_contract_id: string; error: string | null }> }>('/range', {
+                method: 'POST',
+                body: { op: 'sell', session_id: active.session.id, scope, contract_row_ids: ids },
+            });
+            if (res.ok && res.data) {
+                const summary = res.data.results.map((r) => `${r.state}`).join(', ') || 'no eligible contracts';
+                notify('info', `Sell dispatched — outcomes: ${summary}. Sold legs are never auto-replaced.`);
+                await Promise.all([loadSessions(), loadJournal()]);
+            } else notify('error', res.error || 'Sell failed');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const deleteJournal = async () => {
+        if (!selectedJournal.size) return;
+        if (!window.confirm(`Delete ${selectedJournal.size} journal display entries? This cannot be undone. The protected settlement ledger is unaffected.`)) return;
+        if (!(await guard())) return;
+        try {
+            const res = await premiumRequest<{ deleted: number }>('/range', {
+                method: 'POST',
+                body: { op: 'journal_delete', entry_ids: [...selectedJournal] },
+            });
+            if (res.ok) notify('info', `${res.data?.deleted ?? 0} journal display entries deleted.`);
+            setSelectedJournal(new Set());
+            await loadJournal();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const exportJournal = () => {
+        const rows = [
+            ['at_utc', 'kind', 'session', 'symbol', 'planned_entry', 'actual_entry', 'planned_settlement', 'actual_settlement', 'drift_ms', 'amount', 'profit'],
+            ...journal.map((j) => [
+                j.at_utc, j.kind, j.session_id.slice(0, 8), j.symbol ?? '',
+                j.planned_entry_utc ?? '', j.actual_entry_utc ?? '', j.planned_settlement_utc ?? '',
+                j.actual_settlement_utc ?? '', j.drift_ms != null ? String(j.drift_ms) : '',
+                j.amount != null ? String(j.amount) : '', j.profit != null ? String(j.profit) : '',
+            ]),
+        ];
+        const csv = rows.map((r) => r.map((c) => `"${c.replace(/"/g, '""')}"`).join(',')).join('\n');
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `range-trader-journal-${new Date().toISOString().slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+    };
+
+    const allOpen = sessions.flatMap((s) => s.open_contracts.map((c) => ({ ...c, session: s.session })));
+    const allLayers = sessions.flatMap((s) => s.layers.map((l) => ({ ...l, session: s.session })));
+
+    /* ================================================================== */
+    return (
+        <div className='range-trader'>
+            <div className='range-trader__topbar'>
+                <div>
+                    <h2 className='range-trader__title'>{localize('Premium Range Trader')}</h2>
+                    <p className='range-trader__subtitle'>
+                        {localize('Time-synchronized, multi-market, multi-position trading on your UTC grid — cloud-owned sessions continue with your browser closed.')}
+                    </p>
+                </div>
+                <div className='range-trader__topchips'>
+                    {active ? <Chip tone={active.session.account_kind === 'practice' ? 'open' : 'restricted'}>{active.session.account_kind.toUpperCase()} · {active.session.loginid}</Chip> : null}
+                    {active ? <Chip tone={active.session.status === 'stopped' || active.session.status === 'completed' ? 'settled' : 'trading-on'}>{active.session.status.replace(/_/g, ' ')}</Chip> : null}
+                </div>
+            </div>
+
+            {message ? (
+                <div className={`range-message range-message--${message.tone}`} role='status'>{message.text}</div>
+            ) : null}
+
+            {/* ── 1. Market & Contract Configuration ─────────────────────── */}
+            <RangeCard index={1} title={localize('Market & Contract Configuration')} icon={<Layers3 size={18} />} hint={localize('Availability re-checked against the live broker before every purchase')}>
+                <div className='range-grid range-grid--4'>
+                    <Field label={localize('Deriv account')}>
+                        <select value={connectionId} onChange={(e) => setConnectionId(e.target.value)} disabled={!!active && !['stopped', 'completed'].includes(active.session.status)}>
+                            {connections.length === 0 ? <option value=''>{localize('No connected Deriv account')}</option> : null}
+                            {connections.map((c) => (
+                                <option key={c.id} value={c.id}>
+                                    {c.is_virtual ? 'Practice' : 'Live'} · {c.loginid} · {c.currency}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field label={localize('Market')}>
+                        <select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
+                            {symbols.length === 0 ? <option value='R_100'>Volatility 100 Index</option> : null}
+                            {symbols.map((s) => (
+                                <option key={s.symbol} value={s.symbol} disabled={s.exchange_is_open !== 1 || s.is_trading_suspended === 1}>
+                                    {s.display_name}{s.exchange_is_open ? '' : ` (${localize('closed')})`}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field label={localize('Contract family (broker-qualified)')}>
+                        <select value={family} onChange={(e) => setFamily(e.target.value)}>
+                            {families.length === 0 ? <option value='CALL'>CALL</option> : null}
+                            {families.map((f) => (
+                                <option key={f.contract_type} value={f.contract_type}>{f.contract_type}</option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field label={localize('Direction')}>
+                        <select value={direction} onChange={(e) => setDirection(e.target.value)}>
+                            <option value='call'>{localize('Rise / Call')}</option>
+                            <option value='put'>{localize('Fall / Put')}</option>
+                        </select>
+                    </Field>
+                </div>
+                <p className='range-note'>
+                    {localize('Only contract families the broker currently offers for this account and market are listed. Unsupported durations disable the entry rather than buying off-grid.')}
+                </p>
+            </RangeCard>
+
+            {/* ── 2. Timeframe, Duration & Synchronization ───────────────── */}
+            <RangeCard index={2} title={localize('Timeframe, Duration & Synchronization')} icon={<Clock3 size={18} />} hint={localize('UTC epoch grid — decisions in UTC, display in your local time')}>
+                <div className='range-grid range-grid--4'>
+                    <Field label={localize('Timeframe grid (entry schedule)')}>
+                        <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
+                            {PRESETS.map((p) => (
+                                <option key={p.value} value={p.value}>{p.label}</option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field label={localize('Contract duration')}>
+                        <input type='number' min={1} value={durationValue} onChange={(e) => setDurationValue(Number(e.target.value))} />
+                    </Field>
+                    <Field label={localize('Duration unit (broker-supported)')}>
+                        <select value={durationUnit} onChange={(e) => setDurationUnit(e.target.value)}>
+                            {['s', 'm', 'h', 'd'].map((u) => (
+                                <option key={u} value={u}>
+                                    {capsForUnit(u) ? `${u} (${capsForUnit(u)!.min}–${capsForUnit(u)!.max})` : `${u} (not offered)`}
+                                </option>
+                            ))}
+                        </select>
+                    </Field>
+                    <Field label={localize('Next eligible entry (grid boundary)')}>
+                        <div className='range-clock'>
+                            <strong>{localTime(toUtcIso(boundary))}</strong>
+                            <span>{localize(`in ${Math.max(0, Math.floor(msToBoundary / 60000))}m ${Math.max(0, Math.floor((msToBoundary % 60000) / 1000))}s`)}</span>
+                        </div>
+                    </Field>
+                </div>
+                <div className='range-syncbox'>
+                    <div className='range-syncbox__row'>
+                        <span>{localize('Grid anchor')}: 1970-01-01T00:00:00Z</span>
+                        <span>{localize('Next expected expiry')}: {localTime(toUtcIso(boundary + (durationSupported ? durationValue * ({ s: 1000, m: 60000, h: 3600000, d: 86400000 } as Record<string, number>)[durationUnit] : gridSeconds * 1000)))}</span>
+                    </div>
+                    <div className='range-syncbox__row'>
+                        <span>
+                            {localize('Force Sync preview')}:{' '}
+                            {bridgePreview.feasible
+                                ? localize(`wait ${Math.round(bridgePreview.waitMs / 1000)}s → ${bridgePreview.durationUnits}${bridgePreview.durationUnit} bridge`)
+                                : localize('no feasible bridge for the remaining time — next full boundary is used')}
+                        </span>
+                    </div>
+                </div>
+                {!durationSupported ? (
+                    <div className='range-message range-message--error'>
+                        {localize('This duration is outside what the broker offers for the selected contract — entries will be blocked rather than bought off-grid.')}
+                    </div>
+                ) : null}
+            </RangeCard>
+
+            {/* ── 3. Unified Active Trades & Layer Manager ───────────────── */}
+            <RangeCard index={3} title={localize('Unified Active Trades & Layer Manager')} icon={<ListChecks size={18} />} hint={localize('All layers across markets and sessions — selector changes never hide positions')}>
+                <table className='range-table'>
+                    <thead>
+                        <tr>
+                            <th />
+                            <th>{localize('Layer')}</th>
+                            <th>{localize('Contract')}</th>
+                            <th>{localize('Stake')}</th>
+                            <th>{localize('Start (local)')}</th>
+                            <th>{localize('Expected expiry (local)')}</th>
+                            <th>{localize('Status')}</th>
+                            <th>{localize('P/L')}</th>
+                            <th>{localize('Action')}</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {allOpen.length === 0 ? (
+                            <tr><td colSpan={9} className='range-table__empty'>{localize('No open contracts right now.')}</td></tr>
+                        ) : null}
+                        {allOpen.map((c) => (
+                            <tr key={c.id}>
+                                <td>
+                                    <input
+                                        type='checkbox'
+                                        aria-label={localize('Select contract')}
+                                        checked={selectedContracts.has(c.id)}
+                                        onChange={(e) => {
+                                            const next = new Set(selectedContracts);
+                                            if (e.target.checked) next.add(c.id);
+                                            else next.delete(c.id);
+                                            setSelectedContracts(next);
+                                        }}
+                                    />
+                                </td>
+                                <td>{allLayers.find((l) => l.id === c.layer_id)?.label ?? '—'}</td>
+                                <td>{c.symbol} · {c.contract_type}</td>
+                                <td>{money(c.stake, c.session.currency)}</td>
+                                <td>{shortLocal(c.purchase_time_utc)}</td>
+                                <td>{shortLocal(c.expiry_time_utc)}</td>
+                                <td><Chip tone='open'>{c.status}</Chip></td>
+                                <td className={signed(c.profit)}>{money(c.profit)}</td>
+                                <td>
+                                    <button className='range-btn range-btn--ghost' onClick={() => sell('one', [c.id])}>
+                                        {localize('Sell')}
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+                <div className='range-actions'>
+                    <button className='range-btn range-btn--ghost' disabled={selectedContracts.size === 0 || !active} onClick={() => sell('selected', [...selectedContracts])}>
+                        {localize(`Sell Selected (${selectedContracts.size})`)}
+                    </button>
+                    <button className='range-btn range-btn--ghost' disabled={allOpen.length === 0 || !active} onClick={() => sell('all_eligible', [])}>
+                        {localize(`Sell All Eligible (${allOpen.length})`)}
+                    </button>
+                    <span className='range-actions__note'>{localize('Bulk selling is per-contract: partial success is reported honestly. A sold leg is never auto-replaced.')}</span>
+                </div>
+
+                <div className='range-layers'>
+                    <h4>{localize('Independent layers')}</h4>
+                    {(active?.layers ?? []).map((l) => (
+                        <div className='range-layer-row' key={l.id}>
+                            <strong>{l.label}</strong>
+                            <span>{l.config.symbol} · {l.config.contract_type}</span>
+                            {l.is_bridge ? <Chip tone='restricted'>bridge</Chip> : null}
+                            <Chip tone={l.suppress_auto_replace ? 'settled' : 'open'}>{l.status.replace(/_/g, ' ')}</Chip>
+                            <span>{localize('next')}: {localTime(l.next_boundary_utc)}</span>
+                            <span className={signed(l.cumulative_pl)}>{money(l.cumulative_pl)}</span>
+                            <button className='range-btn range-btn--ghost' onClick={() => stopLayer(l.id)}>{localize('Stop layer')}</button>
+                        </div>
+                    ))}
+                    <button className='range-btn range-btn--ghost' disabled={!active || ['stopped', 'completed'].includes(active?.session.status ?? '')} onClick={addLayer}>
+                        {localize(`Add layer on ${symbol} · ${gridLabel(gridSeconds)}`)}
+                    </button>
+                </div>
+            </RangeCard>
+
+            {/* ── 4. Start / Stop / Force Sync Controls ──────────────────── */}
+            <RangeCard index={4} title={localize('Start / Stop / Force Sync Controls')} icon={<Play size={18} />} hint={localize('Backend-owned session state — Start and Stop survive browser reconnects')}>
+                <div className='range-controls'>
+                    <button
+                        className='range-btn range-btn--primary'
+                        disabled={busy || !connectionId || (!!active && !['stopped', 'completed'].includes(active.session.status))}
+                        onClick={startSession}
+                    >
+                        <Play size={15} /> {localize('Start (waits for the next boundary — or buys now if one is due)')}
+                    </button>
+                    <button className='range-btn range-btn--ghost' disabled={busy || !active} onClick={stopSession}>
+                        <Square size={15} /> {localize('Stop Bot')}
+                    </button>
+                    <button className='range-btn range-btn--ghost' disabled={busy || !active} onClick={forceSync}>
+                        <TimerReset size={15} /> {localize('Force Sync (explicit one-time bridge)')}
+                    </button>
+                    <button className='range-btn range-btn--ghost' disabled={busy} onClick={pump}>
+                        {localize('Sync now')}
+                    </button>
+                </div>
+                <p className='range-note'>
+                    {localize('Force Sync is never automatic: it deliberately opens one shortened contract so the session lands on the next grid boundary, then full-grid duration resumes. If the broker cannot support the exact remaining time, the bridge is refused and the next full boundary is used instead.')}
+                </p>
+            </RangeCard>
+
+            {/* ── 5. Trade Settings (penultimate) ────────────────────────── */}
+            <RangeCard index={5} title={localize('Trade Settings')} icon={<SlidersHorizontal size={18} />} hint={localize('Enforced server-side before every purchase, across all layers')}>
+                <div className='range-grid range-grid--4'>
+                    <Field label={localize('Base stake')}><input type='number' min={0.35} step={0.35} value={baseStake} onChange={(e) => setBaseStake(e.target.value)} /></Field>
+                    <Field label={localize('Maximum stake')}><input type='number' min={0.35} step={0.35} value={maxStake} onChange={(e) => setMaxStake(e.target.value)} /></Field>
+                    <Field label={localize('Max per-account open exposure')}><input type='number' min={0.7} step={0.35} value={maxExposure} onChange={(e) => setMaxExposure(e.target.value)} /></Field>
+                    <Field label={localize('Layer cap')}><input type='number' min={1} max={8} value={maxLayers} onChange={(e) => setMaxLayers(e.target.value)} /></Field>
+                    <Field label={localize('Take profit (optional)')}><input type='number' min={0} value={takeProfit} onChange={(e) => setTakeProfit(e.target.value)} placeholder={localize('e.g. 25')} /></Field>
+                    <Field label={localize('Stop loss (optional)')}><input type='number' min={0} value={stopLoss} onChange={(e) => setStopLoss(e.target.value)} placeholder={localize('e.g. 15')} /></Field>
+                    <Field label={localize('Max trades per session')}><input type='number' min={1} max={500} value={maxTrades} onChange={(e) => setMaxTrades(e.target.value)} /></Field>
+                    <Field label={localize('Trading deadline (UTC)')}><input type='datetime-local' value={deadline} onChange={(e) => setDeadline(e.target.value)} /></Field>
+                    <Field label={localize('Per-leg recovery')}>
+                        <span className='range-toggle'>
+                            <input type='checkbox' checked={recoveryEnabled} onChange={(e) => setRecoveryEnabled(e.target.checked)} />
+                            <span>{recoveryEnabled ? localize('Enabled — per-leg sequence, capped, never a guaranteed recovery') : localize('Disabled')}</span>
+                        </span>
+                    </Field>
+                    {recoveryEnabled ? (
+                        <>
+                            <Field label={localize('Max recovery rounds')}><input type='number' min={0} max={8} value={recoveryRounds} onChange={(e) => setRecoveryRounds(e.target.value)} /></Field>
+                            <Field label={localize('Recovery multiplier')}><input type='number' min={1} max={5} step={0.1} value={recoveryMultiplier} onChange={(e) => setRecoveryMultiplier(e.target.value)} /></Field>
+                        </>
+                    ) : null}
+                </div>
+                <p className='range-note'>
+                    {localize('Recovery is scoped per leg by default. Aggregate TP/SL, exposure and stake ceilings span every active layer on the account — changes apply to future entries, never to open contracts.')}
+                </p>
+            </RangeCard>
+
+            {/* ── 6. Premium Range Trader Journal (FINAL card) ───────────── */}
+            <RangeCard index={6} title={localize('Premium Range Trader Journal')} icon={<Settings2 size={18} />} hint={localize('Durable across logout, reloads and deploys — deletion is explicit only')}>
+                <div className='range-actions'>
+                    <button className='range-btn range-btn--ghost' onClick={exportJournal}><Download size={14} /> {localize('Export CSV')}</button>
+                    <button className='range-btn range-btn--ghost' disabled={selectedJournal.size === 0} onClick={deleteJournal}>
+                        <Trash2 size={14} /> {localize(`Delete selected (${selectedJournal.size})`)}
+                    </button>
+                    <span className='range-actions__note'>{localize('Deleting journal display entries does not touch the protected settlement ledger.')}</span>
+                </div>
+                <div className='range-table-wrap'>
+                    <table className='range-table'>
+                        <thead>
+                            <tr>
+                                <th />
+                                <th>{localize('When (UTC)')}</th>
+                                <th>{localize('Event')}</th>
+                                <th>{localize('Market')}</th>
+                                <th>{localize('Planned entry')}</th>
+                                <th>{localize('Actual entry')}</th>
+                                <th>{localize('Expiry drift')}</th>
+                                <th>{localize('Amount')}</th>
+                                <th>{localize('Profit')}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {journal.length === 0 ? (
+                                <tr><td colSpan={9} className='range-table__empty'>{localize('Journal is empty — entries appear as the session executes.')}</td></tr>
+                            ) : null}
+                            {journal.map((j) => (
+                                <tr key={j.id}>
+                                    <td>
+                                        <input
+                                            type='checkbox'
+                                            aria-label={localize('Select journal entry')}
+                                            checked={selectedJournal.has(j.id)}
+                                            onChange={(e) => {
+                                                const next = new Set(selectedJournal);
+                                                if (e.target.checked) next.add(j.id);
+                                                else next.delete(j.id);
+                                                setSelectedJournal(next);
+                                            }}
+                                        />
+                                    </td>
+                                    <td>{j.at_utc.replace('T', ' ').replace('Z', '')}</td>
+                                    <td>{j.kind.replace(/_/g, ' ')}</td>
+                                    <td>{j.symbol ?? '—'}</td>
+                                    <td>{shortLocal(j.planned_entry_utc)}</td>
+                                    <td>{shortLocal(j.actual_entry_utc)}</td>
+                                    <td>{j.drift_ms != null ? `${(j.drift_ms / 1000).toFixed(1)}s` : '—'}</td>
+                                    <td>{money(j.amount)}</td>
+                                    <td className={signed(j.profit)}>{money(j.profit)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            </RangeCard>
+
+            <p className='range-disclaimer'>
+                {localize('Risk notice: automated tools follow your configured rules — they cannot guarantee profit or prevent losses. Scheduling drift and broker restrictions are displayed honestly; expiry timestamps shown are estimates until the broker confirms settlement.')}
+            </p>
+        </div>
+    );
+};
+
+export default RangeTraderPage;

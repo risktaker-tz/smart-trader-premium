@@ -28,6 +28,7 @@ try {
         positions: require('../_premium_handlers/positions'),
         redeem: require('../_premium_handlers/redeem'),
         sessions: require('../_premium_handlers/sessions'),
+        range: require('../_premium_handlers/range'),
     };
 } catch (error) {
     loadError = String((error && error.message) || error);

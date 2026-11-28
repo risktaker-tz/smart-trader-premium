@@ -1,7 +1,7 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import classNames from 'classnames';
 import {
-    Radio, Activity, BookOpenCheck, FlaskConical } from 'lucide-react';
+    Radio, Activity, BookOpenCheck, FlaskConical, Layers3 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -54,6 +54,7 @@ import './main.scss';
 const TradingView = lazy(() => import('../trading-view'));
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
+const RangeTraderPage = lazy(() => import('../range-trader'));
 const TradingJournalPage = lazy(() => import('../trading-journal'));
 const ActiveTradesPage = lazy(() => import('../active-trades'));
 const SignalsPage = lazy(() => import('../signals'));
@@ -597,6 +598,23 @@ const AppWrapper = observer(() => {
                                     className='main__lab-keepalive-anchor'
                                     aria-hidden={!isLabTabActive || undefined}
                                 />
+                            </div>
+                            <div
+                                label={
+                                    <>
+                                        <Layers3 size={24} color='var(--text-general)' />
+                                        <Localize i18n_default_text='Premium Range Trader' />
+                                    </>
+                                }
+                                id='id-premium-range-trader'
+                            >
+                                <Suspense
+                                    fallback={
+                                        <ChunkLoader message={localize('Please wait, loading range trader...')} />
+                                    }
+                                >
+                                    <RangeTraderPage />
+                                </Suspense>
                             </div>
                             <div
                                 label={
