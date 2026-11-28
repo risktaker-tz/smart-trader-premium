@@ -34,7 +34,7 @@ export interface Env {
     MONITOR_SECRET?: string;
 }
 
-const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z]+)$/;
+const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z-]+)$/;
 const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
 const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|manifest\.json|preboot\.js|admin-manifest\.json)$)/;
 
@@ -89,7 +89,8 @@ export default {
             const action = apiMatch[1];
             try {
                 const { handlePremiumApi } = await import('./api-dispatch');
-                return await handlePremiumApi(request, action, url, {
+                const endpoint = path === '/premium/api/admin' ? 'admin-login' : action;
+                return await handlePremiumApi(request, endpoint, url, {
                     enabled: env.RANGE_COORDINATOR_ENABLED === 'true',
                     arm: (sessionId: string) => {
                         if (env.RANGE_COORDINATOR_ENABLED !== 'true') return;

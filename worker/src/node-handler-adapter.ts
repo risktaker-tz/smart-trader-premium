@@ -1,4 +1,15 @@
 import dispatch from '../../api/premium/[action].js';
+import adminLogin from '../../api/admin.js';
+import derivToken from '../../api/deriv-token.js';
+import tradingLabConfig from '../../api/trading-lab-config.js';
+import userActivity from '../../api/user-activity.js';
+
+const directHandlers = new Map([
+    ['admin-login', adminLogin],
+    ['deriv-token', derivToken],
+    ['trading-lab-config', tradingLabConfig],
+    ['user-activity', userActivity],
+]);
 
 export interface RangeScheduler {
     enabled: boolean;
@@ -44,6 +55,7 @@ export async function runPremiumHandler(request: Request, action: string, rangeS
         setHeader: (name: string, value: string) => headers.set(name, value),
         end: (body?: string) => { responseBody = body ?? null; },
     };
-    await dispatch(legacyRequest, legacyResponse);
+    const handler = directHandlers.get(action) ?? dispatch;
+    await handler(legacyRequest, legacyResponse);
     return new Response(responseBody, { status: legacyResponse.statusCode, headers });
 }

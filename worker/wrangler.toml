@@ -34,6 +34,7 @@ crons = ["*/5 * * * *"]
 PREMIUM_BASE_PATH = "/premium"
 RANGE_COORDINATOR_ENABLED = "false"
 LEGACY_MONITOR_ENABLED = "false"
+SUPABASE_URL = "https://udbvdzrjufeiftyzngea.supabase.co"
 SUPABASE_URL_PUBLIC = "https://udbvdzrjufeiftyzngea.supabase.co"
 SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE"
 
