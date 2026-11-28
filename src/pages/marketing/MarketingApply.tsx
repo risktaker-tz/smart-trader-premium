@@ -1,0 +1,321 @@
+import { FormEvent, useEffect, useState } from 'react';
+import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
+import MarketingLayout from './MarketingLayout';
+import { supabase } from '@/utils/supabase/client';
+import {
+    fetchPremiumMe,
+    redeemAccessCode,
+    signOutPremium,
+    submitPaymentClaim,
+    TPremiumMe,
+} from '@/utils/premium/api';
+
+const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
+
+type TMode = 'signup' | 'signin';
+
+/**
+ * Apply / Member Login — email-first membership signup, verification,
+ * payment claim, one-time code redemption and approval status.
+ * Deriv authorization is deliberately NOT offered before membership approval.
+ */
+const MarketingApply = () => {
+    const [mode, setMode] = useState<TMode>('signup');
+    const [email, setEmail] = useState('');
+    const [password, setPassword] = useState('');
+    const [confirmPassword, setConfirmPassword] = useState('');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [notice, setNotice] = useState('');
+
+    const [me, setMe] = useState<TPremiumMe | null>(null);
+    const [checking, setChecking] = useState(true);
+    const [code, setCode] = useState('');
+    const [claimReference, setClaimReference] = useState('');
+    const [claimNote, setClaimNote] = useState('');
+
+    const refresh = async () => {
+        setChecking(true);
+        try {
+            const { data } = await supabase.auth.getSession();
+            if (!data.session?.access_token) {
+                setMe(null);
+            } else {
+                const response = await fetchPremiumMe();
+                setMe(response.data);
+            }
+        } catch {
+            setMe(null);
+        } finally {
+            setChecking(false);
+        }
+    };
+
+    useEffect(() => {
+        refresh();
+    }, []);
+
+    const submit = async (event: FormEvent) => {
+        event.preventDefault();
+        setError('');
+        setNotice('');
+        setBusy(true);
+        try {
+            if (mode === 'signup') {
+                if (password !== confirmPassword) throw new Error('Passwords do not match');
+                if (password.length < 8) throw new Error('Password must be at least 8 characters');
+                const { error: signUpError } = await supabase.auth.signUp({ email, password });
+                if (signUpError) throw signUpError;
+                setNotice('Account created. Check your inbox for the verification link, then sign in below.');
+                setMode('signin');
+            } else {
+                const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
+                if (signInError) throw signInError;
+                setNotice('Signed in. Your membership status is below.');
+                await refresh();
+            }
+        } catch (err) {
+            setError((err as Error)?.message || 'Something went wrong');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const sendClaim = async () => {
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const response = await submitPaymentClaim({ method: 'manual', reference: claimReference, note: claimNote });
+            if (!response.ok) throw new Error(response.error || 'Claim failed');
+            setNotice('Payment claim submitted. The administrator verifies every claim independently before issuing a code.');
+            setClaimReference('');
+            setClaimNote('');
+            await refresh();
+        } catch (err) {
+            setError((err as Error)?.message || 'Claim failed');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const redeem = async () => {
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const response = await redeemAccessCode(code.trim());
+            if (!response.ok) throw new Error(response.error || 'Redemption failed');
+            setNotice(response.data?.message || 'Code redeemed. Your application now waits for administrator approval.');
+            setCode('');
+            await refresh();
+        } catch (err) {
+            setError((err as Error)?.message || 'Redemption failed');
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const approved = me?.access === 'granted';
+    const status = me?.profile?.status;
+    const openClaim = (me?.payment_claims || []).find(claim => claim.status === 'submitted');
+    const latestClaim = (me?.payment_claims || [])[0];
+
+    const steps = [
+        { label: 'Email verified', done: Boolean(me?.email_confirmed), partial: false },
+        { label: 'Payment claim submitted', done: Boolean(latestClaim && latestClaim.status !== 'submitted'), partial: Boolean(openClaim) },
+        { label: 'One-time code redeemed', done: Boolean(me?.code_redeemed), partial: false },
+        { label: 'Administrator approval', done: status === 'approved', partial: false },
+    ];
+
+    return (
+        <MarketingLayout>
+            <main className='mkt-page'>
+                <p className='mkt-eyebrow'>Apply / Member Login</p>
+                <h1 className='mkt-title'>Start your Premium membership application.</h1>
+                <p className='mkt-lede'>
+                    Register with your email, verify it, and follow the guided steps below. Broker
+                    authorization happens only after the administrator approves your membership.
+                </p>
+
+                {checking && <p className='mkt-muted' style={{ marginTop: 20 }} role='status'>Checking your session…</p>}
+
+                {!checking && !me && (
+                    <div className='mkt-form-card'>
+                        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                            <button
+                                type='button'
+                                className={`mkt-btn ${mode === 'signup' ? 'mkt-btn--primary' : 'mkt-btn--ghost'}`}
+                                style={{ minHeight: 42 }}
+                                onClick={() => { setMode('signup'); setError(''); }}
+                            >
+                                Create account
+                            </button>
+                            <button
+                                type='button'
+                                className={`mkt-btn ${mode === 'signin' ? 'mkt-btn--primary' : 'mkt-btn--ghost'}`}
+                                style={{ minHeight: 42 }}
+                                onClick={() => { setMode('signin'); setError(''); }}
+                            >
+                                Member login
+                            </button>
+                        </div>
+                        <form onSubmit={submit}>
+                            <label className='mkt-field'>
+                                Email
+                                <input type='email' required autoComplete='email' value={email} onChange={e => setEmail(e.target.value)} />
+                            </label>
+                            <label className='mkt-field'>
+                                Password
+                                <input
+                                    type='password'
+                                    required
+                                    minLength={8}
+                                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                                    value={password}
+                                    onChange={e => setPassword(e.target.value)}
+                                />
+                            </label>
+                            {mode === 'signup' && (
+                                <label className='mkt-field'>
+                                    Confirm password
+                                    <input
+                                        type='password'
+                                        required
+                                        minLength={8}
+                                        autoComplete='new-password'
+                                        value={confirmPassword}
+                                        onChange={e => setConfirmPassword(e.target.value)}
+                                    />
+                                </label>
+                            )}
+                            {error && <div className='mkt-alert mkt-alert--error' role='alert'><AlertCircle size={14} /> {error}</div>}
+                            {notice && <div className='mkt-alert mkt-alert--info' role='status'><Mail size={14} /> {notice}</div>}
+                            <button className='mkt-btn mkt-btn--primary' type='submit' disabled={busy} style={{ width: '100%' }}>
+                                {busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}
+                            </button>
+                        </form>
+                        <p style={{ color: 'var(--mkt-muted)', fontSize: '0.82rem', lineHeight: 1.6, marginTop: 12 }}>
+                            Your membership account is separate from your Deriv trading account. After approval,
+                            the workspace asks you to authorize Deriv through the official flow.
+                        </p>
+                    </div>
+                )}
+
+                {!checking && me && !approved && (
+                    <div className='mkt-form-card' style={{ maxWidth: 640 }}>
+                        <h2 style={{ margin: '0 0 4px', fontSize: '1.2rem' }}>Membership status</h2>
+                        <p className='mkt-muted' style={{ margin: 0, fontSize: '0.9rem' }}>{me.profile.email}</p>
+                        <ol className='mkt-status-list'>
+                            {steps.map(step => (
+                                <li key={step.label} className={`${step.done ? 'is-done' : ''} ${step.partial ? 'is-partial' : ''}`}>
+                                    {step.label}
+                                    <em>{step.done ? 'Done' : step.partial ? 'Awaiting review' : 'Pending'}</em>
+                                </li>
+                            ))}
+                        </ol>
+                        {status === 'rejected' && (
+                            <div className='mkt-alert mkt-alert--error' role='alert'>
+                                Your application was not approved{me.profile.rejection_reason ? `: ${me.profile.rejection_reason}` : '.'} Contact the administrator for next steps.
+                            </div>
+                        )}
+                        {status === 'suspended' && (
+                            <div className='mkt-alert mkt-alert--error' role='alert'>
+                                Your membership is suspended. Contact the administrator.
+                            </div>
+                        )}
+                        {me.subscription && (
+                            <div className='mkt-alert mkt-alert--info' role='status'>
+                                Plan: {me.subscription.plan_name} · status: {me.subscription.status}
+                                {me.subscription.expires_at ? ` · expires ${new Date(me.subscription.expires_at).toLocaleDateString()}` : ''}
+                            </div>
+                        )}
+                        {notice && <div className='mkt-alert mkt-alert--info' role='status'>{notice}</div>}
+                        {error && <div className='mkt-alert mkt-alert--error' role='alert'>{error}</div>}
+
+                        {!openClaim && !latestClaim && (
+                            <section style={{ marginTop: 16 }}>
+                                <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>1 · Submit your payment claim</h3>
+                                <p className='mkt-muted' style={{ fontSize: '0.86rem', marginTop: 0 }}>
+                                    After agreeing membership terms with the administrator, record your payment
+                                    reference here. Every claim is verified against independent evidence.
+                                </p>
+                                <input
+                                    className='mkt-field input'
+                                    style={{ width: '100%' }}
+                                    placeholder='Transaction reference (optional)'
+                                    value={claimReference}
+                                    onChange={e => setClaimReference(e.target.value)}
+                                />
+                                <textarea
+                                    style={{ width: '100%', border: '1px solid var(--mkt-line)', borderRadius: 10, padding: '12px 14px', background: 'var(--mkt-surface-2)' }}
+                                    rows={2}
+                                    placeholder='Notes for the administrator (optional)'
+                                    value={claimNote}
+                                    onChange={e => setClaimNote(e.target.value)}
+                                />
+                                <button className='mkt-btn mkt-btn--primary' onClick={sendClaim} disabled={busy}>
+                                    Submit claim
+                                </button>
+                            </section>
+                        )}
+                        {openClaim && (
+                            <section style={{ marginTop: 16 }}>
+                                <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>1 · Payment claim under review</h3>
+                                <p className='mkt-muted' style={{ fontSize: '0.86rem', margin: 0 }}>
+                                    Submitted {new Date(openClaim.claimed_at).toLocaleString()}. The administrator verifies
+                                    payments independently — you will receive a one-time code once verified.
+                                </p>
+                            </section>
+                        )}
+
+                        <section style={{ marginTop: 18 }}>
+                            <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>2 · Redeem your one-time code</h3>
+                            <p className='mkt-muted' style={{ fontSize: '0.86rem', marginTop: 0 }}>
+                                Redeeming a code does not unlock access by itself — final approval is always the
+                                administrator&apos;s explicit action.
+                            </p>
+                            <input
+                                style={{ width: '100%', border: '1px solid var(--mkt-line)', borderRadius: 10, padding: '12px 14px', background: 'var(--mkt-surface-2)' }}
+                                placeholder='STP-XXXX-XXXX-XXXX'
+                                value={code}
+                                onChange={e => setCode(e.target.value)}
+                            />
+                            <button className='mkt-btn mkt-btn--secondary' style={{ marginTop: 10 }} onClick={redeem} disabled={busy || !code}>
+                                Redeem code
+                            </button>
+                        </section>
+
+                        <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+                            <button className='mkt-btn mkt-btn--ghost' onClick={refresh} disabled={busy}>
+                                <RefreshCw size={14} /> Refresh status
+                            </button>
+                            <a className='mkt-btn mkt-btn--ghost' href={`${BASE}/contact`}>Contact administrator</a>
+                            <button className='mkt-btn mkt-btn--ghost' onClick={() => signOutPremium().then(refresh)} disabled={busy}>
+                                Sign out
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {!checking && approved && (
+                    <div className='mkt-form-card'>
+                        <div className='mkt-alert mkt-alert--info' role='status'>
+                            Your membership is active. Open the trading workspace to continue — you will be
+                            asked to authorize your Deriv account if it is not linked yet.
+                        </div>
+                        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                            <a className='mkt-btn mkt-btn--primary' href={`${BASE}/home`}>Open trading workspace</a>
+                            <a className='mkt-btn mkt-btn--ghost' href={`${BASE}/contact`}>Contact administrator</a>
+                            <button className='mkt-btn mkt-btn--ghost' onClick={() => signOutPremium().then(refresh)} disabled={busy}>
+                                Sign out
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </main>
+        </MarketingLayout>
+    );
+};
+
+export default MarketingApply;

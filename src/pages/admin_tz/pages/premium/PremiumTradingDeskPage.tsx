@@ -134,7 +134,7 @@ const PremiumTradingDeskPage = () => {
                                         <td>
                                             {session.loginid}{' '}
                                             <span className={`premium-chip ${session.is_virtual ? 'premium-chip--demo' : 'premium-chip--live'}`}>
-                                                {session.is_virtual ? 'DEMO' : 'LIVE'}
+                                                {session.is_virtual ? 'PRACTICE' : 'LIVE'}
                                             </span>
                                         </td>
                                         <td>

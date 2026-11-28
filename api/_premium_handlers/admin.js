@@ -5,6 +5,7 @@
  * by the SQL functions themselves; role checks are enforced here (owner-admin
  * only in this release).
  */
+const { validateChannelPayload } = require('./_contact_validation');
 const {
     audit,
     consumeRateLimit,
@@ -335,6 +336,128 @@ module.exports = async (req, res) => {
                     .order('key');
                 if (error) throw error;
                 return sendJson(res, 200, { settings: data });
+            }
+
+            case 'contact_list': {
+                const { data, error } = await supabase
+                    .from('premium_public_contact_methods')
+                    .select('*')
+                    .order('sort_order', { ascending: true })
+                    .order('created_at', { ascending: true });
+                if (error) throw error;
+                return sendJson(res, 200, { channels: data }); // admin view incl. drafts + private notes
+            }
+
+            case 'contact_create': {
+                const result = validateChannelPayload(args);
+                if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
+                const { data, error } = await supabase
+                    .from('premium_public_contact_methods')
+                    .insert({
+                        ...result.value,
+                        is_published: false,
+                        is_enabled: args.is_enabled === true,
+                        is_featured: false,
+                        validation_status: 'approved', // validated server-side at write time
+                        private_admin_note: String(args.private_admin_note || '').slice(0, 1000) || null,
+                        created_by: 'admin',
+                        updated_by: 'admin',
+                    })
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await audit(supabase, 'admin', 'contact_create', 'contact_channel', data.id,
+                    null, { type: data.channel_type, label: data.display_label, destination: data.destination },
+                    String(args.reason || ''), null);
+                return sendJson(res, 200, { channel: data });
+            }
+
+            case 'contact_update': {
+                const result = validateChannelPayload(args);
+                if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
+                const { data: previous } = await supabase
+                    .from('premium_public_contact_methods')
+                    .select('*')
+                    .eq('id', args.id)
+                    .maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Channel not found' });
+                const publishRequested = typeof args.is_published === 'boolean' ? args.is_published : previous.is_published;
+                // A channel may only go live while enabled + validated.
+                const publishable = publishRequested && result.value.destination && (args.is_enabled !== false);
+                const { data, error } = await supabase
+                    .from('premium_public_contact_methods')
+                    .update({
+                        ...result.value,
+                        is_published: publishable === true,
+                        is_enabled: typeof args.is_enabled === 'boolean' ? args.is_enabled : previous.is_enabled,
+                        is_featured: typeof args.is_featured === 'boolean'
+                            ? args.is_featured
+                            : previous.is_featured,
+                        private_admin_note: args.private_admin_note !== undefined
+                            ? String(args.private_admin_note || '').slice(0, 1000) || null
+                            : previous.private_admin_note,
+                        updated_by: 'admin',
+                        updated_at: new Date().toISOString(),
+                        published_at: publishable === true && !previous.is_published ? new Date().toISOString() : previous.published_at,
+                    })
+                    .eq('id', args.id)
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                // Only one featured WhatsApp at a time when featured is requested.
+                if (data.is_featured && data.channel_type === 'whatsapp') {
+                    await supabase
+                        .from('premium_public_contact_methods')
+                        .update({ is_featured: false, updated_by: 'admin', updated_at: new Date().toISOString() })
+                        .eq('channel_type', 'whatsapp')
+                        .neq('id', data.id)
+                        .eq('is_featured', true);
+                }
+                await audit(supabase, 'admin', 'contact_update', 'contact_channel', data.id,
+                    { published: previous.is_published, destination: previous.destination, label: previous.display_label },
+                    { published: data.is_published, destination: data.destination, label: data.display_label },
+                    String(args.reason || ''), null);
+                return sendJson(res, 200, { channel: data });
+            }
+
+            case 'contact_delete': {
+                const { data: previous } = await supabase
+                    .from('premium_public_contact_methods')
+                    .select('*')
+                    .eq('id', args.id)
+                    .maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Channel not found' });
+                const { error } = await supabase
+                    .from('premium_public_contact_methods')
+                    .delete()
+                    .eq('id', args.id);
+                if (error) throw error;
+                await audit(supabase, 'admin', 'contact_delete', 'contact_channel', args.id,
+                    { type: previous.channel_type, label: previous.display_label, published: previous.is_published },
+                    null, String(args.reason || ''), null);
+                return sendJson(res, 200, { deleted: true });
+            }
+
+            case 'contact_reorder': {
+                const orderedIds = Array.isArray(args.ordered_ids) ? args.ordered_ids.slice(0, 100) : [];
+                if (orderedIds.length === 0) return sendJson(res, 400, { error: 'ordered_ids required' });
+                const { data: all } = await supabase
+                    .from('premium_public_contact_methods')
+                    .select('id');
+                const known = new Set((all || []).map(row => row.id));
+                if (!orderedIds.every(id => known.has(id))) {
+                    return sendJson(res, 400, { error: 'Reorder list contains unknown channel ids' });
+                }
+                for (let i = 0; i < orderedIds.length; i += 1) {
+                    const { error } = await supabase
+                        .from('premium_public_contact_methods')
+                        .update({ sort_order: (i + 1) * 10, updated_by: 'admin', updated_at: new Date().toISOString() })
+                        .eq('id', orderedIds[i]);
+                    if (error) throw error;
+                }
+                await audit(supabase, 'admin', 'contact_reorder', 'contact_channel', orderedIds.join(',').slice(0, 200),
+                    null, { order: orderedIds }, String(args.reason || ''), null);
+                return sendJson(res, 200, { reordered: orderedIds.length });
             }
 
             default:
