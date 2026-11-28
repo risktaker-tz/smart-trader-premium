@@ -14,6 +14,7 @@ describe('premium navigation tabs', () => {
             DBOT_TABS.TRADING_VIEW,
             DBOT_TABS.TRADING_JOURNAL,
             DBOT_TABS.ACTIVE_TRADES,
+            DBOT_TABS.LIVE_SIGNALS,
         ]);
         expect(RENDERED_TAB_ORDER).toEqual([...PREMIUM_ALLOWED_TABS]);
         expect(new Set(PREMIUM_ALLOWED_TABS).size).toBe(PREMIUM_ALLOWED_TABS.length);

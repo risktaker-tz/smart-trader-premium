@@ -1,6 +1,7 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { Activity, BookOpenCheck, FlaskConical } from 'lucide-react';
+import {
+    Radio, Activity, BookOpenCheck, FlaskConical } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -55,6 +56,7 @@ const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
 const TradingJournalPage = lazy(() => import('../trading-journal'));
 const ActiveTradesPage = lazy(() => import('../active-trades'));
+const SignalsPage = lazy(() => import('../signals'));
 
 // Smart Traders Premium — owner-approved tabs only (blueprint §3.1). Requests
 // for excluded modules fail closed to Home; their components are not imported.
@@ -649,6 +651,23 @@ const AppWrapper = observer(() => {
                                     }
                                 >
                                     <ActiveTradesPage />
+                                </Suspense>
+                            </div>
+                            <div
+                                label={
+                                    <>
+                                        <Radio size={24} color='var(--text-general)' />
+                                        <Localize i18n_default_text='Live Signals' />
+                                    </>
+                                }
+                                id='id-live-signals'
+                            >
+                                <Suspense
+                                    fallback={
+                                        <ChunkLoader message={localize('Please wait, loading live signals...')} />
+                                    }
+                                >
+                                    <SignalsPage />
                                 </Suspense>
                             </div>
                         </Tabs>

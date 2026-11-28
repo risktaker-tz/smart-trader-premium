@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
+import { useTranslations } from '@deriv-com/translations';
+import './signals.scss';
+import { premiumRequest } from '@/utils/premium/api';
+import { TSignal, TSignalDetail } from './types';
+
+type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
+
+const TABS: Array<{ key: TTab; label: string }> = [
+    { key: 'live', label: 'Live' },
+    { key: 'upcoming', label: 'Upcoming' },
+    { key: 'paused', label: 'Paused' },
+    { key: 'history', label: 'History' },
+    { key: 'mine', label: 'My Followed' },
+];
+
+const STATUS_BADGE: Record<string, { label: string; className: string }> = {
+    live: { label: 'Live', className: 'signals-badge--live' },
+    scheduled: { label: 'Upcoming', className: 'signals-badge--upcoming' },
+    paused: { label: 'Paused', className: 'signals-badge--paused' },
+    expired_pending_settlement: { label: 'Expired — awaiting settlement', className: 'signals-badge--expired' },
+    archived: { label: 'Archived', className: 'signals-badge--expired' },
+    revoked: { label: 'Revoked', className: 'signals-badge--revoked' },
+};
+
+const DIRECTION_LABEL: Record<string, string> = {
+    call: 'Rise / Buy',
+    put: 'Fall / Sell',
+    over: 'Over',
+    under: 'Under',
+    even: 'Even',
+    odd: 'Odd',
+};
+
+const fmtLocal = (iso: string | null | undefined) => {
+    if (!iso) return '—';
+    const date = new Date(iso);
+    return `${date.toLocaleString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone}) · ${iso.slice(0, 16).replace('T', ' ')} UTC`;
+};
+
+const fmtDuration = (value: number, unit: string) => {
+    const names: Record<string, string> = { s: 'seconds', m: 'minutes', h: 'hours', d: 'days' };
+    return `${value} ${names[unit] || unit}`;
+};
+
+/** Member Live Signals — advisory feed. Following never places an order. */
+const SignalsPage = () => {
+    const { localize } = useTranslations();
+    const [tab, setTab] = useState<TTab>('live');
+    const [signals, setSignals] = useState<TSignal[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [error, setError] = useState('');
+    const [detail, setDetail] = useState<TSignalDetail | null>(null);
+    const [busyId, setBusyId] = useState<string | null>(null);
+
+    const load = useCallback(
+        async (which: TTab) => {
+            setLoading(true);
+            setError('');
+            const response = await premiumRequest<{ signals: TSignal[] }>('/signals', { query: { tab: which } });
+            if (!response.ok) {
+                setError(response.error || localize('Failed to load signals.'));
+                setSignals([]);
+            } else {
+                setSignals(response.data?.signals || []);
+            }
+            setLoading(false);
+        },
+        [localize]
+    );
+
+    useEffect(() => {
+        load(tab);
+    }, [tab, load]);
+
+    const openDetail = async (id: string) => {
+        setBusyId(id);
+        const response = await premiumRequest<TSignalDetail>('/signals', { query: { id } });
+        if (response.ok && response.data?.signal) setDetail(response.data);
+        setBusyId(null);
+    };
+
+    const toggleFollow = async (signal: TSignal) => {
+        setBusyId(signal.id);
+        await premiumRequest('/signals', {
+            method: 'POST',
+            body: { signal_id: signal.id, action: signal.following ? 'unfollow' : 'follow' },
+        });
+        await load(tab);
+        setBusyId(null);
+    };
+
+    const activeServerStatus = useMemo(() => detail?.signal?.status, [detail]);
+
+    return (
+        <div className='signals-page'>
+            <header className='signals-page__header'>
+                <div>
+                    <h2>{localize('Live Signals')}</h2>
+                    <p className='signals-page__hint'>
+                        {localize(
+                            'Time-bounded trade ideas published by the administrator. Following a signal only adds it to your watchlist — it never places an order on your account.'
+                        )}
+                    </p>
+                </div>
+                <button className='signals-btn signals-btn--ghost' onClick={() => load(tab)} disabled={loading}>
+                    <RefreshCw size={14} /> {localize('Refresh')}
+                </button>
+            </header>
+
+            <nav className='signals-tabs' aria-label={localize('Signal status tabs')}>
+                {TABS.map(item => (
+                    <button
+                        key={item.key}
+                        className={`signals-tab ${tab === item.key ? 'is-active' : ''}`}
+                        onClick={() => setTab(item.key)}
+                        aria-current={tab === item.key ? 'true' : undefined}
+                    >
+                        {item.label}
+                    </button>
+                ))}
+            </nav>
+
+            {error && <div className='signals-alert signals-alert--error'>{error}</div>}
+
+            {loading && <p className='signals-page__hint' role='status'>{localize('Loading signals…')}</p>}
+
+            {!loading && signals.length === 0 && !error && (
+                <div className='signals-empty'>
+                    <CalendarClock size={28} aria-hidden />
+                    <p>
+                        {tab === 'mine'
+                            ? localize('You are not following any signals yet. Follow one from the Live tab to see it here.')
+                            : localize('No signals in this status right now. Check back soon or contact the administrator.')}
+                    </p>
+                </div>
+            )}
+
+            <div className='signals-grid'>
+                {signals.map(signal => {
+                    const badge = STATUS_BADGE[signal.status] || { label: signal.status, className: '' };
+                    return (
+                        <article key={signal.id} className='signals-card'>
+                            <div className='signals-card__top'>
+                                <span className={`signals-badge ${badge.className}`}>{badge.label}</span>
+                                {signal.following && (
+                                    <span className='signals-following'>
+                                        <Star size={12} aria-hidden /> {localize('Following')}
+                                    </span>
+                                )}
+                            </div>
+                            <h3>{signal.title}</h3>
+                            <p className='signals-card__market'>
+                                <strong>{signal.symbol_label || signal.symbol}</strong> · {signal.contract_category.replace(/_/g, ' ')}
+                            </p>
+                            <div className='signals-card__facts'>
+                                <span className={`signals-direction ${signal.direction === 'call' || signal.direction === 'over' ? 'is-up' : ''}`}>
+                                    {signal.direction === 'call' || signal.direction === 'over' ? (
+                                        <ArrowUpRight size={14} aria-hidden />
+                                    ) : (
+                                        <ArrowDownRight size={14} aria-hidden />
+                                    )}
+                                    {DIRECTION_LABEL[signal.direction] || signal.direction}
+                                </span>
+                                <span>
+                                    <Clock size={12} aria-hidden /> {localize('Contract')} {fmtDuration(signal.duration.value, signal.duration.unit)}
+                                </span>
+                                <span>
+                                    <CalendarClock size={12} aria-hidden /> {localize('Entry window')} {fmtLocal(signal.schedule.entry_window_start)}
+                                </span>
+                                <span>
+                                    {localize('Signal expires')} {fmtLocal(signal.schedule.expires_at)}
+                                </span>
+                            </div>
+                            <p className='signals-card__risk'>
+                                {localize('Guidance:')} {signal.risk_guidance.suggested_stake ? localize(`stake ≈ ${signal.risk_guidance.suggested_stake}`) : localize('no stake guidance')}
+                                {signal.risk_guidance.max_recovery_attempts > 0
+                                    ? ` · ${localize(`max ${signal.risk_guidance.max_recovery_attempts} recovery attempt(s), ${signal.risk_guidance.progression_type}`)}`
+                                    : ` · ${localize('no recovery')}`}
+                                . {localize('Recommendations only — outcomes are never guaranteed.')}
+                            </p>
+                            <div className='signals-card__actions'>
+                                <button
+                                    className={`signals-btn ${signal.following ? 'signals-btn--ghost' : 'signals-btn--primary'}`}
+                                    disabled={busyId === signal.id}
+                                    onClick={() => toggleFollow(signal)}
+                                >
+                                    <Star size={14} aria-hidden />
+                                    {signal.following ? localize('Unfollow') : localize('Follow')}
+                                </button>
+                                <button className='signals-btn signals-btn--ghost' disabled={busyId === signal.id} onClick={() => openDetail(signal.id)}>
+                                    {localize('Details')}
+                                </button>
+                            </div>
+                        </article>
+                    );
+                })}
+            </div>
+
+            {detail && (
+                <div className='signals-drawer' role='dialog' aria-modal='true' aria-label={localize('Signal details')}>
+                    <div className='signals-drawer__inner'>
+                        <div className='signals-drawer__head'>
+                            <h3>{detail.signal.title}</h3>
+                            <button className='signals-btn signals-btn--ghost' onClick={() => setDetail(null)} aria-label={localize('Close')}>
+                                <X size={16} />
+                            </button>
+                        </div>
+                        <p className='signals-page__hint'>
+                            {activeServerStatus && `${localize('Status')}: ${STATUS_BADGE[activeServerStatus]?.label || activeServerStatus}`} ·{' '}
+                            {localize(`Revision ${detail.signal.revision}`)}
+                        </p>
+                        {detail.signal.rationale && <p className='signals-card__rationale'>{detail.signal.rationale}</p>}
+                        <section>
+                            <h4>{localize('Schedule (your local time, with UTC reference)')}</h4>
+                            <ul className='signals-facts'>
+                                <li>{localize('Entry window')}: {fmtLocal(detail.signal.schedule.entry_window_start)} → {fmtLocal(detail.signal.schedule.entry_window_end)}</li>
+                                {detail.signal.schedule.preferred_entry_at && (
+                                    <li>{localize('Preferred entry')}: {fmtLocal(detail.signal.schedule.preferred_entry_at)}</li>
+                                )}
+                                <li>{localize('New entries stop (signal expiry)')}: {fmtLocal(detail.signal.schedule.expires_at)}</li>
+                                <li>{localize('Each recommended contract')}: {fmtDuration(detail.signal.duration.value, detail.signal.duration.unit)} — {localize('exit is contract settlement; early selling only if Deriv supports it and you explicitly sell')}</li>
+                            </ul>
+                        </section>
+                        <section>
+                            <h4>{localize('Risk & money-management guidance')}</h4>
+                            <ul className='signals-facts'>
+                                <li>{localize('Suggested stake')}: {detail.signal.risk_guidance.suggested_stake ?? localize('none')}</li>
+                                <li>{localize('Maximum recommended stake')}: {detail.signal.risk_guidance.max_recommended_stake ?? localize('none')}</li>
+                                <li>{localize('Recovery')}: {detail.signal.risk_guidance.max_recovery_attempts} × {detail.signal.risk_guidance.progression_type} · {detail.signal.risk_guidance.stop_on_first_win ? localize('stop on first win') : localize('no first-win stop')}</li>
+                                <li className='signals-warning'>{localize('These are recommendations only. They do not execute orders, do not apply themselves, and recovery never guarantees a win.')}</li>
+                            </ul>
+                        </section>
+                        <section>
+                            <h4>{localize('Revision timeline')}</h4>
+                            <ul className='signals-facts'>
+                                {detail.revisions.map(rev => (
+                                    <li key={rev.revision}>
+                                        {localize(`Revision ${rev.revision}`)} — {rev.reason || localize('edit')} · {fmtLocal(rev.at)}
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                        <section>
+                            <h4>{localize('Outcome evidence')}</h4>
+                            {detail.attempts.length === 0 && <p className='signals-page__hint'>{localize('No recorded outcomes yet.')}</p>}
+                            <ul className='signals-facts'>
+                                {detail.attempts.map(attempt => (
+                                    <li key={`${attempt.kind}-${attempt.attempt_no}`}>
+                                        {attempt.kind === 'reference'
+                                            ? localize(`Publisher reference attempt ${attempt.attempt_no}: ${attempt.status} (editorial record — not a member trade)`)
+                                            : localize(`Your verified attempt ${attempt.attempt_no}: ${attempt.status}`)}
+                                        {attempt.settled_at ? ` · ${fmtLocal(attempt.settled_at)}` : ''}
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+};
+
+export default SignalsPage;
