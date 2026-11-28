@@ -8,7 +8,7 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
 /** Premium Services — detailed, grouped, vertically spaced feature information. */
 const MarketingServices = () => (
-            <main className='mkt-page'>
+            <main className='mkt-page' data-reveal>
             <p className='mkt-eyebrow'>Premium Services</p>
             <h1 className='mkt-title'>What your membership includes</h1>
             <p className='mkt-lede'>

@@ -28,6 +28,31 @@ const MarketingLayout = () => {
         setMenuOpen(false);
     }, [pathname]);
 
+    // Landing-page-style scroll reveal: fade each page up once when it enters
+    // the viewport. Falls back to instantly visible when reduced motion is set.
+    useEffect(() => {
+        const els = Array.from(document.querySelectorAll<HTMLElement>('.mkt [data-reveal]'));
+        if (!els.length) return;
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduce || !('IntersectionObserver' in window)) {
+            els.forEach(el => el.classList.add('is-visible'));
+            return;
+        }
+        const observer = new IntersectionObserver(
+            entries => {
+                entries.forEach(entry => {
+                    if (entry.isIntersecting) {
+                        entry.target.classList.add('is-visible');
+                        observer.unobserve(entry.target);
+                    }
+                });
+            },
+            { threshold: 0.15 }
+        );
+        els.forEach(el => observer.observe(el));
+        return () => observer.disconnect();
+    }, [pathname]);
+
     // The global shell locks body scroll for the member workspace; the
     // marketing branch opts into the established landing-page pattern so
     // Layer 1 scrolls like the Smart Traders login page.

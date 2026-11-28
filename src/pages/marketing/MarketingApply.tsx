@@ -129,7 +129,7 @@ const MarketingApply = () => {
     ];
 
     return (
-                    <main className='mkt-page'>
+                    <main className='mkt-page' data-reveal>
                 <p className='mkt-eyebrow'>Apply / Member Login</p>
                 <h1 className='mkt-title'>Start your Premium membership application.</h1>
                 <p className='mkt-lede'>

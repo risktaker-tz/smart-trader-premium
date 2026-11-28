@@ -2,7 +2,7 @@ const section = { maxWidth: 760, margin: '0 auto', lineHeight: 1.7 } as const;
 const h2 = { fontSize: '1.05rem', margin: '28px 0 8px' } as const;
 
 const Page = () => (
-        <main className='mkt-page'>
+        <main className='mkt-page' data-reveal>
             <p className='mkt-eyebrow'>Terms</p>
             <h1 className='mkt-title'>Terms of use — Smart Traders Premium</h1>
             <div style={section}>

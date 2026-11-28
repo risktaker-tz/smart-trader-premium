@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
 
@@ -6,6 +6,80 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 const LOGO_SRC = `${BASE}/custom-logos/ds-mark-rounded.png`;
 
 type TChannel = { id: string; type: string; label: string; href: string; featured: boolean };
+
+// Check mark used by the hero membership panel (login-page pattern).
+const CheckIcon = () => (
+    <svg viewBox='0 0 16 16' aria-hidden='true'>
+        <path
+            d='M3.5 8.5l3 3 6-6.5'
+            fill='none'
+            stroke='currentColor'
+            strokeWidth='2'
+            strokeLinecap='round'
+            strokeLinejoin='round'
+        />
+    </svg>
+);
+
+// Honest, verifiable membership figures rendered as a count-up stats band.
+const STATS = [
+    { value: 6, suffix: '', label: 'Approved strategy tools' },
+    { value: 2, suffix: '', label: 'Authentication layers' },
+    { value: 24, suffix: '/7', label: 'Automation coverage' },
+    { value: 100, suffix: '%', label: 'Admin-verified access' },
+];
+
+const MktStats = () => {
+    const [values, setValues] = useState(STATS.map(() => 0));
+    const sectionRef = useRef<HTMLElement>(null);
+    const started = useRef(false);
+
+    useEffect(() => {
+        const el = sectionRef.current;
+        if (!el) return;
+        const finish = () => setValues(STATS.map(stat => stat.value));
+        const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduce || !('IntersectionObserver' in window)) {
+            finish();
+            return;
+        }
+        const observer = new IntersectionObserver(
+            entries => {
+                if (!entries.some(entry => entry.isIntersecting) || started.current) return;
+                started.current = true;
+                observer.disconnect();
+                const start = Date.now();
+                const tick = () => {
+                    const progress = Math.min((Date.now() - start) / 1400, 1);
+                    const ease = 1 - Math.pow(1 - progress, 4);
+                    setValues(STATS.map(stat => stat.value * ease));
+                    if (progress < 1) requestAnimationFrame(tick);
+                    else finish();
+                };
+                requestAnimationFrame(tick);
+            },
+            { threshold: 0.3 }
+        );
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
+    return (
+        <section className='mkt-statsband' ref={sectionRef} aria-label='Membership at a glance'>
+            <div className='mkt-statsband__grid'>
+                {STATS.map((stat, index) => (
+                    <div className='mkt-statsband__card' key={stat.label}>
+                        <div className='mkt-statsband__value'>
+                            {Math.round(values[index]).toLocaleString('en-US')}
+                            {stat.suffix ? <span className='mkt-statsband__suffix'>{stat.suffix}</span> : null}
+                        </div>
+                        <div className='mkt-statsband__label'>{stat.label}</div>
+                    </div>
+                ))}
+            </div>
+        </section>
+    );
+};
 
 /**
  * Public Home — essential content only: hero with the audited logo, one value
@@ -29,13 +103,11 @@ const MarketingHome = () => {
     }, []);
 
     return (
-                    <main className='mkt-page'>
-                <section className='mkt-hero'>
+                    <main className='mkt-page' data-reveal>
+                <section className='mkt-hero' data-reveal>
                     <div>
-                        <p className='mkt-eyebrow'>The private trading desk</p>
-                        <h1 className='mkt-title'>
-                            Smart Traders <span className='mkt-title__gold'>Premium</span>
-                        </h1>
+                        <span className='mkt-eyebrow'>Automated Deriv trading · Administrator-verified</span>
+                        <h1 className='mkt-title'>Smart Traders Premium</h1>
                         <p className='mkt-tagline'>A focused trading workspace, run on your rules.</p>
                         <p className='mkt-lede'>
                             Smart Traders Premium brings automated Deriv trading, six purpose-built strategy
@@ -51,30 +123,40 @@ const MarketingHome = () => {
                             </a>
                         </div>
                     </div>
-                    <div className='mkt-hero__art' aria-hidden='true'>
-                        <img src={LOGO_SRC} alt='' />
-                        <div className='mkt-stat'>
-                            <strong>Six approved strategy tools</strong>
-                            <span>Over/Under · Even/Odd · Rise/Fall · Boom &amp; Crash · High/Low Tick · Digits Automation V2</span>
+                    <div className='mkt-hero__art'>
+                        <div className='mkt-hero__panel-head'>
+                            <img src={LOGO_SRC} alt='' aria-hidden='true' />
+                            <div className='mkt-hero__panel-id'>
+                                <strong>Smart Traders Premium</strong>
+                                <span>Members-only trading workspace</span>
+                            </div>
+                            <span className='mkt-hero__panel-chip'>Members</span>
                         </div>
-                        <div className='mkt-stat'>
-                            <strong>Offline-capable automation</strong>
-                            <span>Eligible long-duration contracts keep running with your browser closed</span>
+                        <ul className='mkt-hero__panel-list'>
+                            <li>
+                                <CheckIcon />
+                                Six approved strategy tools — Over/Under, Even/Odd, Rise/Fall, Boom &amp; Crash, High/Low Tick, Digits Automation V2
+                            </li>
+                            <li>
+                                <CheckIcon />
+                                Offline-capable automation on eligible long-duration contracts
+                            </li>
+                            <li>
+                                <CheckIcon />
+                                Administrator-verified access codes on every account
+                            </li>
+                            <li>
+                                <CheckIcon />
+                                Journal with broker-confirmed results and a quote-before-sale flow
+                            </li>
+                        </ul>
+                        <div className='mkt-hero__panel-foot'>
+                            Each member trades with independent permission under their own Deriv account.
                         </div>
                     </div>
                 </section>
 
-                <div className='mkt-ticker' role='presentation'>
-                    <div className='mkt-ticker__track'>
-                        {[0, 1].map(copy => (
-                            <span className='mkt-ticker__group' key={copy} aria-hidden={copy === 1}>
-                                {['Over/Under', 'Even/Odd', 'Rise/Fall', 'Boom & Crash', 'High/Low Tick', 'Digits Automation V2'].map(tool => (
-                                    <span className='mkt-ticker__item' key={`${copy}-${tool}`}>{tool}</span>
-                                ))}
-                            </span>
-                        ))}
-                    </div>
-                </div>
+                <MktStats />
 
                 <section className='mkt-section'>
                     <div className='mkt-grid'>
@@ -85,7 +167,7 @@ const MarketingHome = () => {
                                 Six owner-approved tool categories — each with configurable entries, recovery
                                 rules and risk ceilings enforced server-side before any purchase.
                             </p>
-                            <a href={`${BASE}/services`} style={{ color: 'var(--mkt-accent-deep)', fontWeight: 600 }}>
+                            <a href={`${BASE}/services`} style={{ color: 'var(--mkt-accent)', fontWeight: 600 }}>
                                 See the tools →
                             </a>
                         </div>

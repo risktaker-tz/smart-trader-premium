@@ -5,7 +5,7 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
 /** How It Works — the two mandatory access layers, as numbered steps. */
 const MarketingHowItWorks = () => (
-            <main className='mkt-page'>
+            <main className='mkt-page' data-reveal>
             <p className='mkt-eyebrow'>How It Works</p>
             <h1 className='mkt-title'>Access happens in two independent layers.</h1>
             <p className='mkt-lede'>

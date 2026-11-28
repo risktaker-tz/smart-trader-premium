@@ -66,7 +66,7 @@ const MarketingContact = () => {
     const rest = ordered.filter(c => c !== featured);
 
     return (
-                    <main className='mkt-page'>
+                    <main className='mkt-page' data-reveal>
                 <p className='mkt-eyebrow'>Contact</p>
                 <h1 className='mkt-title'>Reach the administrator directly.</h1>
                 <p className='mkt-lede'>
