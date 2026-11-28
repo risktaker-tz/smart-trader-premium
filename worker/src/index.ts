@@ -30,6 +30,8 @@ export interface Env {
     RANGE_ALIGNMENT_TOLERANCE_MS: string;
     COORDINATOR_SECRET: string;
     RANGE_COORDINATOR_ENABLED?: string;
+    LEGACY_MONITOR_ENABLED?: string;
+    MONITOR_SECRET?: string;
 }
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z]+)$/;
@@ -95,7 +97,7 @@ export default {
                             if (!response.ok) console.error('Range coordinator rejected an alarm request', response.status);
                         }).catch(() => console.error('Range coordinator alarm request failed')));
                     },
-                });
+                }, env.LEGACY_MONITOR_ENABLED === 'true');
             } catch (error) {
                 return jsonResponse({ error: String((error as Error)?.message || error) }, 500);
             }
@@ -105,6 +107,7 @@ export default {
             return jsonResponse({ error: 'Unknown Premium API route' }, 404);
         }
 
+        if (path === '/premium/downloads/ds-logo.svg') return jsonResponse({ error: 'Not found' }, 404);
         if (request.method !== 'GET' && request.method !== 'HEAD') {
             return jsonResponse({ error: 'Method not allowed' }, 405);
         }
@@ -123,7 +126,18 @@ export default {
     },
 
     // Rescue missed handoffs without running a second execution engine.
-    async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+    async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
+        if (env.LEGACY_MONITOR_ENABLED === 'true') {
+            ctx.waitUntil((async () => {
+                if (!env.MONITOR_SECRET) throw new Error('Trading Lab monitor secret is not configured');
+                const { runPremiumHandler } = await import('./node-handler-adapter');
+                const request = new Request('https://scheduler/premium/api/premium/monitor', {
+                    headers: { 'x-monitor-secret': env.MONITOR_SECRET },
+                });
+                const response = await runPremiumHandler(request, 'monitor', { enabled: false, arm: () => undefined });
+                if (!response.ok) throw new Error(`Trading Lab monitor returned HTTP ${response.status}`);
+            })());
+        }
         if (env.RANGE_COORDINATOR_ENABLED !== 'true') return;
 
         const params = new URLSearchParams({

@@ -19,7 +19,8 @@ export const handlePremiumApi = async (
     request: Request,
     action: string,
     url: URL,
-    rangeScheduler: RangeScheduler
+    rangeScheduler: RangeScheduler,
+    monitorEnabled: boolean
 ): Promise<Response> => {
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return jsonResponse({ error: 'Origin not allowed' }, 403);
@@ -33,7 +34,8 @@ export const handlePremiumApi = async (
     }
 
     if (action === 'monitor') {
-        return jsonResponse({ error: 'Autonomous Trading Lab monitor is pending Cloudflare cutover', ported: false }, 501);
+        if (!monitorEnabled) return jsonResponse({ error: 'Autonomous Trading Lab monitor is paused' }, 503);
+        return runPremiumHandler(request, action, rangeScheduler);
     }
 
     return jsonResponse({ error: 'Unknown Premium API action' }, 404);

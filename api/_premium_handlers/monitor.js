@@ -91,12 +91,16 @@ const getCredsForSession = async (supabase, session) => {
         .from('deriv_connections')
         .select('*')
         .eq('id', session.deriv_connection_id)
+        .eq('user_id', session.user_id)
+        .eq('loginid', session.loginid)
         .eq('status', 'active')
+        .is('revoked_at', null)
         .maybeSingle();
     if (!connection) return null;
     return {
         token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
         loginid: connection.loginid,
+        is_virtual: connection.is_virtual === true,
     };
 };
 
@@ -381,6 +385,16 @@ const buyNext = async (supabase, session, creds, settings) => {
             prediction: tradeParams.prediction,
         });
         if (!proposal?.id) throw new Error('No proposal id returned');
+        const finalSettings = await getEntitlement(supabase);
+        const finalFence = await checkStopsAndEntitlement(supabase, session, finalSettings);
+        if (!finalFence.fresh || finalFence.stopRequested || finalFence.generation !== preflight.generation ||
+            !finalFence.tradingEnabled || finalFence.epochChanged || !finalFence.subscriptionActive ||
+            !finalFence.profileApproved || !finalFence.globalNewBuysEnabled || !finalFence.autonomousEnabled ||
+            (!creds.is_virtual && process.env.PRODUCTION_TRADING_ENABLED !== 'true')) {
+            await supabase.from('trade_intents')
+                .update({ status: 'cancelled', resolved_at: new Date().toISOString() }).eq('id', intent.id);
+            return { bought: false, reason: 'authorization_changed_before_buy' };
+        }
         const buy = await deriv.buyContract(creds, { proposal_id: proposal.id, max_price: stake });
         if (!buy?.contract_id) throw new Error('No contract id returned');
 
