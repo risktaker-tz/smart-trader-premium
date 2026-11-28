@@ -6,6 +6,7 @@
  * only in this release).
  */
 const { validateChannelPayload } = require('./_contact_validation');
+const { validateSignalPayload, effectiveStatus } = require('./_signal_validation');
 const {
     audit,
     consumeRateLimit,
@@ -22,6 +23,8 @@ const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
     'set_incident_status', 'admin_set_setting',
+    'signal_create', 'signal_update', 'signal_publish', 'signal_pause',
+    'signal_resume', 'signal_revoke', 'signal_delete', 'signal_reconcile',
 ]);
 
 module.exports = async (req, res) => {
@@ -461,6 +464,321 @@ module.exports = async (req, res) => {
                 await audit(supabase, 'admin', 'contact_reorder', 'contact_channel', orderedIds.join(',').slice(0, 200),
                     null, { order: orderedIds }, String(args.reason || ''), null);
                 return sendJson(res, 200, { reordered: orderedIds.length });
+            }
+
+            case 'signal_list': {
+                const { data, error } = await supabase
+                    .from('signals')
+                    .select('*')
+                    .order('updated_at', { ascending: false })
+                    .limit(200);
+                if (error) throw error;
+                const withEffective = (data || []).map(row => ({ ...row, effective_status: effectiveStatus(row) }));
+                const counts = {};
+                for (const row of withEffective) counts[row.effective_status] = (counts[row.effective_status] || 0) + 1;
+                return sendJson(res, 200, { signals: withEffective, counts, server_time: new Date().toISOString() });
+            }
+
+            case 'signal_create': {
+                const result = validateSignalPayload(args);
+                if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
+                const v = result.value;
+                const status = v.publish_at && new Date(v.publish_at) > new Date() ? 'scheduled' : 'draft';
+                const { data, error } = await supabase
+                    .from('signals')
+                    .insert({
+                        ...v,
+                        status,
+                        current_revision: 1,
+                        version: 1,
+                        created_by: 'admin',
+                    })
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await supabase.from('signal_revisions').insert({
+                    signal_id: data.id,
+                    revision: 1,
+                    payload: v,
+                    change_reason: String(args.reason || 'initial draft'),
+                    created_by: 'admin',
+                });
+                await audit(supabase, 'admin', 'signal_create', 'signal', data.id,
+                    null, { title: v.title, symbol: v.symbol, status },
+                    String(args.reason || ''), null);
+                return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
+            }
+
+            case 'signal_update': {
+                const { data: previous } = await supabase
+                    .from('signals')
+                    .select('*')
+                    .eq('id', args.id)
+                    .maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                if (previous.deleted_at) return sendJson(res, 409, { error: 'Signal is soft-deleted' });
+                // Optimistic concurrency: client must send the version it read.
+                if (args.expected_version && Number(args.expected_version) !== previous.version) {
+                    return sendJson(res, 409, { error: 'Version conflict — the signal was modified by someone else', current_version: previous.version });
+                }
+                // Lifecycle guard: revoked/archived signals are immutable.
+                const prevEffective = effectiveStatus(previous);
+                if (['revoked', 'archived'].includes(prevEffective)) {
+                    return sendJson(res, 409, { error: `Cannot edit a ${prevEffective} signal` });
+                }
+                const result = validateSignalPayload({ ...previous, ...args });
+                if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
+                const newRevision = previous.current_revision + 1;
+                const { data, error } = await supabase
+                    .from('signals')
+                    .update({
+                        ...result.value,
+                        status: previous.status,
+                        current_revision: newRevision,
+                        version: previous.version + 1,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', args.id)
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await supabase.from('signal_revisions').insert({
+                    signal_id: data.id,
+                    revision: newRevision,
+                    payload: result.value,
+                    change_reason: String(args.reason || 'edit'),
+                    created_by: 'admin',
+                });
+                await audit(supabase, 'admin', 'signal_update', 'signal', data.id,
+                    { revision: previous.current_revision, status: previous.status },
+                    { revision: newRevision, status: data.status },
+                    String(args.reason || ''), null);
+                return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
+            }
+
+            case 'signal_publish': {
+                const { data: previous } = await supabase
+                    .from('signals')
+                    .select('*')
+                    .eq('id', args.id)
+                    .maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                if (previous.deleted_at) return sendJson(res, 409, { error: 'Signal is soft-deleted' });
+                if (!['draft', 'paused', 'scheduled'].includes(previous.status)) {
+                    return sendJson(res, 409, { error: `Cannot publish from status ${previous.status}` });
+                }
+                const publishAt = args.publish_at ? new Date(args.publish_at) : new Date();
+                const status = publishAt > new Date() ? 'scheduled' : 'live';
+                const { data, error } = await supabase
+                    .from('signals')
+                    .update({
+                        publish_at: publishAt.toISOString(),
+                        status,
+                        published_at: previous.published_at || new Date().toISOString(),
+                        version: previous.version + 1,
+                        updated_at: new Date().toISOString(),
+                    })
+                    .eq('id', args.id)
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await audit(supabase, 'admin', 'signal_publish', 'signal', data.id,
+                    { status: previous.status }, { status, publish_at: data.publish_at },
+                    String(args.reason || ''), null);
+                return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
+            }
+
+            case 'signal_pause': {
+                const { data: previous } = await supabase.from('signals').select('*').eq('id', args.id).maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                if (previous.status !== 'live' && previous.status !== 'scheduled') {
+                    return sendJson(res, 409, { error: `Cannot pause from status ${previous.status}` });
+                }
+                const { data, error } = await supabase
+                    .from('signals')
+                    .update({ status: 'paused', version: previous.version + 1, updated_at: new Date().toISOString() })
+                    .eq('id', args.id)
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await audit(supabase, 'admin', 'signal_pause', 'signal', data.id,
+                    { status: previous.status }, { status: 'paused' }, String(args.reason || ''), null);
+                return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
+            }
+
+            case 'signal_resume': {
+                const { data: previous } = await supabase.from('signals').select('*').eq('id', args.id).maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                const nowMs = Date.now();
+                if (new Date(previous.signal_expires_at).getTime() <= nowMs) {
+                    return sendJson(res, 409, { error: 'Signal validity has expired — cannot resume' });
+                }
+                if (previous.status !== 'paused') return sendJson(res, 409, { error: 'Only paused signals can resume' });
+                const target = previous.publish_at && new Date(previous.publish_at) > new Date() ? 'scheduled' : 'live';
+                const { data, error } = await supabase
+                    .from('signals')
+                    .update({ status: target, version: previous.version + 1, updated_at: new Date().toISOString() })
+                    .eq('id', args.id)
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await audit(supabase, 'admin', 'signal_resume', 'signal', data.id,
+                    { status: 'paused' }, { status: target }, String(args.reason || ''), null);
+                return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
+            }
+
+            case 'signal_revoke': {
+                const { data: previous } = await supabase.from('signals').select('*').eq('id', args.id).maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                if (['revoked', 'archived'].includes(previous.status)) {
+                    return sendJson(res, 409, { error: 'Signal already revoked or archived' });
+                }
+                const { data, error } = await supabase
+                    .from('signals')
+                    .update({ status: 'revoked', version: previous.version + 1, updated_at: new Date().toISOString() })
+                    .eq('id', args.id)
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await audit(supabase, 'admin', 'signal_revoke', 'signal', data.id,
+                    { status: previous.status }, { status: 'revoked' },
+                    String(args.reason || 'revoked by admin'), null);
+                return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
+            }
+
+            case 'signal_delete': {
+                // Soft-delete default: history and performance evidence survive.
+                const { data: previous } = await supabase.from('signals').select('*').eq('id', args.id).maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                if (previous.deleted_at) return sendJson(res, 409, { error: 'Already deleted' });
+                const { error } = await supabase
+                    .from('signals')
+                    .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+                    .eq('id', args.id);
+                if (error) throw error;
+                await audit(supabase, 'admin', 'signal_delete', 'signal', args.id,
+                    { deleted: false }, { deleted: true }, String(args.reason || 'soft delete'), null);
+                return sendJson(res, 200, { deleted: true });
+            }
+
+            case 'signal_reconcile': {
+                // Server-time sweep: materialize expiry/archival transitions
+                // even when schedulers are late or down (spec §6.3).
+                const nowIso = new Date().toISOString();
+                const { data: active, error } = await supabase
+                    .from('signals')
+                    .select('id,status,signal_expires_at,version,deleted_at')
+                    .in('status', ['draft', 'scheduled', 'live', 'paused'])
+                    .is('deleted_at', null)
+                    .limit(500);
+                if (error) throw error;
+                let expired = 0;
+                for (const row of active || []) {
+                    if (new Date(row.signal_expires_at).getTime() <= Date.now()) {
+                        await supabase
+                            .from('signals')
+                            .update({ status: 'expired_pending_settlement', updated_at: nowIso })
+                            .eq('id', row.id);
+                        await audit(supabase, 'system', 'signal_expired', 'signal', row.id,
+                            { status: row.status }, { status: 'expired_pending_settlement' },
+                            'server-time reconcile', null);
+                        expired += 1;
+                    }
+                }
+                const { count: archivedCount } = await supabase
+                    .from('signals')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('status', 'expired_pending_settlement');
+                return sendJson(res, 200, { expired, expired_pending_settlement: archivedCount || 0, reconciled_at: nowIso });
+            }
+
+            case 'signal_attempts': {
+                const { data, error } = await supabase
+                    .from('signal_attempts')
+                    .select('*')
+                    .eq('signal_id', args.id)
+                    .order('attempt_no', { ascending: true });
+                if (error) throw error;
+                return sendJson(res, 200, { attempts: data || [] });
+            }
+
+            case 'signal_record_reference_outcome': {
+                // Publisher reference evidence — explicitly labeled, never a
+                // member's real trade, never a fabricated win.
+                const { data: previous } = await supabase.from('signals').select('*').eq('id', args.id).maybeSingle();
+                if (!previous) return sendJson(res, 404, { error: 'Signal not found' });
+                const status = ['won', 'lost', 'void'].includes(args.status) ? args.status : null;
+                if (!status) return sendJson(res, 400, { error: 'status must be won|lost|void' });
+                const { count } = await supabase
+                    .from('signal_attempts')
+                    .select('id', { count: 'exact', head: true })
+                    .eq('signal_id', args.id)
+                    .eq('kind', 'reference');
+                const attemptNo = (count || 0) + 1;
+                const { data, error } = await supabase
+                    .from('signal_attempts')
+                    .insert({
+                        signal_id: args.id,
+                        revision: previous.current_revision,
+                        slot_index: Number(args.slot_index) || null,
+                        attempt_no: attemptNo,
+                        kind: 'reference',
+                        direction: previous.direction,
+                        duration_value: previous.duration_value,
+                        duration_unit: previous.duration_unit,
+                        stake: args.stake === undefined || args.stake === '' ? null : Number(args.stake),
+                        status,
+                        entry_ts: args.entry_ts || null,
+                        settled_at: args.settled_at || new Date().toISOString(),
+                        result_currency: String(args.result_currency || 'USD').slice(0, 8),
+                        pnl: args.pnl === undefined || args.pnl === '' ? null : Number(args.pnl),
+                        outcome_source: 'editorial_reference',
+                        notes: String(args.notes || '').slice(0, 1000) || null,
+                    })
+                    .select('*')
+                    .single();
+                if (error) throw error;
+                await audit(supabase, 'admin', 'signal_reference_outcome', 'signal_attempt', data.id,
+                    null, { status, attempt_no: attemptNo }, String(args.reason || ''), null);
+                return sendJson(res, 200, { attempt: data });
+            }
+
+            case 'signal_performance': {
+                const { data: rows, error } = await supabase
+                    .from('signals')
+                    .select('id,title,symbol,signal_expires_at')
+                    .eq('id', args.id || args.signal_id)
+                    .maybeSingle();
+                if (error) throw error;
+                if (!rows) return sendJson(res, 404, { error: 'Signal not found' });
+                const { data: attempts } = await supabase
+                    .from('signal_attempts')
+                    .select('kind,status,pnl,settled_at,outcome_source')
+                    .eq('signal_id', args.id || args.signal_id);
+                const reference = (attempts || []).filter(a => a.kind === 'reference');
+                const summary = {
+                    signal: rows,
+                    reference: {
+                        basis: 'editorial_reference — publisher-recorded outcome, NOT a member trade',
+                        total: reference.length,
+                        wins: reference.filter(a => a.status === 'won').length,
+                        losses: reference.filter(a => a.status === 'lost').length,
+                        voids: reference.filter(a => a.status === 'void').length,
+                        // Explicit denominator definition; voids excluded from win rate.
+                        win_rate: reference.length - reference.filter(a => a.status === 'void').length > 0
+                            ? reference.filter(a => a.status === 'won').length / (reference.length - reference.filter(a => a.status === 'void').length)
+                            : null,
+                        insufficient_evidence: reference.length < 3,
+                    },
+                    verified_broker: { note: 'Per-member outcomes are only visible to that member via their own account binding.' },
+                };
+                return sendJson(res, 200, summary);
+            }
+
+            case 'signal_preview': {
+                // Secure validation only — persists nothing.
+                const result = validateSignalPayload(args);
+                return sendJson(res, 200, { valid: result.ok, errors: result.errors, value: result.value });
             }
 
             default:

@@ -1,0 +1,107 @@
+/**
+ * Live Signals validation contract (master spec §11: invalid market/duration
+ * rejection, time-range validation, extreme recovery settings, server-clock
+ * status semantics).
+ */
+const {
+    validateSignalPayload,
+    effectiveStatus,
+} = require('../_premium_handlers/_signal_validation');
+
+const baseValid = {
+    title: 'Rise bias on Volatility 100 (1s)',
+    symbol: 'R_100',
+    contract_category: 'rise_fall',
+    direction: 'call',
+    duration_value: 1,
+    duration_unit: 'd',
+    entry_window_start: '2026-12-01T09:00:00Z',
+    entry_window_end: '2026-12-01T11:00:00Z',
+    signal_expires_at: '2026-12-04T09:00:00Z',
+    suggested_stake: 2,
+    max_recommended_stake: 10,
+    max_recovery_attempts: 2,
+    progression_type: 'martingale',
+    stop_on_first_win: true,
+};
+
+describe('signal payload validation', () => {
+    test('accepts the canonical 1-day-contract / 3-day-validity scenario', () => {
+        const result = validateSignalPayload(baseValid);
+        expect(result.ok).toBe(true);
+        expect(result.value.symbol).toBe('R_100');
+    });
+
+    test('rejects invalid market codes and unsupported direction/category combos', () => {
+        expect(validateSignalPayload({ ...baseValid, symbol: 'bad symbol!' }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, direction: 'over' }).ok).toBe(false);
+        expect(
+            validateSignalPayload({ ...baseValid, contract_category: 'even_odd', direction: 'call' }).ok
+        ).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, contract_category: 'binary_options' }).ok).toBe(false);
+    });
+
+    test('enforces broker duration envelopes per contract category', () => {
+        // over_under is tick-based: 1-10 ticks only
+        expect(
+            validateSignalPayload({ ...baseValid, contract_category: 'over_under', direction: 'over', duration_value: 5, duration_unit: 's' }).ok
+        ).toBe(true);
+        expect(
+            validateSignalPayload({ ...baseValid, contract_category: 'over_under', direction: 'over', duration_value: 60, duration_unit: 's' }).ok
+        ).toBe(false);
+        // rise_fall minimum 15 seconds
+        expect(
+            validateSignalPayload({ ...baseValid, duration_value: 5, duration_unit: 's' }).ok
+        ).toBe(false);
+        // unit mismatch
+        expect(validateSignalPayload({ ...baseValid, duration_unit: 'w' }).ok).toBe(false);
+    });
+
+    test('rejects invalid time ranges and preferred entries outside the window', () => {
+        expect(
+            validateSignalPayload({ ...baseValid, entry_window_end: '2026-12-01T08:00:00Z' }).ok
+        ).toBe(false);
+        expect(
+            validateSignalPayload({ ...baseValid, signal_expires_at: '2026-11-30T09:00:00Z' }).ok
+        ).toBe(false);
+        expect(
+            validateSignalPayload({ ...baseValid, preferred_entry_at: '2026-12-01T12:00:00Z' }).ok
+        ).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, entry_window_start: 'not-a-date' }).ok).toBe(false);
+    });
+
+    test('caps recovery counts and rejects extreme/negative stakes', () => {
+        expect(validateSignalPayload({ ...baseValid, max_recovery_attempts: 21 }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, max_recovery_attempts: -1 }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, suggested_stake: 999999 }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, suggested_stake: 50, max_recommended_stake: 10 }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, progression_type: 'zeromartingale' }).ok).toBe(false);
+    });
+
+    test('effectiveStatus uses the server clock — expiry beats everything', () => {
+        const now = Date.now();
+        const expiredLive = {
+            status: 'live',
+            deleted_at: null,
+            signal_expires_at: new Date(now - 1000).toISOString(),
+        };
+        expect(effectiveStatus(expiredLive, now)).toBe('expired_pending_settlement');
+        const live = {
+            status: 'live',
+            deleted_at: null,
+            signal_expires_at: new Date(now + 86400000).toISOString(),
+        };
+        expect(effectiveStatus(live, now)).toBe('live');
+        const scheduledNowPublished = {
+            status: 'scheduled',
+            deleted_at: null,
+            publish_at: new Date(now - 5000).toISOString(),
+            signal_expires_at: new Date(now + 86400000).toISOString(),
+        };
+        expect(effectiveStatus(scheduledNowPublished, now)).toBe('live');
+        expect(effectiveStatus({ status: 'live', deleted_at: 'x', signal_expires_at: null }, now)).toBe('soft_deleted');
+        expect(effectiveStatus({ status: 'live', deleted_at: null, signal_expires_at: null }, now)).toBe('live');
+        // Revoked stays revoked even before expiry (revocation is final).
+        expect(effectiveStatus({ status: 'revoked', deleted_at: null, signal_expires_at: new Date(now + 86400000).toISOString() }, now)).toBe('revoked');
+    });
+});

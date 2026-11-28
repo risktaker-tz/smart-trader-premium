@@ -1,0 +1,222 @@
+/**
+ * Member Live Signals API — premium-subscriber reads and follow state.
+ *
+ * Authorization: active membership only (approved profile + unexpired
+ * subscription), checked server-side on every request. Signals are advice:
+ * following never places a broker order. Safe DTOs only — internal notes,
+ * author identity and revision payloads never reach members. All status
+ * filtering uses the database server clock.
+ */
+const {
+    consumeRateLimit,
+    getUserFromRequest,
+    getProfile,
+    prepareCors,
+    sendJson,
+    serviceClient,
+} = require('./_prem');
+const { effectiveStatus } = require('./_signal_validation');
+
+const MEMBER_COLUMNS =
+    'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,' +
+    'duration_value,duration_unit,publish_at,entry_window_start,entry_window_end,preferred_entry_at,' +
+    'signal_expires_at,suggested_stake,max_recommended_stake,max_recovery_attempts,progression_type,' +
+    'stop_on_first_win,status,current_revision,version,published_at,updated_at';
+
+/** Active membership gate — identical rule to the /me endpoint. */
+const requireActiveMember = async (supabase, user) => {
+    const profile = await getProfile(supabase, user.id);
+    if (!profile || profile.status !== 'approved') return null;
+    const nowIso = new Date().toISOString();
+    const { data: subscriptions } = await supabase
+        .from('subscriptions')
+        .select('status,starts_at,expires_at')
+        .eq('user_id', user.id)
+        .order('created_at', { ascending: false })
+        .limit(5);
+    const active = (subscriptions || []).find(
+        s => s.status === 'active' && s.starts_at <= nowIso && s.expires_at > nowIso
+    );
+    return active ? profile : null;
+};
+
+const toMemberDto = (row, followState) => ({
+    id: row.id,
+    title: row.title,
+    rationale: row.market_rationale || null,
+    category: row.category,
+    symbol: row.symbol,
+    symbol_label: row.symbol_label,
+    contract_category: row.contract_category,
+    direction: row.direction,
+    barrier: row.barrier,
+    duration: { value: row.duration_value, unit: row.duration_unit },
+    schedule: {
+        published_at: row.published_at,
+        entry_window_start: row.entry_window_start,
+        entry_window_end: row.entry_window_end,
+        preferred_entry_at: row.preferred_entry_at,
+        expires_at: row.signal_expires_at,
+    },
+    risk_guidance: {
+        suggested_stake: row.suggested_stake,
+        max_recommended_stake: row.max_recommended_stake,
+        max_recovery_attempts: row.max_recovery_attempts,
+        progression_type: row.progression_type,
+        stop_on_first_win: row.stop_on_first_win,
+        note: 'Guidance only — recommendations never execute orders or guarantee recovery.',
+    },
+    status: effectiveStatus(row),
+    revision: row.current_revision,
+    version: row.version,
+    updated_at: row.updated_at,
+    following: Boolean(followState),
+});
+
+module.exports = async (req, res) => {
+    prepareCors(req, res, 'GET, POST, OPTIONS');
+    if (req.method === 'OPTIONS') {
+        res.statusCode = 204;
+        res.end();
+        return;
+    }
+
+    try {
+        const supabase = serviceClient();
+
+        // GET branches need auth too — signals are subscriber-only.
+        const user = await getUserFromRequest(req);
+        if (!user) return sendJson(res, 401, { error: 'Authentication required' });
+        const member = await requireActiveMember(supabase, user);
+        if (!member) return sendJson(res, 403, { error: 'Active Premium membership required' });
+
+        if (req.method === 'GET') {
+            const { allowed } = consumeRateLimit(req, 'premium:signals-read', 240, 60000);
+            if (!allowed) {
+                res.setHeader('Retry-After', '60');
+                return sendJson(res, 429, { error: 'Too many requests' });
+            }
+            const url = new URL(req.url, 'http://local');
+            const id = url.searchParams.get('id');
+            const tab = url.searchParams.get('tab') || 'live';
+
+            const { data: follows } = await supabase
+                .from('signal_follows')
+                .select('signal_id')
+                .eq('user_id', user.id);
+            const followedIds = new Set((follows || []).map(f => f.signal_id));
+
+            if (id) {
+                const { data: row } = await supabase
+                    .from('signals')
+                    .select(MEMBER_COLUMNS)
+                    .eq('id', id)
+                    .maybeSingle();
+                if (!row || row.deleted_at) return sendJson(res, 404, { error: 'Signal not found' });
+                const status = effectiveStatus(row);
+                if (['draft', 'soft_deleted'].includes(status)) {
+                    return sendJson(res, 404, { error: 'Signal not found' });
+                }
+                const { data: revisions } = await supabase
+                    .from('signal_revisions')
+                    .select('revision,change_reason,created_at')
+                    .eq('signal_id', id)
+                    .order('revision', { ascending: true });
+                const { data: attempts } = await supabase
+                    .from('signal_attempts')
+                    .select('attempt_no,slot_index,kind,status,entry_ts,settled_at,stake,pnl,result_currency,outcome_source')
+                    .eq('signal_id', id)
+                    .order('attempt_no', { ascending: true });
+                return sendJson(res, 200, {
+                    signal: toMemberDto(row, followedIds.has(id)),
+                    revisions: (revisions || []).map(r => ({
+                        revision: r.revision,
+                        reason: r.change_reason,
+                        at: r.created_at,
+                    })),
+                    // Reference outcomes are labeled by source; member-verified
+                    // outcomes only ever appear for THIS member's own rows.
+                    attempts: (attempts || []).filter(
+                        a => a.kind === 'reference' || a.user_id === user.id
+                    ).map(({ user_id, ...rest }) => rest),
+                });
+            }
+
+            const { data: all, error: allError } = await supabase
+                .from('signals')
+                .select(MEMBER_COLUMNS)
+                .order('publish_at', { ascending: false })
+                .limit(200);
+            if (allError) throw allError;
+
+            const withStatus = (all || [])
+                .filter(row => !row.deleted_at)
+                .map(row => ({ row, status: effectiveStatus(row) }));
+
+            let selected;
+            switch (tab) {
+                case 'upcoming':
+                    selected = withStatus.filter(x => x.status === 'scheduled');
+                    break;
+                case 'paused':
+                    selected = withStatus.filter(x => x.status === 'paused');
+                    break;
+                case 'history':
+                    selected = withStatus.filter(x =>
+                        ['revoked', 'expired_pending_settlement', 'archived'].includes(x.status));
+                    break;
+                case 'mine':
+                    selected = withStatus.filter(x => followedIds.has(x.row.id));
+                    break;
+                case 'live':
+                default:
+                    selected = withStatus.filter(x =>
+                        x.status === 'live' || x.status === 'paused');
+                    break;
+            }
+            return sendJson(res, 200, {
+                signals: selected.map(x => toMemberDto(x.row, followedIds.has(x.row.id))),
+                server_time: new Date().toISOString(),
+            });
+        }
+
+        if (req.method === 'POST') {
+            const { allowed } = consumeRateLimit(req, 'premium:signals-follow', 30, 60000);
+            if (!allowed) {
+                res.setHeader('Retry-After', '60');
+                return sendJson(res, 429, { error: 'Too many requests' });
+            }
+            const body = await readJsonBody(req);
+            const signalId = String(body?.signal_id || '');
+            const action = String(body?.action || '');
+            if (!signalId || !['follow', 'unfollow'].includes(action)) {
+                return sendJson(res, 400, { error: 'signal_id and action (follow|unfollow) required' });
+            }
+            const { data: row } = await supabase
+                .from('signals')
+                .select('id,deleted_at,status,signal_expires_at')
+                .eq('id', signalId)
+                .maybeSingle();
+            if (!row || row.deleted_at) return sendJson(res, 404, { error: 'Signal not found' });
+
+            if (action === 'follow') {
+                const { error } = await supabase
+                    .from('signal_follows')
+                    .upsert({ signal_id: signalId, user_id: user.id }, { onConflict: 'signal_id,user_id' });
+                if (error) throw error;
+                return sendJson(res, 200, { following: true });
+            }
+            const { error } = await supabase
+                .from('signal_follows')
+                .delete()
+                .eq('signal_id', signalId)
+                .eq('user_id', user.id);
+            if (error) throw error;
+            return sendJson(res, 200, { following: false });
+        }
+
+        return sendJson(res, 405, { error: 'Method not allowed' });
+    } catch (error) {
+        return sendJson(res, 500, { error: error.message || 'Internal error' });
+    }
+};
