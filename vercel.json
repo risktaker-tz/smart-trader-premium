@@ -66,6 +66,14 @@
   ],
   "rewrites": [
     {
+      "source": "/premium",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/premium/",
+      "destination": "/index.html"
+    },
+    {
       "source": "/premium/api/(.*)",
       "destination": "/api/$1"
     },

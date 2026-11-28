@@ -1,26 +1,46 @@
 /**
  * Smart Traders Premium — catch-all API dispatcher (/api/premium/:action).
- * Single serverless function (Hobby plan limit) that routes to the dedicated
- * handler modules. Path actions mirror the premium API contract.
+ * Single serverless function (Hobby 12-function limit) routing to handler
+ * modules under api/_premium_handlers.
  */
-const { sendJson } = require('../_premium_handlers/_prem');
-
-const HANDLERS = {
-    admin: require('../_premium_handlers/admin'),
-    claim: require('../_premium_handlers/claim'),
-    config: require('../_premium_handlers/config'),
-    connections: require('../_premium_handlers/connections'),
-    journal: require('../_premium_handlers/journal'),
-    me: require('../_premium_handlers/me'),
-    monitor: require('../_premium_handlers/monitor'),
-    positions: require('../_premium_handlers/positions'),
-    redeem: require('../_premium_handlers/redeem'),
-    sessions: require('../_premium_handlers/sessions'),
+const jsonOut = (res, status, payload) => {
+    const body = JSON.stringify(payload);
+    res.statusCode = status;
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.end(body);
 };
 
+let HANDLERS = null;
+let loadError = null;
+try {
+    HANDLERS = {
+        admin: require('../_premium_handlers/admin'),
+        claim: require('../_premium_handlers/claim'),
+        config: require('../_premium_handlers/config'),
+        connections: require('../_premium_handlers/connections'),
+        journal: require('../_premium_handlers/journal'),
+        me: require('../_premium_handlers/me'),
+        monitor: require('../_premium_handlers/monitor'),
+        positions: require('../_premium_handlers/positions'),
+        redeem: require('../_premium_handlers/redeem'),
+        sessions: require('../_premium_handlers/sessions'),
+    };
+} catch (error) {
+    loadError = String((error && error.message) || error);
+}
+
 module.exports = async (req, res) => {
-    const action = String(req.query?.action || '').replace(/[^a-z]/gi, '');
+    if (!HANDLERS) {
+        return jsonOut(res, 500, { error: 'Premium API failed to initialize', detail: loadError });
+    }
+    const action = String((req && req.query && req.query.action) || '').replace(/[^a-zA-Z]/g, '');
     const handler = HANDLERS[action];
-    if (!handler) return sendJson(req, res, 404, { error: 'Unknown premium API action' });
-    return handler(req, res);
+    if (!handler) return jsonOut(res, 404, { error: 'Unknown premium API action' });
+    try {
+        return await handler(req, res);
+    } catch (error) {
+        return jsonOut(res, 500, { error: String((error && error.message) || error) });
+    }
 };
