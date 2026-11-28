@@ -99,7 +99,7 @@ module.exports = async (req, res) => {
 
         /* ---------------- GET: sessions | snapshot | journal | catalog -------- */
         if (req.method === 'GET') {
-            const url = new URL(req.url || `https://x${req.path || ''}`);
+            const url = new URL(req.url || '/', 'https://internal');
             const op = url.searchParams.get('op') || url.searchParams.get('session_id') || 'sessions';
 
             if (op === 'sessions' || op === 'snapshot') {
