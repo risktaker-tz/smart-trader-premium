@@ -22,7 +22,7 @@ module.exports = async (req, res) => {
         // Journal reads require premium access; retention follows the policy
         // (user may delete their own records; audit/broker evidence untouched).
         if (req.method === 'GET') {
-            if (!consumeRateLimit('premium:journal', 120, 60000)) {
+            if (!consumeRateLimit('premium:journal', 120, 60000, req)) {
                 return sendJson(req, res, 429, { error: 'Too many requests' });
             }
             const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
@@ -84,7 +84,7 @@ module.exports = async (req, res) => {
 
         if (req.method === 'POST') {
             // Manual journal entry (user records a supervised trade themselves).
-            if (!consumeRateLimit('premium:journal-write', 30, 60000)) {
+            if (!consumeRateLimit('premium:journal-write', 30, 60000, req)) {
                 return sendJson(req, res, 429, { error: 'Too many requests' });
             }
             const body = await readJsonBody(req);

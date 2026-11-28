@@ -13,7 +13,7 @@ module.exports = async (req, res) => {
     if (req.method === 'OPTIONS') return res.status(204).end();
     if (req.method !== 'GET') return sendJson(req, res, 405, { error: 'Method not allowed' });
 
-    if (!consumeRateLimit('premium:me', 120, 60000)) {
+    if (!consumeRateLimit('premium:me', 120, 60000, req)) {
         return sendJson(req, res, 429, { error: 'Too many requests' });
     }
 

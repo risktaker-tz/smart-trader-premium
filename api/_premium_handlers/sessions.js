@@ -51,7 +51,7 @@ module.exports = async (req, res) => {
         }
 
         if (req.method === 'POST') {
-            if (!consumeRateLimit('premium:sessions', 20, 60000)) {
+            if (!consumeRateLimit('premium:sessions', 20, 60000, req)) {
                 return sendJson(req, res, 429, { error: 'Too many requests' });
             }
             const body = await readJsonBody(req);

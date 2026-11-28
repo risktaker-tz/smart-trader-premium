@@ -27,7 +27,7 @@ module.exports = async (req, res) => {
 
         // GET — broker-confirmed open positions for this user.
         if (req.method === 'GET') {
-            if (!consumeRateLimit('premium:positions', 120, 60000)) {
+            if (!consumeRateLimit('premium:positions', 120, 60000, req)) {
                 return sendJson(req, res, 429, { error: 'Too many requests' });
             }
             const { data: contracts, error } = await supabase
@@ -48,7 +48,7 @@ module.exports = async (req, res) => {
         }
 
         // POST — { action: 'quote' | 'sell', contract_row_id, price? }
-        if (!consumeRateLimit('premium:sell', 20, 60000)) {
+        if (!consumeRateLimit('premium:sell', 20, 60000, req)) {
             return sendJson(req, res, 429, { error: 'Too many requests' });
         }
         const body = await readJsonBody(req);
