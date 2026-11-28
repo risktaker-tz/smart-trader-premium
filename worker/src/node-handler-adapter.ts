@@ -1,6 +1,11 @@
 import dispatch from '../../api/premium/[action].js';
 
-export async function runPremiumHandler(request: Request, action: string): Promise<Response> {
+export interface RangeScheduler {
+    enabled: boolean;
+    arm(sessionId: string): void;
+}
+
+export async function runPremiumHandler(request: Request, action: string, rangeScheduler: RangeScheduler): Promise<Response> {
     const url = new URL(request.url);
     const requestHeaders = Object.fromEntries(request.headers);
     requestHeaders.host = url.host;
@@ -11,6 +16,7 @@ export async function runPremiumHandler(request: Request, action: string): Promi
 
     const legacyRequest = {
         method: request.method,
+        rangeScheduler,
         url: url.pathname + url.search,
         headers: requestHeaders,
         query: { ...Object.fromEntries(url.searchParams), action },

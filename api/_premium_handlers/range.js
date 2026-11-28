@@ -32,7 +32,7 @@ const {
 const SYSTEM_CLOCK = { nowMs: () => Date.now() };
 
 const buildDeps = (supabase, broker) => ({
-    store: new SupabaseRangeStore(supabase),
+    store: new SupabaseRangeStore(supabase, broker),
     broker,
     clock: SYSTEM_CLOCK,
     // Measured-and-tunable tolerances (see docs/RANGE_TRADER_TIMING_EVIDENCE.md).
@@ -57,6 +57,8 @@ const getConnection = async (supabase, userId, connectionId) => {
         creds: {
             token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
             loginid: connection.loginid,
+            is_virtual: connection.is_virtual,
+            currency: connection.currency,
         },
     };
 };
@@ -96,6 +98,9 @@ module.exports = async (req, res) => {
         const user = await getUserFromRequest(req);
         if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
+        const { data: entitled, error: entitlementError } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
+        if (entitlementError) return sendJson(res, 503, { error: 'Premium entitlement check unavailable' });
+        if (entitled !== true) return sendJson(res, 403, { error: 'Premium access required' });
 
         /* ---------------- GET: sessions | snapshot | journal | catalog -------- */
         if (req.method === 'GET') {
@@ -168,6 +173,10 @@ module.exports = async (req, res) => {
         const body = await readJsonBody(req);
         const op = String(body && body.op || '');
         const actor = `user:${user.id}`;
+        if (req.rangeScheduler && req.rangeScheduler.enabled !== true &&
+            ['start', 'force_sync', 'add_layer', 'sell', 'pump'].includes(op)) {
+            return sendJson(res, 503, { error: 'Range execution is paused by the operator' });
+        }
 
         if (op === 'start') {
             const settings = await (async () => {
@@ -176,8 +185,6 @@ module.exports = async (req, res) => {
                 for (const r of rows || []) map[r.key] = r.value;
                 return map;
             })();
-            const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
-            if (entitled !== true) return sendJson(res, 403, { error: 'Premium access required (active subscription + approval)' });
             const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
             if (tradingAllowed !== true)
                 return sendJson(res, 403, { error: 'Trading is disabled for your account. An administrator must enable trading.' });
@@ -220,6 +227,7 @@ module.exports = async (req, res) => {
                     barrier_offset: l.barrier_offset ?? null,
                 })),
             });
+            req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
                 session,
                 note: 'Range session armed on the UTC grid. The coordinator purchases at eligible boundaries even when your browser is offline.',
@@ -232,6 +240,7 @@ module.exports = async (req, res) => {
                 p_user_id: user.id,
             });
             if (error) throw error;
+            if (data?.stopped) req.rangeScheduler?.arm(String(body.session_id));
             return sendJson(res, 200, data);
         }
 
@@ -242,6 +251,7 @@ module.exports = async (req, res) => {
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds));
             const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor);
+            req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, result);
         }
 
@@ -259,6 +269,7 @@ module.exports = async (req, res) => {
                 barrier: body.layer && body.layer.barrier,
                 barrier_offset: body.layer && body.layer.barrier_offset,
             }, actor);
+            req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, { layer });
         }
 
@@ -318,6 +329,10 @@ module.exports = async (req, res) => {
             }
             const processed = [];
             for (const s of (sessions || []).slice(0, 5)) {
+                if (req.rangeScheduler) {
+                    req.rangeScheduler.arm(s.id);
+                    continue;
+                }
                 const conn = await getConnection(supabase, user.id, s.deriv_connection_id);
                 if (!conn) continue;
                 const deps = buildDeps(supabase, new DerivBroker(conn.creds));
@@ -331,4 +346,24 @@ module.exports = async (req, res) => {
     } catch (error) {
         return sendJson(res, 500, { error: String((error && error.message) || error) });
     }
+};
+
+module.exports.nextRangeEvent = async sessionId => {
+    const { data, error } = await serviceClient().from('range_events')
+        .select('due_utc').eq('session_id', sessionId).eq('status', 'pending')
+        .order('due_utc', { ascending: true }).limit(1).maybeSingle();
+    if (error) throw error;
+    return data?.due_utc ?? null;
+};
+
+module.exports.runRangeEvents = async sessionId => {
+    const supabase = serviceClient();
+    const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
+    if (!session || liveBlocked(session.account_kind)) return false;
+
+    const connection = await getConnection(supabase, session.user_id, session.deriv_connection_id);
+    if (!connection || connection.row.loginid !== session.loginid ||
+        connection.row.is_virtual !== (session.account_kind === 'practice')) return false;
+    await processDueEvents(buildDeps(supabase, new DerivBroker(connection.creds)), sessionId);
+    return true;
 };

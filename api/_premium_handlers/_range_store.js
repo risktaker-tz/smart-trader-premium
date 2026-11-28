@@ -11,8 +11,9 @@ const nowIso = () => new Date().toISOString();
 const num = (v) => (v == null ? null : Number(v));
 
 class SupabaseRangeStore {
-    constructor(supabase) {
+    constructor(supabase, broker = null) {
         this.supabase = supabase;
+        this.broker = broker;
     }
 
     async loadSession(id) {
@@ -24,8 +25,16 @@ class SupabaseRangeStore {
 
     async saveSession(s) {
         const row = { ...s, updated_at: nowIso() };
-        const { error } = await this.supabase.from('range_sessions').upsert(row);
+        const { data, error } = await this.supabase.from('range_sessions')
+            .update(row).eq('id', row.id).lte('generation', row.generation).select('id');
         if (error) throw error;
+        if (data.length) return;
+
+        // A previously stored session may have a newer STOP generation.
+        // Ignore that conflict instead of writing the stale snapshot.
+        const inserted = await this.supabase.from('range_sessions')
+            .upsert(row, { onConflict: 'id', ignoreDuplicates: true });
+        if (inserted.error) throw inserted.error;
     }
 
     async listLayers(sessionId) {
@@ -189,15 +198,18 @@ class SupabaseRangeStore {
         const { data: settings } = await supabase.from('app_settings').select('*').limit(200);
         const map = {};
         for (const row of settings || []) map[row.key] = row.value;
-        const { data: profile } = await supabase.from('profiles').select('deriv_token_status').eq('id', userId).maybeSingle();
+        const { data: permission } = await supabase.from('trading_permissions').select('revocation_epoch').eq('user_id', userId).maybeSingle();
+        let connection = supabase.from('deriv_connections').select('id').eq('user_id', userId).eq('status', 'active').is('revoked_at', null);
+        if (this.broker) connection = connection.eq('loginid', this.broker.creds.loginid);
+        const { data: activeConnections } = await connection.limit(1);
         return {
             subscription_active: sub === true,
             trading_enabled: trading === true,
             global_new_buys_enabled: map.premium_global_new_buys_enabled !== 'false' && map.premium_global_new_buys_enabled !== false,
             autonomous_enabled: map.premium_autonomous_enabled !== 'false' && map.premium_autonomous_enabled !== false,
             min_autonomous_seconds: Number(map.premium_min_autonomous_seconds || 900),
-            permission_epoch: trading ? num(trading.permission_epoch) || 1 : 1,
-            deriv_token_valid: profile ? profile.deriv_token_status !== 'expired' : false,
+            permission_epoch: num(permission?.revocation_epoch) ?? 0,
+            deriv_token_valid: Boolean(activeConnections?.length),
         };
     }
 
@@ -217,11 +229,12 @@ class SupabaseRangeStore {
             .gte('settled_utc', new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString());
         if (e2) throw e2;
         const todayPl = (settled || []).reduce((s, r) => s + num(r.profit), 0);
+        const identity = this.broker ? await this.broker.identity() : null;
         return {
             loginid,
-            is_virtual: loginid.startsWith('VR'),
-            currency: 'USD',
-            balance: 0, // engine risk gate uses broker balance via identity() when provided
+            is_virtual: identity?.is_virtual ?? loginid.startsWith('VR'),
+            currency: identity?.currency ?? 'USD',
+            balance: identity?.balance ?? 0,
             open_exposure: openExposure,
             open_contract_count: (open || []).length,
             today_realized_pl: todayPl,

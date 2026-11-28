@@ -97,6 +97,7 @@ const sendDeriv = (socket, payload, timeoutMs = 12000) =>
     });
 
 const toNumber = v => {
+    if (v == null || v === '') return null;
     const n = Number(v);
     return Number.isFinite(n) ? n : null;
 };
@@ -107,7 +108,7 @@ const toNumber = v => {
 
 const getContractStatus = async (creds, contractId) =>
     withSocket(creds, async socket => {
-        const response = await sendDeriv(socket, { proposal_open_contract: 1, contract_id: contractId });
+        const response = await sendDeriv(socket, { proposal_open_contract: 1, contract_id: Number(contractId) });
         const c = response.proposal_open_contract || {};
         return {
             contract_id: c.contract_id,
@@ -120,13 +121,13 @@ const getContractStatus = async (creds, contractId) =>
             stake: toNumber(c.buy_price) ?? toNumber(c.stake_value),
             sell_price: toNumber(c.sell_price),
             purchase_time: c.purchase_time ? Number(c.purchase_time) * 1000 : null,
-            expiry_time: c.expiry_time ? Number(c.expiry_time) * 1000 : null,
+            expiry_time: (c.date_expiry ?? c.expiry_time) == null ? null : Number(c.date_expiry ?? c.expiry_time) * 1000,
             date_start: c.date_start,
             longcode: c.longcode,
             is_valid_to_sell: c.is_valid_to_sell === 1 || c.is_valid_to_sell === true,
             current_spot: toNumber(c.current_spot),
             tick_count: c.tick_count,
-            underlying: c.underlying,
+            underlying: c.underlying_symbol ?? c.underlying,
             contract_type: c.contract_type,
             currency: c.currency,
         };
@@ -137,12 +138,12 @@ const getProposal = async (creds, input) =>
         const payload = {
             proposal: 1,
             amount: input.amount,
-            basis: 'payout',
+            basis: input.basis || 'payout',
             contract_type: input.contract_type,
             currency: input.currency,
             duration: input.duration,
             duration_unit: input.duration_unit,
-            symbol: input.symbol,
+            underlying_symbol: input.symbol,
         };
         if (input.barrier != null && input.barrier !== '') payload.barrier = String(input.barrier);
         if (input.barrier2 != null && input.barrier2 !== '') payload.barrier2 = String(input.barrier2);
@@ -156,6 +157,7 @@ const getProposal = async (creds, input) =>
             spot: toNumber(p.spot),
             longcode: p.longcode,
             display_value: toNumber(p.display_value),
+            expiry_time: p.date_expiry == null ? null : Number(p.date_expiry) * 1000,
         };
     });
 
@@ -191,8 +193,7 @@ const quoteEarlySale = async (creds, contractId) => {
 
 const sellContract = async (creds, { contract_id, price }) =>
     withSocket(creds, async socket => {
-        const payload = { sell: contract_id };
-        if (price != null) payload.price = price;
+        const payload = { sell: Number(contract_id), price: price ?? 0 };
         const response = await sendDeriv(socket, payload, 15000);
         const s = response.sell || {};
         return {
@@ -210,7 +211,7 @@ const listRecentOpenContracts = async creds =>
         const contracts = response.portfolio?.contracts || [];
         return contracts.map(c => ({
             contract_id: c.contract_id,
-            symbol: c.symbol,
+            symbol: c.underlying_symbol ?? c.symbol,
             contract_type: c.contract_type,
             stake: toNumber(c.buy_price),
             payout: toNumber(c.payout),

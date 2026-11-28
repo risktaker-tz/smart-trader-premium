@@ -29,6 +29,7 @@ export interface Env {
     RANGE_EXECUTION_LATENCY_MS: string;
     RANGE_ALIGNMENT_TOLERANCE_MS: string;
     COORDINATOR_SECRET: string;
+    RANGE_COORDINATOR_ENABLED?: string;
 }
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z]+)$/;
@@ -44,6 +45,11 @@ const jsonResponse = (payload: unknown, status = 200): Response =>
             'X-Content-Type-Options': 'nosniff',
         },
     });
+
+export function wakeRangeCoordinator(env: Env, sessionId: string): Promise<Response> {
+    const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(sessionId));
+    return stub.fetch(new Request(`https://do/range/${sessionId}`, { method: 'POST' }));
+}
 
 export default {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -72,8 +78,7 @@ export default {
             if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(sessionId)) {
                 return jsonResponse({ error: 'Invalid session ID' }, 400);
             }
-            const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(sessionId));
-            return stub.fetch(new Request(`https://do/range/${sessionId}`, { method: 'POST' }));
+            return wakeRangeCoordinator(env, sessionId);
         }
 
         // API dispatch before SPA fallback.
@@ -82,7 +87,15 @@ export default {
             const action = apiMatch[1];
             try {
                 const { handlePremiumApi } = await import('./api-dispatch');
-                return await handlePremiumApi(request, env, action, url);
+                return await handlePremiumApi(request, action, url, {
+                    enabled: env.RANGE_COORDINATOR_ENABLED === 'true',
+                    arm: (sessionId: string) => {
+                        if (env.RANGE_COORDINATOR_ENABLED !== 'true') return;
+                        ctx.waitUntil(wakeRangeCoordinator(env, sessionId).then(response => {
+                            if (!response.ok) console.error('Range coordinator rejected an alarm request', response.status);
+                        }).catch(() => console.error('Range coordinator alarm request failed')));
+                    },
+                });
             } catch (error) {
                 return jsonResponse({ error: String((error as Error)?.message || error) }, 500);
             }
@@ -109,28 +122,29 @@ export default {
         return response;
     },
 
-    // Low-frequency supervisory sweep: find active range sessions in Supabase
-    // and poke their coordinators. Idempotent; never buys blindly — it runs
-    // the same engine state machine with freshness checks.
-    async scheduled(_event: ScheduledEvent, env: Env, _ctx: ExecutionContext): Promise<void> {
-        try {
-            const res = await fetch(
-                `${env.SUPABASE_URL}/rest/v1/range_sessions?select=id&status=in.("waiting_boundary","preparing_entry","buy_outcome_unknown","open","reconciling","stop_requested")&limit=100`,
-                {
-                    headers: {
-                        apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-                        Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-                    },
-                }
-            );
-            const sessions = (await res.json()) as Array<{ id: string }>;
-            for (const s of sessions || []) {
-                const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(s.id));
-                await stub.fetch(new Request(`https://do/range/${s.id}`, { method: 'POST' })).catch(() => {});
+    // Rescue missed handoffs without running a second execution engine.
+    async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+        if (env.RANGE_COORDINATOR_ENABLED !== 'true') return;
+
+        const params = new URLSearchParams({
+            select: 'session_id', status: 'eq.pending', due_utc: `lte.${new Date().toISOString()}`,
+            order: 'due_utc.asc', limit: '100',
+        });
+        const res = await fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, {
+            headers: {
+                apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+                Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+            },
+        });
+        if (!res.ok) throw new Error('Range event sweep query failed');
+        const events = await res.json() as Array<{ session_id: string }>;
+        for (const sessionId of new Set(events.map(event => event.session_id))) {
+            try {
+                const response = await wakeRangeCoordinator(env, sessionId);
+                if (!response.ok) console.error('Range event sweep wake rejected', response.status);
+            } catch {
+                console.error('Range event sweep wake failed');
             }
-        } catch {
-            // Sweeps are best-effort; the per-session DO alarms remain the
-            // primary scheduler.
         }
     },
 };

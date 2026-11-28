@@ -600,8 +600,24 @@ const attemptPurchase = async (
         return measured;
     }
 
-    // Submit one purchase.
+    const currentSession = await deps.store.loadSession(session.id);
+    const currentEntitlement = await deps.store.getEntitlement(session.user_id);
+    if (!currentSession || currentSession.generation !== fresh.generation ||
+        currentSession.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(currentSession.status) ||
+        !currentEntitlement.subscription_active || !currentEntitlement.trading_enabled ||
+        !currentEntitlement.global_new_buys_enabled || !currentEntitlement.autonomous_enabled ||
+        !currentEntitlement.deriv_token_valid || currentEntitlement.permission_epoch !== entitlement.permission_epoch) {
+        intent.status = 'aborted';
+        intent.error = 'Session or purchase authorization changed after proposal';
+        await deps.store.saveIntent(intent);
+        return measured;
+    }
+
+    // Record the unknown-outcome recovery point before contacting the broker.
+    intent.status = 'submitted';
     intent.submitted_utc = toUtcIso(deps.clock.nowMs());
+    intent.updated_at = intent.submitted_utc;
+    await deps.store.saveIntent(intent);
     measured.submitted_ms = deps.clock.nowMs();
     let buyResult;
     try {
@@ -968,7 +984,7 @@ const reconcileEvent = async (
     if (payload.reconcile_unknown_intent) {
         const positions = await deps.broker.portfolio();
         const intent = await deps.store
-            .listStuckIntents(toUtcIso(0))
+            .listStuckIntents(toUtcIso(deps.clock.nowMs() + 1))
             .then(list => list.find(i => i.id === payload.reconcile_unknown_intent));
         if (intent) {
             const match = positions.find(

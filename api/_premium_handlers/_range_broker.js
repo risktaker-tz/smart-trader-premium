@@ -8,6 +8,23 @@
 const deriv = require('./_deriv');
 
 const toMs = (seconds) => (seconds == null ? null : Number(seconds) * 1000);
+const durationSeconds = { s: 1, m: 60, h: 3600, d: 86400 };
+
+const contractDurationRanges = (contract) => {
+    const parts = [contract.min_contract_duration, contract.max_contract_duration].map(value => /^(\d+)([smhdt])$/.exec(value || ''));
+    if (parts.some(part => !part)) return [];
+    const [, lower, lowerUnit] = parts[0];
+    const [, upper, upperUnit] = parts[1];
+    if (lowerUnit === 't' || upperUnit === 't') return [];
+
+    const minimum = Number(lower) * durationSeconds[lowerUnit];
+    const maximum = Number(upper) * durationSeconds[upperUnit];
+    return Object.entries(durationSeconds).flatMap(([duration_unit, factor]) => {
+        const min = Math.max(1, Math.ceil(minimum / factor));
+        const max = Math.floor(maximum / factor);
+        return min <= max ? [{ duration_unit, min, max }] : [];
+    });
+};
 
 class DerivBroker {
     /** creds: { token, loginid } — decrypted server-side, never logged. */
@@ -16,15 +33,18 @@ class DerivBroker {
     }
 
     async identity() {
-        // Authorize once to read account identity + balance.
+        // The OTP already binds the socket to the requested account.
         return deriv.withSocket(this.creds, async (socket) => {
-            const response = await deriv.sendDeriv(socket, { authorize: this.creds.token });
-            const a = response.authorize || {};
+            const response = await deriv.sendDeriv(socket, { balance: 1 });
+            const account = response.balance;
+            if (account?.balance == null || !Number.isFinite(Number(account.balance))) {
+                throw new Error('Deriv did not return the account balance');
+            }
             return {
-                loginid: a.loginid,
-                is_virtual: a.is_virtual === 1 || a.is_virtual === true,
-                currency: a.currency || 'USD',
-                balance: Number(a.balance) || 0,
+                loginid: this.creds.loginid,
+                is_virtual: this.creds.is_virtual === true,
+                currency: account.currency || this.creds.currency,
+                balance: Number(account.balance),
             };
         });
     }
@@ -39,11 +59,11 @@ class DerivBroker {
 
     async listActiveSymbols() {
         return deriv.withSocket(this.creds, async (socket) => {
-            const response = await deriv.sendDeriv(socket, { active_symbols: 'brief', product_type: 'basic' });
+            const response = await deriv.sendDeriv(socket, { active_symbols: 'brief' });
             const symbols = response.active_symbols || [];
             return symbols.map((s) => ({
-                symbol: s.symbol,
-                display_name: s.display_name,
+                symbol: s.underlying_symbol,
+                display_name: s.underlying_symbol_name,
                 market: s.market,
                 submarket: s.submarket,
                 exchange_is_open: s.exchange_is_open,
@@ -52,17 +72,13 @@ class DerivBroker {
         });
     }
 
-    async getContractsFor(symbol, currency) {
+    async getContractsFor(symbol) {
         return deriv.withSocket(this.creds, async (socket) => {
-            const response = await deriv.sendDeriv(socket, { contracts_for: symbol, currency, product_type: 'basic' });
+            const response = await deriv.sendDeriv(socket, { contracts_for: symbol });
             const available = (response.contracts_for && response.contracts_for.available) || [];
             return available.map((f) => ({
                 contract_type: f.contract_type,
-                duration_ranges: (f.duration_range || []).map((d) => ({
-                    duration_unit: d.duration_unit,
-                    min: Number(d.min) || 0,
-                    max: Number(d.max) || 0,
-                })),
+                duration_ranges: contractDurationRanges(f),
                 sell_supported: (f.passthrough && f.passthrough.sell_supported) || undefined,
             }));
         });
@@ -71,6 +87,7 @@ class DerivBroker {
     async propose(req) {
         const p = await deriv.getProposal(this.creds, {
             amount: req.amount,
+            basis: req.basis,
             contract_type: req.contract_type,
             currency: req.currency,
             duration: req.duration,
@@ -78,7 +95,7 @@ class DerivBroker {
             symbol: req.symbol,
             barrier: req.barrier,
         });
-        return { id: p.id, ask_price: p.ask_price, payout: p.payout, expiryMs: null, longcode: p.longcode || '' };
+        return { id: p.id, ask_price: p.ask_price, payout: p.payout, expiryMs: p.expiry_time, longcode: p.longcode || '' };
     }
 
     async buy(proposalId, maxPrice) {
@@ -104,13 +121,15 @@ class DerivBroker {
     async openContract(contractId) {
         const c = await deriv.getContractStatus(this.creds, contractId);
         const settled = c.is_settled;
-        const status = c.status === 'sold' ? 'sold' : c.status === 'won' ? 'won' : c.status === 'lost' ? 'lost' : settled ? 'lost' : 'open';
+        const terminal = ['sold', 'won', 'lost', 'cancelled'].includes(c.status);
+        if (settled && !terminal) throw new Error('Deriv settlement status needs reconciliation');
+        const status = terminal ? c.status : 'open';
         return {
             contract_id: c.contract_id,
             status,
             is_expired: c.is_expired === true,
             is_valid_to_sell: c.is_valid_to_sell === true && !settled,
-            profit: c.profit ?? 0,
+            profit: c.profit,
             stake: c.stake ?? 0,
             payout: c.payout,
             purchase_timeMs: c.purchase_time,
@@ -125,7 +144,14 @@ class DerivBroker {
     }
 
     async portfolio() {
-        return deriv.listRecentOpenContracts(this.creds);
+        const positions = await deriv.listRecentOpenContracts(this.creds);
+        return positions.map(position => ({
+            ...position,
+            contract_id: String(position.contract_id),
+            purchase_timeMs: position.purchase_time,
+            expiry_timeMs: position.expiry_time,
+            loginid: this.creds.loginid,
+        }));
     }
 
     async sell(contractId) {
