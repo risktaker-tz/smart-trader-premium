@@ -32,6 +32,17 @@ try {
 }
 
 module.exports = async (req, res) => {
+    // Defensive runtime shim: some runtimes hand the handler minimal objects.
+    req = req || {};
+    if (!req.headers) req.headers = {};
+    if (!req.method) req.method = 'GET';
+    if (!req.url) req.url = '/';
+    res = res || {};
+    if (typeof res.setHeader !== 'function') {
+        res.setHeader = () => {};
+        res.statusCode = 500;
+        res.end = () => {};
+    }
     if (!HANDLERS) {
         return jsonOut(res, 500, { error: 'Premium API failed to initialize', detail: loadError });
     }
