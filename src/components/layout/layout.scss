@@ -1,0 +1,17 @@
+@use 'components/shared/styles/mixins' as *;
+
+.layout {
+    display: flex;
+    flex-direction: column;
+    height: 100svh;
+    overflow-y: hidden; /* Prevent layout container from scrolling - body doesn't scroll */
+
+    .deriv-header {
+        background: var(--general-main-1);
+        height: 4.9rem;
+
+        @include mobile-or-tablet-screen {
+            height: 4rem;
+        }
+    }
+}

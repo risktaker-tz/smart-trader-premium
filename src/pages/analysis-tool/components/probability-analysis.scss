@@ -1,0 +1,44 @@
+.probability-analysis {
+    background-color: var(--general-section-1);
+    border-radius: 8px;
+    padding: 1.6rem;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    margin-top: 1.6rem;
+    width: 100%;
+
+    &__header {
+        margin-bottom: 1.6rem;
+        border-bottom: 1px solid var(--border-disabled);
+        padding-bottom: 0.8rem;
+    }
+
+    &__bars {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+    }
+
+    &__bar-container {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+    }
+
+    &__labels {
+        display: flex;
+        justify-content: space-between;
+    }
+
+    &__track {
+        height: 8px;
+        background-color: var(--general-main-2);
+        border-radius: 4px;
+        overflow: hidden;
+    }
+
+    &__fill {
+        height: 100%;
+        border-radius: 4px;
+        transition: width 0.3s ease;
+    }
+}

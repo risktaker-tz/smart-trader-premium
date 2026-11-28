@@ -1,0 +1,39 @@
+@use 'components/shared/styles/themes' as *;
+@import 'https://fonts.googleapis.com/css?family=IBM+Plex+Sans:300,400,500,700&display=swap&subset=cyrillic,cyrillic-ext,latin-ext,vietnamese';
+
+body {
+    font-family: 'IBM Plex Sans', sans-serif;
+    background: var(--general-main-1);
+    min-height: 100svh;
+    overflow-x: hidden;
+    overflow-y: hidden; /* Prevent body scroll - layout container handles scrolling */
+    overscroll-behavior: none;
+    
+    /* Prevent white flash on landing page and enable body scrolling */
+    &.landing-page-active {
+        background: #0b0e18;
+        overflow-y: auto; /* Only body scrolls for landing page */
+        height: 100vh; /* Ensure body takes full height */
+        overscroll-behavior: auto;
+    }
+}
+
+/* Mobile viewport fix - prevents address bar bounce and locks viewport */
+.mobile-viewport-fix {
+    height: 100svh;
+    max-height: 100svh; /* Critical - prevents container from expanding beyond viewport */
+}
+
+.icon-general-fill-path {
+    path {
+        fill: var(--text-general);
+    }
+}
+
+.icon-general-fill-g-path {
+    g {
+        path {
+            fill: var(--text-general);
+        }
+    }
+}

@@ -1,0 +1,191 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable id="base_stake">Base Stake</variable>
+    <variable id="martingale_multiplier">Martingale Multiplier</variable>
+    <variable id="maximum_martingale_steps">Maximum Martingale Steps</variable>
+    <variable id="fast_ma_period">Fast MA Period</variable>
+    <variable id="slow_ma_period">Slow MA Period</variable>
+    <variable id="rise_duration_uptrend">Rise Duration Uptrend</variable>
+    <variable id="fall_duration_uptrend">Fall Duration Uptrend</variable>
+    <variable id="fall_duration_downtrend">Fall Duration Downtrend</variable>
+    <variable id="rise_duration_downtrend">Rise Duration Downtrend</variable>
+    <variable id="take_profit_amount">Take Profit Amount</variable>
+    <variable id="stop_loss_amount">Stop Loss Amount</variable>
+    <variable id="profit_cycle_target">Profit Cycle Target</variable>
+    <variable id="martingale_limit_action">Martingale Limit Action</variable>
+    <variable id="rise_current_stake">rise_current_stake</variable>
+    <variable id="rise_loss_count">rise_loss_count</variable>
+    <variable id="rise_martingale_step">rise_martingale_step</variable>
+    <variable id="fall_current_stake">fall_current_stake</variable>
+    <variable id="fall_loss_count">fall_loss_count</variable>
+    <variable id="fall_martingale_step">fall_martingale_step</variable>
+    <variable id="starting_balance">Starting Balance</variable>
+    <variable id="running_profit">Running Profit</variable>
+    <variable id="running_drawdown">Running Drawdown</variable>
+    <variable id="profit_cycle_counter">profit_cycle_counter</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_independent_dual" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_independent_dual" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_independent_dual" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">updown</field>
+            <field name="TRADETYPE_LIST">rise_fall</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_independent_dual" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval_independent_dual" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_independent_dual" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_independent_dual" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="independent_rise_fall_recovery_startup" id="startup_independent_dual">
+        <field name="BASE_STAKE_DEFAULT">1</field>
+        <field name="MULTIPLIER_DEFAULT">2</field>
+        <field name="MAX_STEPS_DEFAULT">5</field>
+        <field name="LIMIT_ACTION_DEFAULT">RESET_SIDE</field>
+        <field name="FAST_MA_DEFAULT">14</field>
+        <field name="SLOW_MA_DEFAULT">50</field>
+        <field name="RISE_UP_DEFAULT">1</field>
+        <field name="FALL_UP_DEFAULT">2</field>
+        <field name="FALL_DOWN_DEFAULT">1</field>
+        <field name="RISE_DOWN_DEFAULT">2</field>
+        <field name="TP_AMOUNT_DEFAULT">20</field>
+        <field name="SL_AMOUNT_DEFAULT">150</field>
+        <field name="CYCLE_TARGET_DEFAULT">1</field>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_independent_dual">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive"><field name="NUM">1</field></shadow>
+        </value>
+        <value name="AMOUNT">
+          <block type="variables_get"><field name="VAR" id="rise_current_stake">rise_current_stake</field></block>
+        </value>
+        <field name="AMOUNT_LIMITS"></field>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_independent_dual" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="sell_when_available_independent_dual">
+        <value name="IF0"><block type="check_sell"></block></value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_independent_dual" x="0" y="760">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="advanced_scan_independent_dual_hedge_markets" id="scan_independent_dual">
+        <value name="GROUP"><block type="advanced_market_group"><field name="GROUP">continuous_indices</field></block></value>
+        <value name="MAX_MARKETS"><shadow type="math_number"><field name="NUM">64</field></shadow></value>
+        <value name="HISTORY_COUNT"><shadow type="math_number"><field name="NUM">120</field></shadow></value>
+        <value name="BATCH_SIZE"><shadow type="math_number"><field name="NUM">4</field></shadow></value>
+        <value name="PERIOD"><shadow type="math_number"><field name="NUM">10</field></shadow></value>
+        <value name="DEVIATION"><shadow type="math_number"><field name="NUM">0.9</field></shadow></value>
+        <value name="SHIFT"><shadow type="math_number"><field name="NUM">0</field></shadow></value>
+        <field name="TIMEFRAME">default</field>
+        <value name="FAST_MA"><block type="variables_get"><field name="VAR" id="fast_ma_period">Fast MA Period</field></block></value>
+        <value name="SLOW_MA"><block type="variables_get"><field name="VAR" id="slow_ma_period">Slow MA Period</field></block></value>
+        <next>
+          <block type="notify" id="notify_scan_independent_dual">
+            <field name="NOTIFICATION_TYPE">info</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE"><block type="advanced_quality_scan_details"></block></value>
+            <next>
+              <block type="controls_if" id="if_best_market_independent_dual">
+                <value name="IF0"><block type="advanced_best_market_found"></block></value>
+                <statement name="DO0">
+                  <block type="advanced_switch_to_best_market" id="lock_independent_dual">
+                    <next>
+                      <block type="notify" id="notify_trade_opened_independent_dual">
+                        <field name="NOTIFICATION_TYPE">success</field>
+                        <field name="NOTIFICATION_SOUND">silent</field>
+                        <value name="MESSAGE"><block type="advanced_quality_scan_details"></block></value>
+                        <next>
+                          <block type="controls_if" id="if_trend_independent_dual">
+                            <mutation elseif="1"></mutation>
+                            <value name="IF0"><block type="logic_compare"><field name="OP">EQ</field><value name="A"><block type="advanced_best_market_trend"></block></value><value name="B"><shadow type="text"><field name="TEXT">uptrend</field></shadow></value></block></value>
+                            <statement name="DO0">
+                              <block type="purchase_independent_rise_fall_hedge" id="purchase_uptrend_independent_dual">
+                                <value name="TREND"><shadow type="text"><field name="TEXT">uptrend</field></shadow></value>
+                                <value name="RISE_STAKE"><block type="variables_get"><field name="VAR" id="rise_current_stake">rise_current_stake</field></block></value>
+                                <value name="RISE_DURATION"><block type="variables_get"><field name="VAR" id="rise_duration_uptrend">Rise Duration Uptrend</field></block></value>
+                                <field name="RISE_DURATION_UNIT">t</field>
+                                <value name="FALL_STAKE"><block type="variables_get"><field name="VAR" id="fall_current_stake">fall_current_stake</field></block></value>
+                                <value name="FALL_DURATION"><block type="variables_get"><field name="VAR" id="fall_duration_uptrend">Fall Duration Uptrend</field></block></value>
+                                <field name="FALL_DURATION_UNIT">t</field>
+                              </block>
+                            </statement>
+                            <value name="IF1"><block type="logic_compare"><field name="OP">EQ</field><value name="A"><block type="advanced_best_market_trend"></block></value><value name="B"><shadow type="text"><field name="TEXT">downtrend</field></shadow></value></block></value>
+                            <statement name="DO1">
+                              <block type="purchase_independent_rise_fall_hedge" id="purchase_downtrend_independent_dual">
+                                <value name="TREND"><shadow type="text"><field name="TEXT">downtrend</field></shadow></value>
+                                <value name="RISE_STAKE"><block type="variables_get"><field name="VAR" id="rise_current_stake">rise_current_stake</field></block></value>
+                                <value name="RISE_DURATION"><block type="variables_get"><field name="VAR" id="rise_duration_downtrend">Rise Duration Downtrend</field></block></value>
+                                <field name="RISE_DURATION_UNIT">t</field>
+                                <value name="FALL_STAKE"><block type="variables_get"><field name="VAR" id="fall_current_stake">fall_current_stake</field></block></value>
+                                <value name="FALL_DURATION"><block type="variables_get"><field name="VAR" id="fall_duration_downtrend">Fall Duration Downtrend</field></block></value>
+                                <field name="FALL_DURATION_UNIT">t</field>
+                              </block>
+                            </statement>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_independent_dual" x="760" y="320">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="independent_rise_fall_recovery_accounting" id="accounting_independent_dual">
+        <field name="RISE_STAKE" id="rise_current_stake">rise_current_stake</field>
+        <field name="FALL_STAKE" id="fall_current_stake">fall_current_stake</field>
+        <field name="BASE_STAKE" id="base_stake">Base Stake</field>
+        <field name="MARTINGALE_MULTIPLIER" id="martingale_multiplier">Martingale Multiplier</field>
+        <field name="MAX_STEPS" id="maximum_martingale_steps">Maximum Martingale Steps</field>
+        <field name="RISE_STEP" id="rise_martingale_step">rise_martingale_step</field>
+        <field name="FALL_STEP" id="fall_martingale_step">fall_martingale_step</field>
+        <field name="RISE_LOSS_COUNT" id="rise_loss_count">rise_loss_count</field>
+        <field name="FALL_LOSS_COUNT" id="fall_loss_count">fall_loss_count</field>
+        <field name="SESSION_PL" id="running_profit">Running Profit</field>
+        <field name="DRAWDOWN" id="running_drawdown">Running Drawdown</field>
+        <field name="START_BALANCE" id="starting_balance">Starting Balance</field>
+        <field name="PROFIT_CYCLES" id="profit_cycle_counter">profit_cycle_counter</field>
+        <field name="TP_AMOUNT" id="take_profit_amount">Take Profit Amount</field>
+        <field name="SL_AMOUNT" id="stop_loss_amount">Stop Loss Amount</field>
+        <field name="CYCLE_TARGET" id="profit_cycle_target">Profit Cycle Target</field>
+        <field name="LIMIT_ACTION" id="martingale_limit_action">Martingale Limit Action</field>
+      </block>
+    </statement>
+  </block>
+</xml>

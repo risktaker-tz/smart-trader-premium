@@ -1,0 +1,26 @@
+﻿[
+    {
+        "relation":  [
+                         "delegate_permission/common.handle_all_urls"
+                     ],
+        "target":  {
+                       "namespace":  "android_app",
+                       "package_name":  "site.dsmarttraders.admin",
+                       "sha256_cert_fingerprints":  [
+                                                        "59:91:B5:D8:6D:75:7A:5A:13:BB:8E:94:BD:FE:2C:C4:8A:1A:EC:C2:F9:80:5B:AE:6B:01:3F:69:9E:8D:8A:FA"
+                                                    ]
+                   }
+    },
+    {
+        "relation":  [
+                         "delegate_permission/common.handle_all_urls"
+                     ],
+        "target":  {
+                       "namespace":  "android_app",
+                       "package_name":  "site.dsmarttraders.app",
+                       "sha256_cert_fingerprints":  [
+                                                        "C6:53:46:70:9B:4C:A7:1B:09:14:80:96:8C:72:D2:F1:28:1D:CE:3F:92:29:01:65:27:F1:E4:FF:D7:04:01:9F"
+                                                    ]
+                   }
+    }
+]

@@ -1,0 +1,32 @@
+.bot {
+    &__loading {
+        position: fixed;
+        z-index: 99999;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        right: 0;
+        background-color: var(--overlay-outside-dialog);
+        pointer-events: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    &__loading-text {
+        position: fixed;
+        top: 5.6rem; /* Just below header (48px) + logo (32px) + small gap */
+        left: 1.6rem;
+        z-index: 1; /* Behind the overlay (which is 99999) */
+        
+        @media (max-width: 768px) {
+            top: 4.8rem; /* Mobile header (40px) + logo + small gap */
+        }
+    }
+
+    &__loading-spinner {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+}

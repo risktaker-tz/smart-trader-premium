@@ -1,0 +1,39 @@
+@use 'components/shared/styles/devices' as devices;
+
+.custom-loader {
+    width: 45px;
+    aspect-ratio: 1;
+    --c: no-repeat linear-gradient(var(--brand-aero-400) 0 0);
+    background: 
+        var(--c) 0%   100%,
+        var(--c) 25%  100%,
+        var(--c) 50%  100%,
+        var(--c) 75%  100%,
+        var(--c) 100% 100%;
+    animation: custom-loader-animation 1s infinite linear;
+
+    &--small {
+        width: 30px;
+    }
+
+    &--medium {
+        width: 45px;
+    }
+
+    &--large {
+        width: 60px;
+    }
+}
+
+@keyframes custom-loader-animation {
+    0%   {background-size: 15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%}
+    12.5%{background-size: 15% 22.5%,15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%}
+    25%  {background-size: 15% 30%,15% 22.5%,15% 37.5%,15% 37.5%,15% 37.5%}
+    37.5%{background-size: 15% 37.5%,15% 30%,15% 22.5%,15% 37.5%,15% 37.5%}
+    50%  {background-size: 15% 37.5%,15% 37.5%,15% 30%,15% 22.5%,15% 37.5%}
+    62.5%{background-size: 15% 37.5%,15% 37.5%,15% 37.5%,15% 30%,15% 22.5%}
+    75%  {background-size: 15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%,15% 30%}
+    87.5%{background-size: 15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%,15% 22.5%}
+    100% {background-size: 15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%,15% 37.5%}
+}
+

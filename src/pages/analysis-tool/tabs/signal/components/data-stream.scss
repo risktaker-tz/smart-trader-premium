@@ -1,0 +1,48 @@
+.data-stream {
+    height: 100%;
+    overflow-y: auto;
+    padding: 1.6rem;
+    font-family: 'Courier New', monospace;
+    font-size: 1.4rem;
+    line-height: 2rem;
+    color: var(--status-success);
+    text-shadow: 0 0 0.5rem var(--status-success);
+    background-color: var(--general-main-1);
+    scrollbar-width: none; // Hide scrollbar
+    -ms-overflow-style: none; // Hide scrollbar IE/Edge
+
+    &::-webkit-scrollbar {
+        display: none; // Hide scrollbar Chrome/Safari
+    }
+
+    &__text {
+        width: 100%;
+        opacity: 0.9;
+        word-wrap: break-word;
+        white-space: normal;
+        display: block;
+        margin-bottom: 2rem;
+    }
+
+    // Container for scrolling animation
+    &__text:first-child {
+        animation: scroll-up-text 20s linear infinite;
+        will-change: transform;
+    }
+
+    // Second text for seamless loop
+    &__text:last-child {
+        animation: scroll-up-text 20s linear infinite;
+        animation-delay: -10s; // Start at midpoint for seamless loop
+        will-change: transform;
+    }
+}
+
+@keyframes scroll-up-text {
+    0% {
+        transform: translateY(0);
+    }
+    100% {
+        transform: translateY(-50%);
+    }
+}

@@ -1,0 +1,41 @@
+.tick-analysis-configuration {
+    background-color: var(--general-section-1);
+    border-radius: 8px;
+    padding: 1.6rem;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    width: 100%;
+
+    &__header {
+        margin-bottom: 1.6rem;
+        border-bottom: 1px solid var(--border-disabled);
+        padding-bottom: 0.8rem;
+    }
+
+    &__content {
+        display: flex;
+        flex-direction: column;
+        gap: 1.6rem;
+    }
+
+    &__field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+    }
+
+    &__input {
+        padding: 0.8rem;
+        border-radius: 4px;
+        border: 1px solid var(--border-normal);
+        background-color: var(--general-main-2);
+        color: var(--text-prominent);
+        font-size: 1.4rem;
+        width: 100%;
+
+        &:focus {
+            outline: none;
+            border-color: var(--brand-red-coral);
+        }
+    }
+}
+

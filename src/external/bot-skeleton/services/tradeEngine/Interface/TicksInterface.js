@@ -1,0 +1,42 @@
+const getTicksInterface = tradeEngine => {
+    return {
+        getDelayTickValue: (...args) => tradeEngine.getDelayTickValue(...args),
+        getCurrentStat: (...args) => tradeEngine.getCurrentStat(...args),
+        getStatList: (...args) => tradeEngine.getStatList(...args),
+        getLastTick: (...args) => tradeEngine.getLastTick(...args),
+        waitForNextTick: (...args) => tradeEngine.waitForNextTick(...args),
+        getLastDigit: (...args) => tradeEngine.getLastDigit(...args),
+        getTicks: (...args) => tradeEngine.getTicks(...args),
+        checkDirection: (...args) => tradeEngine.checkDirection(...args),
+        getOhlcFromEnd: (...args) => tradeEngine.getOhlcFromEnd(...args),
+        getOhlc: (...args) => tradeEngine.getOhlc(...args),
+        getLastDigitList: (...args) => tradeEngine.getLastDigitList(...args),
+        getLatestDigitChain: (...args) => tradeEngine.getLatestDigitChain(...args),
+        getLatestRfTicks: (...args) => tradeEngine.getLatestRfTicks(...args),
+        areLatestRfTicks: (...args) => tradeEngine.areLatestRfTicks(...args),
+        areLastDigitsInList: (...args) => tradeEngine.areLastDigitsInList(...args),
+        isDigitBreakoutFromList: (...args) => tradeEngine.isDigitBreakoutFromList(...args),
+        isDistinctDigitBreakoutFromList: (...args) => tradeEngine.isDistinctDigitBreakoutFromList(...args),
+        isEvenOddStreakBreakout: (...args) => tradeEngine.isEvenOddStreakBreakout(...args),
+        consumeEvenOddStreakEvent: (...args) => tradeEngine.consumeEvenOddStreakEvent(...args),
+        getEvenOddStreakEventTitle: (...args) => tradeEngine.getEvenOddStreakEventTitle(...args),
+        getEvenOddStreakEventDetails: (...args) => tradeEngine.getEvenOddStreakEventDetails(...args),
+        getEvenOddLatestDigits: (...args) => tradeEngine.getEvenOddLatestDigits(...args),
+        getEvenOddLatestParityChain: (...args) => tradeEngine.getEvenOddLatestParityChain(...args),
+        consumeDigitZoneEvent: (...args) => tradeEngine.consumeDigitZoneEvent(...args),
+        getDigitZoneEventTitle: (...args) => tradeEngine.getDigitZoneEventTitle(...args),
+        getDigitZoneEventDetails: (...args) => tradeEngine.getDigitZoneEventDetails(...args),
+        getDigitZoneSetupDigits: (...args) => tradeEngine.getDigitZoneSetupDigits(...args),
+        getDigitZoneLatestDigits: (...args) => tradeEngine.getDigitZoneLatestDigits(...args),
+        getDigitZoneWatchedDigits: (...args) => tradeEngine.getDigitZoneWatchedDigits(...args),
+        getDigitZoneBreakoutDigit: (...args) => tradeEngine.getDigitZoneBreakoutDigit(...args),
+        getDigitZoneAllowedBreakoutDigits: (...args) => tradeEngine.getDigitZoneAllowedBreakoutDigits(...args),
+        isLastDigitBreakoutInList: (...args) => tradeEngine.isLastDigitBreakoutInList(...args),
+        resetDigitBreakoutState: (...args) => tradeEngine.resetDigitBreakoutState(...args),
+        areDigitsInDistributionRank: (...args) => tradeEngine.areDigitsInDistributionRank(...args),
+        isLastDigitBreakoutInDistributionRank: (...args) =>
+            tradeEngine.isLastDigitBreakoutInDistributionRank(...args),
+    };
+};
+
+export default getTicksInterface;

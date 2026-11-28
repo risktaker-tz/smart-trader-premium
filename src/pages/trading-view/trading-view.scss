@@ -1,0 +1,15 @@
+@use 'components/shared/styles/constants' as *;
+@use 'components/shared/styles/mixins' as *;
+
+.trading-view {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: var(--tab-content-height);
+    background: var(--general-main-1);
+    overflow: hidden;
+
+    @include mobile-or-tablet-screen {
+        height: var(--tab-content-height-mobile);
+    }
+}

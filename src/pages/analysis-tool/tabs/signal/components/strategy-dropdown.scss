@@ -1,0 +1,71 @@
+.strategy-dropdown {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    width: 100%;
+    position: relative;
+    z-index: 1;
+
+    &__label {
+        text-transform: uppercase;
+        letter-spacing: 0.08rem;
+        color: var(--text-prominent);
+    }
+
+    &__autocomplete {
+        width: 100%;
+        position: relative;
+        z-index: 21; // Higher than market selector (20) to ensure visibility
+
+        // Remove inner wrapper styling - use outer wrapper
+        .dc-autocomplete__input-field {
+            width: 100%;
+            display: block;
+            border: none !important;
+            background: none !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            pointer-events: auto;
+        }
+
+        .dc-input {
+            width: 100%;
+            margin-bottom: 0;
+        }
+
+        .dc-input__container {
+            color: var(--brand-red-coral) !important;
+            background-color: var(--general-section-1) !important;
+            border: 1px solid var(--border-normal) !important;
+            border-radius: 0.4rem;
+            padding: 0.8rem 1.2rem;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+            width: 100%;
+            box-sizing: border-box;
+            cursor: pointer;
+
+            &:hover,
+            &:focus-within {
+                border-color: var(--brand-red-coral) !important;
+                box-shadow: 0 0 0.8rem rgba(255, 68, 79, 0.2);
+            }
+        }
+
+        .dc-input__field {
+            color: var(--brand-red-coral) !important;
+            font-size: 1.4rem;
+            background: transparent !important;
+        }
+
+        .dc-autocomplete__trailing-icon {
+            .color1-fill {
+                fill: var(--brand-red-coral);
+            }
+        }
+
+        // Ensure dropdown list appears above modal
+        .dc-dropdown-list {
+            z-index: 100 !important;
+        }
+    }
+}

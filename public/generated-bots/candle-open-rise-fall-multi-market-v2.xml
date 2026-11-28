@@ -1,0 +1,206 @@
+<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
+  <variables>
+    <variable id="co2_base_stake">Base Stake</variable>
+    <variable id="co2_current_stake">Current Stake</variable>
+    <variable id="co2_martingale_factor">Martingale Factor</variable>
+    <variable id="co2_market_count">Market Count</variable>
+    <variable id="co2_profit_cycle_target">Profit Cycle Target</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_candle_open_v2" deletable="false" x="40" y="140">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_candle_open_v2" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">FALSE</field>
+        <block type="trade_definition_tradetype" id="tradetype_candle_open_v2" deletable="false" movable="false">
+          <field name="TRADETYPECAT_LIST">callput</field>
+          <field name="TRADETYPE_LIST">callput</field>
+          <next>
+            <block type="trade_definition_contracttype" id="contract_type_candle_open_v2" deletable="false" movable="false">
+              <field name="TYPE_LIST">both</field>
+              <next>
+                <block type="trade_definition_candleinterval" id="candle_interval_candle_open_v2" deletable="false" movable="false">
+                  <field name="CANDLEINTERVAL_LIST">60</field>
+                  <next>
+                    <block type="trade_definition_restartbuysell" id="restart_buy_sell_candle_open_v2" deletable="false" movable="false">
+                      <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                      <next>
+                        <block type="trade_definition_restartonerror" id="restart_on_error_candle_open_v2" deletable="false" movable="false">
+                          <field name="RESTARTONERROR">TRUE</field>
+                        </block>
+                      </next>
+                    </block>
+                  </next>
+                </block>
+              </next>
+            </block>
+          </next>
+        </block>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set_candle_v2_base_stake">
+        <field name="VAR" id="co2_base_stake">Base Stake</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="default_candle_v2_base_stake">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="set_candle_v2_current_stake">
+            <field name="VAR" id="co2_current_stake">Current Stake</field>
+            <value name="VALUE">
+              <block type="variables_get" id="get_candle_v2_base_stake_init">
+                <field name="VAR" id="co2_base_stake">Base Stake</field>
+              </block>
+            </value>
+            <next>
+              <block type="variables_set" id="set_candle_v2_martingale_factor">
+                <field name="VAR" id="co2_martingale_factor">Martingale Factor</field>
+                <value name="VALUE">
+                  <shadow type="math_number" id="default_candle_v2_martingale_factor">
+                    <field name="NUM">2</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="variables_set" id="set_candle_v2_market_count">
+                    <field name="VAR" id="co2_market_count">Market Count</field>
+                    <value name="VALUE">
+                      <shadow type="math_number" id="default_candle_v2_market_count">
+                        <field name="NUM">2</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="set_candle_v2_profit_cycle_target">
+                        <field name="VAR" id="co2_profit_cycle_target">Profit Cycle Target</field>
+                        <value name="VALUE">
+                          <shadow type="math_number" id="default_candle_v2_profit_cycle_target">
+                            <field name="NUM">1</field>
+                          </shadow>
+                        </value>
+                        <next>
+                          <block type="advanced_bollinger_side_filter" id="bollinger_side_filter_candle_open_v2">
+                            <field name="ENABLED">TRUE</field>
+                            <field name="TOP_DOWN_ENABLED">TRUE</field>
+                            <field name="MODE">auto</field>
+                            <field name="APPLY_TO">close</field>
+                            <field name="TIMEFRAME">default</field>
+                            <value name="CUSTOM_SECONDS">
+                              <shadow type="math_number" id="default_candle_v2_bollinger_custom_seconds">
+                                <field name="NUM">60</field>
+                              </shadow>
+                            </value>
+                            <value name="PERIOD">
+                              <shadow type="math_number" id="default_candle_v2_bollinger_period">
+                                <field name="NUM">10</field>
+                              </shadow>
+                            </value>
+                            <value name="DEVIATION">
+                              <shadow type="math_number" id="default_candle_v2_bollinger_deviation">
+                                <field name="NUM">0.9</field>
+                              </shadow>
+                            </value>
+                            <value name="SHIFT">
+                              <shadow type="math_number" id="default_candle_v2_bollinger_shift">
+                                <field name="NUM">0</field>
+                              </shadow>
+                            </value>
+                            <next>
+                              <block type="advanced_multi_market_synchronized_entry" id="multi_market_synchronized_entry_v2">
+                                <mutation xmlns="http://www.w3.org/1999/xhtml" items="4"></mutation>
+                                <field name="ENABLED">TRUE</field>
+                                <field name="BOLLINGER_FILTER_ENABLED">TRUE</field>
+                                <field name="GROUP_ENABLED0">TRUE</field>
+                                <field name="GROUP0">continuous_indices</field>
+                                <field name="GROUP_ENABLED1">TRUE</field>
+                                <field name="GROUP1">daily_reset_indices</field>
+                                <field name="GROUP_ENABLED2">TRUE</field>
+                                <field name="GROUP2">jump_indices</field>
+                                <field name="GROUP_ENABLED3">TRUE</field>
+                                <field name="GROUP3">step_indices</field>
+                                <value name="MARKET_COUNT">
+                                  <block type="variables_get" id="get_candle_v2_market_count_multi">
+                                    <field name="VAR" id="co2_market_count">Market Count</field>
+                                  </block>
+                                </value>
+                                <next>
+                                  <block type="advanced_independent_position_recovery" id="independent_position_recovery_candle_open_v2">
+                                    <field name="ENABLED">TRUE</field>
+                                    <value name="BASE_STAKE">
+                                      <block type="variables_get" id="get_candle_v2_current_stake_recovery_base">
+                                        <field name="VAR" id="co2_current_stake">Current Stake</field>
+                                      </block>
+                                    </value>
+                                    <value name="FACTOR">
+                                      <block type="variables_get" id="get_candle_v2_martingale_factor_recovery">
+                                        <field name="VAR" id="co2_martingale_factor">Martingale Factor</field>
+                                      </block>
+                                    </value>
+                                    <value name="CYCLE_TARGET">
+                                      <block type="variables_get" id="get_candle_v2_profit_cycle_target_recovery">
+                                        <field name="VAR" id="co2_profit_cycle_target">Profit Cycle Target</field>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_stable_tradeoptions" id="trade_options_candle_open_v2">
+        <mutation xmlns="http://www.w3.org/1999/xhtml" has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">s</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive" id="duration_candle_open_v2">
+            <field name="NUM">58</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <block type="variables_get" id="get_candle_v2_current_stake_amount">
+            <field name="VAR" id="co2_current_stake">Current Stake</field>
+          </block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_candle_open_v2" x="2288" y="140">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="sell_check_candle_open_v2">
+        <value name="IF0">
+          <block type="check_sell" id="check_sell_candle_open_v2"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_candle_open_v2" x="2288" y="1022">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="advanced_stable_restart" id="stable_restart_candle_open_v2"></block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_candle_open_v2" deletable="false" x="40" y="4278">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase_candle_open_rise_fall" id="purchase_candle_open_strategy_v2">
+        <field name="DIRECTION">CALL</field>
+        <field name="TIMEFRAME_MODE">DEFAULT</field>
+        <value name="CUSTOM_INTERVAL">
+          <shadow type="math_number_positive" id="custom_interval_candle_open_v2">
+            <field name="NUM">60</field>
+          </shadow>
+        </value>
+      </block>
+    </statement>
+  </block>
+</xml>

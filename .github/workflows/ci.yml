@@ -1,0 +1,36 @@
+name: CI
+
+# Minimal quality gate (audit finding PROC-001): TypeScript, the full Jest
+# suite, and the production build must pass on every push and pull request.
+# These checks previously ran nowhere, which is how a red type-gate, failing
+# suites, and runtime defects persisted unnoticed.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Unit and integration tests
+        run: npx jest --ci --coverage=false
+
+      - name: Production build
+        run: npm run build

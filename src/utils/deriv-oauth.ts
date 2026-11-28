@@ -1,0 +1,185 @@
+const OAUTH_STATE_KEY = 'deriv_oauth_state';
+const OAUTH_CODE_VERIFIER_KEY = 'deriv_oauth_code_verifier';
+const OAUTH_RETURN_PATH_KEY = 'deriv_oauth_return_path';
+const DERIV_OAUTH_APP_ID = '33Iv4avyjrjcCHpv0zWZi';
+// Layered permissions by design: the everyday app only ever asks Deriv for
+// `trade`. The deposit/withdraw area is the ONE place that deliberately asks
+// for more — its reconnect grants PAYMENT_OAUTH_SCOPES below (the payment-agent
+// REST endpoints require the `payment` scope and the client's payment-agent
+// nickname, `GET /account/v1/nickname`, requires `account_manage`). Users are
+// never forced to hold the payment permission: they reconnect for it only
+// inside the deposit/withdraw area and can disconnect when they leave.
+const DEFAULT_OAUTH_SCOPES = 'trade payment';
+
+export const PAYMENT_OAUTH_SCOPES = 'trade payment account_manage';
+
+const safeStorageGet = (storage: Storage | undefined, key: string) => {
+    try {
+        return storage?.getItem(key) || null;
+    } catch {
+        return null;
+    }
+};
+
+const safeStorageSet = (storage: Storage | undefined, key: string, value: string) => {
+    try {
+        storage?.setItem(key, value);
+    } catch {
+        // Some mobile/private browsers can block one storage type. The paired storage remains as fallback.
+    }
+};
+
+const safeStorageRemove = (storage: Storage | undefined, key: string) => {
+    try {
+        storage?.removeItem(key);
+    } catch {
+        // Ignore storage cleanup failures.
+    }
+};
+
+const base64UrlEncode = (bytes: Uint8Array) =>
+    btoa(String.fromCharCode(...bytes))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/g, '');
+
+const randomBase64Url = (byteLength = 32) => {
+    const bytes = new Uint8Array(byteLength);
+    crypto.getRandomValues(bytes);
+    return base64UrlEncode(bytes);
+};
+
+const createCodeChallenge = async (code_verifier: string) => {
+    if (!window.crypto?.subtle) {
+        throw new Error('PKCE S256 is not available in this browser context.');
+    }
+
+    const encoded = new TextEncoder().encode(code_verifier);
+    const digest = await crypto.subtle.digest('SHA-256', encoded);
+    return base64UrlEncode(new Uint8Array(digest));
+};
+
+const getSafeCallbackUrl = (redirectUrl?: string | null) => {
+    const fallback = `${window.location.origin}/callback`;
+
+    if (!redirectUrl?.trim()) {
+        return fallback;
+    }
+
+    try {
+        const url = new URL(redirectUrl.trim(), window.location.origin);
+
+        if (url.pathname === '/' || url.pathname === '') {
+            url.pathname = '/callback';
+        }
+
+        if (url.pathname !== '/callback') {
+            return fallback;
+        }
+
+        if (url.origin !== window.location.origin) {
+            return fallback;
+        }
+
+        return url.toString();
+    } catch {
+        return fallback;
+    }
+};
+
+export const getDerivRedirectUri = () => {
+    const configured_redirect_url = safeStorageGet(window.localStorage, 'config.redirect_url')?.trim();
+
+    return getSafeCallbackUrl(configured_redirect_url);
+};
+
+export const getStoredOauthState = () =>
+    safeStorageGet(window.sessionStorage, OAUTH_STATE_KEY) || safeStorageGet(window.localStorage, OAUTH_STATE_KEY);
+
+export const getStoredOauthCodeVerifier = () =>
+    safeStorageGet(window.sessionStorage, OAUTH_CODE_VERIFIER_KEY) ||
+    safeStorageGet(window.localStorage, OAUTH_CODE_VERIFIER_KEY);
+
+export const clearStoredOauthState = () => {
+    safeStorageRemove(window.sessionStorage, OAUTH_STATE_KEY);
+    safeStorageRemove(window.sessionStorage, OAUTH_CODE_VERIFIER_KEY);
+    safeStorageRemove(window.localStorage, OAUTH_STATE_KEY);
+    safeStorageRemove(window.localStorage, OAUTH_CODE_VERIFIER_KEY);
+};
+
+const getSafeReturnPath = (returnPath?: string | null) => {
+    if (!returnPath?.trim()) return null;
+
+    try {
+        const url = new URL(returnPath.trim(), window.location.origin);
+        if (url.origin !== window.location.origin || url.pathname === '/callback') return null;
+        return `${url.pathname}${url.search}${url.hash}`;
+    } catch {
+        return null;
+    }
+};
+
+export const setStoredOauthReturnPath = (returnPath: string) => {
+    const safeReturnPath = getSafeReturnPath(returnPath);
+    if (!safeReturnPath) return false;
+    safeStorageSet(window.sessionStorage, OAUTH_RETURN_PATH_KEY, safeReturnPath);
+    safeStorageSet(window.localStorage, OAUTH_RETURN_PATH_KEY, safeReturnPath);
+    return true;
+};
+
+export const consumeStoredOauthReturnPath = (fallbackPath: string) => {
+    const storedPath =
+        safeStorageGet(window.sessionStorage, OAUTH_RETURN_PATH_KEY) ||
+        safeStorageGet(window.localStorage, OAUTH_RETURN_PATH_KEY);
+    safeStorageRemove(window.sessionStorage, OAUTH_RETURN_PATH_KEY);
+    safeStorageRemove(window.localStorage, OAUTH_RETURN_PATH_KEY);
+    return getSafeReturnPath(storedPath) || getSafeReturnPath(fallbackPath) || '/home';
+};
+
+export const getOAuthClientId = () =>
+    safeStorageGet(window.localStorage, 'config.app_id')?.trim() || DERIV_OAUTH_APP_ID;
+
+export const normalizeDerivOAuthScopes = (scope?: string | null) => {
+    // Pure normalization only — trim, fix the 'payments' typo, dedupe. No
+    // scope is ever added here: every grant carries exactly what its caller
+    // asked for, which is what keeps primary logins trade-only.
+    const scopes = `${scope || DEFAULT_OAUTH_SCOPES}`
+        .split(/\s+/)
+        .map(item => item.trim())
+        .filter(Boolean)
+        .map(item => (item === 'payments' ? 'payment' : item));
+
+    return Array.from(new Set(scopes)).join(' ') || DEFAULT_OAUTH_SCOPES;
+};
+
+export const getOAuthScopes = () =>
+    normalizeDerivOAuthScopes(safeStorageGet(window.localStorage, 'config.oauth_scopes'));
+
+export const generateDerivOAuthUrl = async (requestedScopes = 'trade') => {
+    if (!window.crypto?.subtle) {
+        throw new Error('Secure Deriv OAuth is not available in this browser context.');
+    }
+
+    const code_verifier = randomBase64Url(64);
+    const code_challenge = await createCodeChallenge(code_verifier);
+    const state = randomBase64Url(24);
+    const redirect_uri = getDerivRedirectUri();
+    const scope = normalizeDerivOAuthScopes(requestedScopes);
+    const client_id = getOAuthClientId();
+
+    safeStorageSet(window.sessionStorage, OAUTH_STATE_KEY, state);
+    safeStorageSet(window.sessionStorage, OAUTH_CODE_VERIFIER_KEY, code_verifier);
+    safeStorageSet(window.localStorage, OAUTH_STATE_KEY, state);
+    safeStorageSet(window.localStorage, OAUTH_CODE_VERIFIER_KEY, code_verifier);
+
+    const url = new URL('https://auth.deriv.com/oauth2/auth');
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('client_id', client_id);
+    url.searchParams.set('redirect_uri', redirect_uri);
+    url.searchParams.set('scope', scope);
+    url.searchParams.set('state', state);
+    url.searchParams.set('code_challenge', code_challenge);
+    url.searchParams.set('code_challenge_method', 'S256');
+
+    return url.toString();
+};

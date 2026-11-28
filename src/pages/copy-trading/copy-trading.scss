@@ -1,0 +1,856 @@
+@use 'components/shared/styles/constants' as *;
+@use 'components/shared/styles/devices' as *;
+
+.copy-trading-wrapper {
+    width: 100%;
+    height: var(--tab-content-height);
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none; // Firefox
+    -ms-overflow-style: none; // IE and Edge
+    background: var(--general-main-1);
+
+    &::-webkit-scrollbar {
+        display: none; // Chrome, Safari, Opera
+    }
+
+    @include mobile-or-tablet-screen {
+        height: var(--tab-content-height-mobile);
+        padding-bottom: 8rem;
+    }
+}
+
+.copy-trading {
+    padding: 2.4rem;
+    max-width: 120rem;
+    margin: 0 auto;
+    width: 100%;
+    overflow-x: hidden; // Prevent horizontal page scroll
+
+    @include mobile-or-tablet-screen {
+        padding: 1.6rem;
+    }
+
+    &__header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 3.2rem;
+
+        @include mobile-or-tablet-screen {
+            flex-direction: column;
+            align-items: flex-start;
+            gap: 1.6rem;
+            margin-bottom: 2.4rem;
+        }
+    }
+
+    &__title {
+        margin: 0;
+        color: var(--text-prominent);
+    }
+
+    &__tabs {
+        margin-top: 2.4rem;
+
+        @include mobile-or-tablet-screen {
+            margin-top: 1.6rem;
+        }
+    }
+
+    &__tab-content {
+        padding-top: 2.4rem;
+
+        @include mobile-or-tablet-screen {
+            padding-top: 1.6rem;
+        }
+    }
+
+    &__guide {
+        background: linear-gradient(135deg, rgba(255, 68, 79, 0.08), rgba(46, 185, 185, 0.08));
+        border-radius: 0.8rem;
+        padding: 0;
+        margin-bottom: 2.4rem;
+        border: 1px solid var(--general-section-3);
+        overflow: hidden;
+
+        @include mobile-or-tablet-screen {
+            margin-bottom: 1.6rem;
+        }
+    }
+
+    &__guide-summary {
+        align-items: center;
+        cursor: pointer;
+        display: flex;
+        justify-content: space-between;
+        list-style: none;
+        padding: 1.4rem 1.6rem;
+
+        &::-webkit-details-marker {
+            display: none;
+        }
+
+        &::after {
+            color: var(--text-less-prominent);
+            content: '+';
+            font-size: 1.8rem;
+            font-weight: 700;
+            line-height: 1;
+        }
+    }
+
+    &__guide[open] &__guide-summary {
+        border-bottom: 1px solid var(--general-section-3);
+
+        &::after {
+            content: '-';
+        }
+    }
+
+    &__guide-title {
+        color: var(--text-prominent);
+    }
+
+    &__guide-text {
+        color: var(--text-general);
+        line-height: 1.6;
+        margin: 0;
+        padding: 1.6rem;
+    }
+
+    &__section {
+        margin-bottom: 3.2rem;
+
+        @include mobile-or-tablet-screen {
+            margin-bottom: 2.4rem;
+        }
+    }
+
+    &__section-title {
+        margin: 0 0 1.6rem 0;
+        color: var(--text-prominent);
+    }
+
+    &__form {
+        background: var(--general-section-1);
+        border-radius: 0.8rem;
+        padding: 2.4rem;
+        border: 1px solid var(--general-section-3);
+
+        @include mobile-or-tablet-screen {
+            padding: 1.6rem;
+        }
+    }
+
+    &__form-row {
+        margin-bottom: 1.6rem;
+
+        &:last-of-type {
+            margin-bottom: 0;
+        }
+    }
+
+    &__form-actions {
+        margin-top: 2.4rem;
+        display: flex;
+        gap: 1.2rem;
+    }
+
+    &__form-grid {
+        display: grid;
+        gap: 1.6rem;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+
+        @include mobile-or-tablet-screen {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    &__success {
+        color: var(--status-success);
+        margin-top: 1.2rem;
+    }
+
+    &__access-panel,
+    &__relationship {
+        align-items: center;
+        background: var(--general-section-1);
+        border: 1px solid var(--general-section-3);
+        border-radius: 0.8rem;
+        display: flex;
+        gap: 1.6rem;
+        justify-content: space-between;
+        padding: 1.6rem;
+
+        @include mobile-or-tablet-screen {
+            align-items: stretch;
+            flex-direction: column;
+        }
+    }
+
+    &__relationship-list {
+        display: grid;
+        gap: 1.2rem;
+    }
+
+    &__access-actions,
+    &__relationship-actions,
+    &__code-row {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+    }
+
+    &__code {
+        color: var(--text-prominent);
+        font-family: monospace;
+        letter-spacing: 0;
+    }
+
+    &__code-change {
+        border-top: 1px solid var(--general-section-3);
+        margin-top: 1.6rem;
+        padding-top: 1.6rem;
+        width: 100%;
+    }
+
+    // Legacy execution-token sub-panel styles (panel removed with the
+    // copier-token-only model) — kept for any future compact sub-panel.
+    &__execution-token {
+        align-items: flex-start;
+        border-top: 1px solid var(--general-section-3);
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        margin-top: 1.6rem;
+        padding-top: 1.6rem;
+        width: 100%;
+
+        .copy-trading__form {
+            margin-top: 0.8rem;
+            width: 100%;
+        }
+    }
+
+    // Stable short identifier chip for copy accounts / trader relationships —
+    // derived from the database id, so multiple accounts/tokens can never be
+    // confused regardless of list order.
+    &__account-tag {
+        background: var(--general-section-3);
+        border-radius: 0.4rem;
+        color: var(--text-less-prominent);
+        display: inline-block;
+        font-family: monospace;
+        font-size: 1rem;
+        letter-spacing: 0.04em;
+        margin-top: 0.4rem;
+        padding: 0.2rem 0.6rem;
+    }
+
+    &__muted {
+        color: var(--text-less-prominent);
+        margin: 0.4rem 0 0;
+    }
+
+    &__error {
+        margin-top: 1.2rem;
+        color: var(--status-danger);
+
+        &--panel {
+            background: rgba(236, 63, 79, 0.1);
+            border: 1px solid rgba(236, 63, 79, 0.24);
+            border-radius: 0.8rem;
+            margin: 0 0 1.6rem;
+            padding: 1.2rem 1.6rem;
+        }
+    }
+
+    &__input {
+        width: 100%;
+    }
+
+    &__empty {
+        background: var(--general-section-1);
+        border-radius: 0.8rem;
+        padding: 3.2rem;
+        text-align: center;
+        border: 1px solid var(--general-section-3);
+
+        @include mobile-or-tablet-screen {
+            padding: 2.4rem;
+        }
+    }
+
+    &__empty-text {
+        color: var(--text-less-prominent);
+        margin: 0;
+    }
+
+    &__table-wrapper {
+        background: var(--general-section-1);
+        border-radius: 0.8rem;
+        border: 1px solid var(--general-section-3);
+        position: relative;
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+
+        // Horizontal scrolling for mobile while maintaining column structure
+        // Only the table wrapper scrolls horizontally, not the page
+        // Use contain to isolate scrolling behavior
+        contain: layout style;
+        overflow-x: auto;
+        overflow-y: visible;
+        display: block;
+
+        // Prevent horizontal scroll from affecting parent
+        overscroll-behavior-x: contain;
+
+        // Scrollbar styling
+        scrollbar-width: thin; // Firefox
+        -ms-overflow-style: -ms-autohiding-scrollbar; // IE and Edge
+
+        &::-webkit-scrollbar {
+            height: 8px; // Show horizontal scrollbar
+        }
+
+        &::-webkit-scrollbar-track {
+            background: var(--general-section-2);
+            border-radius: 0 0 0.8rem 0.8rem;
+        }
+
+        &::-webkit-scrollbar-thumb {
+            background: var(--general-active);
+            border-radius: 4px;
+
+            &:hover {
+                background: var(--general-hover);
+            }
+        }
+
+        @include mobile-or-tablet-screen {
+            overflow-x: auto;
+            overflow-y: visible;
+            -webkit-overflow-scrolling: touch; // Smooth scrolling on iOS
+        }
+    }
+
+    &__table {
+        width: 100%;
+        min-width: 600px; // Minimum width to prevent cramping on mobile
+        border-collapse: collapse;
+        table-layout: auto; // Allow columns to size naturally
+        margin: 0; // Remove any default margins
+
+        thead {
+            background: var(--general-section-2);
+            border-bottom: 1px solid var(--general-section-3);
+
+            th {
+                padding: 1.6rem;
+                text-align: left;
+                white-space: nowrap; // Prevent header text wrapping
+                position: sticky;
+                top: 0;
+                z-index: 1;
+                background: var(--general-section-2); // Ensure header is visible when scrolling
+
+                @include mobile-or-tablet-screen {
+                    padding: 1.2rem;
+                    min-width: 120px; // Ensure columns have minimum width on mobile
+                }
+            }
+        }
+
+        tbody {
+            tr {
+                border-bottom: 1px solid var(--general-section-3);
+                transition: background-color 0.2s ease;
+
+                &:hover {
+                    background: var(--general-hover);
+                }
+
+                &:last-child {
+                    border-bottom: none;
+                }
+
+                &--mismatch {
+                    opacity: 0.5;
+                    position: relative;
+
+                    &:hover {
+                        opacity: 0.7;
+                    }
+                }
+            }
+
+            td {
+                padding: 1.6rem;
+                white-space: nowrap; // Prevent cell content wrapping
+                vertical-align: middle;
+
+                @include mobile-or-tablet-screen {
+                    padding: 1.2rem;
+                    min-width: 120px; // Ensure columns have minimum width on mobile
+                }
+            }
+        }
+    }
+
+    &__table-row {
+        cursor: default;
+    }
+
+    &__token-masked {
+        font-family: monospace;
+        color: var(--text-general);
+    }
+
+    &__token-container {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        min-width: 0; // Allow content to shrink
+    }
+
+    &__token {
+        font-family: monospace;
+        color: var(--text-prominent);
+        font-weight: 500;
+        background: var(--general-section-2);
+        padding: 0.4rem 0.8rem;
+        border-radius: 0.4rem;
+        border: 1px solid var(--general-section-3);
+        word-break: break-all;
+
+        @include mobile-or-tablet-screen {
+            font-size: 1rem;
+            padding: 0.3rem 0.6rem;
+        }
+    }
+
+    &__status-badge {
+        align-items: center;
+        border-radius: 999px;
+        display: inline-flex;
+        font-size: 1.1rem;
+        font-weight: 700;
+        justify-content: center;
+        margin-right: 1rem;
+        min-width: 7.2rem;
+        padding: 0.4rem 0.8rem;
+        white-space: nowrap;
+
+        &--active {
+            background: rgba(0, 148, 117, 0.12);
+            color: var(--status-success);
+        }
+
+        &--inactive {
+            background: rgba(255, 173, 58, 0.14);
+            color: var(--status-warning);
+        }
+
+        @include mobile-or-tablet-screen {
+            margin-bottom: 0.8rem;
+            margin-right: 0;
+        }
+    }
+
+    &__token-empty {
+        color: var(--text-less-prominent);
+        font-style: italic;
+    }
+
+    &__copy-btn {
+        background: transparent;
+        border: none;
+        padding: 0.4rem;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.4rem;
+        transition: all 0.2s ease;
+        color: var(--text-general);
+        flex-shrink: 0;
+
+        &:hover {
+            background: var(--general-hover);
+        }
+
+        &:active {
+            background: var(--general-active);
+        }
+
+        &--copied {
+            background: var(--status-success-transparent);
+
+            &:hover {
+                background: var(--status-success-transparent);
+            }
+        }
+    }
+
+    &__balance {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+    }
+
+    &__balance-text {
+        color: var(--text-prominent);
+    }
+
+    &__actions {
+        display: flex;
+        align-items: center;
+        gap: 1.2rem;
+    }
+
+    &__action-btn {
+        min-width: 8rem;
+        font-size: 1.2rem;
+        padding: 0.6rem 1.2rem;
+
+        &--enable {
+            background: var(--status-success);
+
+            &:hover {
+                background: var(--status-success-hover);
+            }
+        }
+
+        &--disable {
+            background: var(--status-warning);
+            color: var(--text-colored-background);
+
+            &:hover {
+                background: var(--status-warning-hover);
+            }
+        }
+
+        @include mobile-or-tablet-screen {
+            min-width: 7rem;
+            font-size: 1.1rem;
+            padding: 0.5rem 1rem;
+        }
+    }
+
+    &__delete-btn {
+        background: transparent;
+        border: none;
+        padding: 0.4rem;
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border-radius: 0.4rem;
+        transition: background-color 0.2s ease;
+        color: var(--text-general);
+
+        &:hover {
+            background: var(--general-hover);
+        }
+
+        &:active {
+            background: var(--general-active);
+        }
+
+        &:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    }
+
+    // ─── Activity journal (signal provider) ───
+    &__journal-head {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem 1.6rem;
+        justify-content: space-between;
+        margin-bottom: 0.8rem;
+
+        .copy-trading__section-title {
+            margin: 0;
+        }
+    }
+
+    &__journal-actions {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+    }
+
+    &__journal-filters {
+        background: var(--general-section-1);
+        border: 1px solid var(--general-section-3);
+        border-radius: 0.8rem;
+        display: flex;
+        gap: 0.4rem;
+        padding: 0.4rem;
+    }
+
+    &__journal-filter {
+        background: transparent;
+        border: none;
+        border-radius: 0.6rem;
+        color: var(--text-general);
+        cursor: pointer;
+        font-size: 1.2rem;
+        font-weight: 700;
+        min-width: 5.6rem;
+        padding: 0.5rem 1rem;
+        transition: all 0.2s ease;
+
+        &:hover:not(:disabled) {
+            background: var(--general-hover);
+        }
+
+        &--active {
+            background: var(--brand-ribbon-calcite, var(--general-active));
+            color: var(--text-colored-background);
+
+            &:hover:not(:disabled) {
+                background: var(--brand-ribbon-calcite, var(--general-active));
+            }
+        }
+    }
+
+    &__journal-back {
+        background: transparent;
+        border: none;
+        color: var(--text-prominent);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 1.3rem;
+        font-weight: 700;
+        gap: 0.6rem;
+        margin: 0 0 1.2rem;
+        padding: 0.4rem 0;
+
+        &:hover:not(:disabled) {
+            color: var(--text-general);
+        }
+    }
+
+    &__journal-strip {
+        align-items: center;
+        background: var(--general-section-1);
+        border: 1px solid var(--general-section-3);
+        border-radius: 0.8rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.2rem 2.4rem;
+        margin-bottom: 1.6rem;
+        padding: 1.4rem 1.6rem;
+    }
+
+    &__journal-stat {
+        display: inline-flex;
+        flex-direction: column;
+        gap: 0.2rem;
+    }
+
+    &__journal-profit--positive {
+        color: var(--status-success);
+    }
+
+    &__journal-profit--negative {
+        color: var(--status-danger);
+    }
+
+    &__journal-synced {
+        margin-left: auto;
+    }
+
+    &__journal-more {
+        display: flex;
+        justify-content: center;
+        padding: 0.8rem 0;
+    }
+
+    &__record-delete {
+        align-items: center;
+        background: transparent;
+        border: 1px solid var(--general-section-3);
+        border-radius: 4px;
+        color: var(--text-less-prominent);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 11px;
+        justify-content: center;
+        line-height: 1;
+        min-height: 20px;
+        min-width: 20px;
+        padding: 2px;
+
+        &:hover:not(:disabled) {
+            border-color: var(--status-danger);
+            color: var(--status-danger);
+        }
+
+        &:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
+    }
+
+    &__name-edit {
+        border-top: 1px solid var(--general-section-3);
+        display: grid;
+        gap: 1.2rem;
+        margin-top: 1.2rem;
+        padding-top: 1.2rem;
+        width: 100%;
+    }
+
+    &__status-badge--failed {
+        background: rgba(236, 63, 79, 0.14);
+        color: var(--status-danger);
+    }
+
+    &__status-badge--neutral {
+        background: var(--general-section-3);
+        color: var(--text-less-prominent);
+    }
+
+    // ─── Fold cards: one activity control = one card, folded by default ───
+    &__fold-card {
+        background: var(--general-section-1);
+        border: 1px solid var(--general-section-3);
+        border-radius: 0.8rem;
+        display: flex;
+        flex-direction: column;
+        margin-bottom: 0.8rem;
+        overflow: hidden;
+    }
+
+    &__fold-card-head {
+        align-items: center;
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        display: flex;
+        gap: 1.2rem;
+        justify-content: space-between;
+        padding: 1.1rem 1.4rem;
+        text-align: left;
+        transition: background 0.2s ease;
+        width: 100%;
+
+        &:hover {
+            background: var(--general-hover);
+        }
+    }
+
+    &__fold-card-heading {
+        align-items: center;
+        display: flex;
+        flex: 1;
+        flex-wrap: wrap;
+        gap: 0.6rem 1.2rem;
+        justify-content: space-between;
+        min-width: 0;
+    }
+
+    &__fold-card-title {
+        color: var(--text-prominent);
+        font-size: 1.3rem;
+        font-weight: 700;
+    }
+
+    &__fold-card-summary {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem 0.6rem;
+        min-width: 0;
+    }
+
+    &__fold-chip {
+        background: var(--general-section-3);
+        border-radius: 0.6rem;
+        color: var(--text-general);
+        display: inline-flex;
+        font-size: 1.1rem;
+        font-weight: 600;
+        line-height: 1;
+        padding: 0.45rem 0.7rem;
+        white-space: nowrap;
+
+        &--positive {
+            color: var(--status-success);
+        }
+
+        &--negative {
+            color: var(--status-danger);
+        }
+    }
+
+    &__fold-card-chevron {
+        color: var(--text-general);
+        flex-shrink: 0;
+        transform: rotate(-90deg);
+        transition: transform 0.2s ease;
+
+        &--open {
+            transform: rotate(0deg);
+        }
+    }
+
+    &__fold-card-body {
+        border-top: 1px solid var(--general-section-3);
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+        padding: 1.2rem 1.4rem 1.4rem;
+    }
+
+    &__account-journal {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+    }
+
+    &__account-journal-actions {
+        align-items: center;
+        border-top: 1px solid var(--general-section-3);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+        padding-top: 1rem;
+    }
+
+    &__journal-records {
+        display: flex;
+        flex-direction: column;
+    }
+
+    @include mobile-or-tablet-screen {
+        &__journal-strip {
+            gap: 1rem 1.6rem;
+        }
+
+        &__journal-synced {
+            margin-left: 0;
+        }
+
+        &__fold-card-head {
+            padding: 1rem;
+        }
+
+        &__fold-card-body {
+            padding: 1rem;
+        }
+
+        &__fold-chip {
+            white-space: normal;
+        }
+    }
+}

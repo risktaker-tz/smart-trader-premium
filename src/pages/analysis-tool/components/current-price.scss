@@ -1,0 +1,39 @@
+.current-price {
+    background-color: var(--general-section-1);
+    border-radius: 8px;
+    padding: 1.6rem;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    text-align: center;
+    width: 100%;
+
+    &__header {
+        margin-bottom: 1.6rem;
+        border-bottom: 1px solid var(--border-disabled);
+        padding-bottom: 0.8rem;
+        text-align: left;
+    }
+
+    &__display {
+        margin-bottom: 2.4rem;
+        padding: 1.6rem;
+        background-color: var(--general-main-2);
+        border-radius: 8px;
+    }
+
+    &__value {
+        color: var(--text-profit-success);
+        /* Greenish color as requested */
+        /* Removed font-family: monospace to use default font */
+    }
+
+    &__stats {
+        display: flex;
+        justify-content: space-around;
+    }
+
+    &__stat {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+    }
+}

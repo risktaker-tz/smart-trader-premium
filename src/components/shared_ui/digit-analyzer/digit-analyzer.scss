@@ -1,0 +1,375 @@
+@use 'components/shared/styles/constants' as *;
+@use 'components/shared/styles/mixins' as *;
+
+.da-digit-analyzer {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2rem;
+
+    &__controls {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        flex-wrap: nowrap;
+    }
+
+    &__control-field {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        flex: 0 0 auto;
+    }
+
+    &__inline-input {
+        width: 6.4rem;
+        border: 1px solid var(--border-normal);
+        border-radius: $BORDER_RADIUS;
+        background: var(--general-section-1);
+        color: var(--text-prominent);
+        padding: 0.35rem 0.8rem;
+        font-size: var(--text-size-xs);
+        line-height: 1.5;
+        transition: border-color 0.16s ease;
+
+        &:focus {
+            outline: none;
+            border-color: var(--brand-secondary);
+        }
+    }
+
+    &__inline-input--error {
+        border-color: var(--brand-imperial-red-500);
+    }
+
+    &__error {
+        margin-left: 1.2rem;
+    }
+
+    &__save-button {
+        flex: 0 0 auto;
+        padding-inline: 1.6rem;
+    }
+
+    &__grid {
+        display: grid;
+        grid-template-columns: repeat(10, minmax(5.6rem, 1fr));
+        column-gap: 1.6rem;
+        row-gap: 1.6rem;
+        justify-items: center;
+        max-width: 70rem;
+        margin: 0 auto;
+        width: 100%;
+    }
+
+    &__state {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 1.6rem 0;
+        gap: 0.8rem;
+    }
+}
+
+.da-digit {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.4rem;
+    position: relative;
+
+    &__pointer {
+        position: absolute;
+        top: -0.8rem;
+        width: 0;
+        height: 0;
+        border-left: 0.5rem solid transparent;
+        border-right: 0.5rem solid transparent;
+        border-top: 0.7rem solid var(--purchase-main-1);
+        opacity: 0;
+        transform: translateY(-0.3rem);
+        transition:
+            opacity 0.2s ease,
+            transform 0.2s ease;
+    }
+
+    &__ring {
+        --da-ring-color: var(--general-section-1);
+        --da-ring-background: color-mix(in srgb, var(--general-section-1) 18%, transparent);
+        --da-ring-glow-color: transparent;
+        position: relative;
+        width: 6.2rem;
+        height: 6.2rem;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--da-ring-color);
+        transition: transform 0.2s ease;
+        box-shadow: 
+            0 2px 4px rgba(0, 0, 0, 0.1),
+            inset 0 1px 0 rgba(255, 255, 255, 0.1),
+            inset 0 -1px 0 rgba(0, 0, 0, 0.1);
+
+        &::before {
+            content: '';
+            position: absolute;
+            inset: 0.45rem;
+            border-radius: 50%;
+            background: var(--general-main-1);
+        }
+
+        &-inner {
+            position: relative;
+            z-index: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 0.15rem;
+        }
+
+        &--max {
+            --da-ring-color: var(--brand-pigment-green-500);
+            --da-ring-glow-color: color-mix(in srgb, var(--brand-pigment-green-600) 35%, transparent);
+
+            box-shadow: 0 0 0 0 var(--da-ring-glow-color);
+            animation: da-pulse 2.4s ease-in-out infinite;
+        }
+
+        &--second {
+            --da-ring-color: var(--brand-zaffre-500);
+        }
+
+        &--third {
+            /* Third most appearing now gets normal/default color */
+            --da-ring-color: var(--general-section-1);
+        }
+
+        &--secondMin {
+            /* Second least appearing gets the yellow/citrine color */
+            --da-ring-color: var(--brand-citrine-500);
+        }
+
+        &--min {
+            --da-ring-color: var(--brand-imperial-red-500);
+        }
+    }
+
+    &__value {
+        font-size: 1.6rem;
+        font-weight: 700;
+        color: var(--text-prominent);
+        line-height: 1;
+    }
+
+    &__percentage {
+        font-size: 1.1rem;
+        font-weight: 500;
+        color: var(--text-less-prominent);
+    }
+
+    &--latest {
+        .da-digit__pointer {
+            opacity: 1;
+            transform: translateY(0);
+        }
+
+        .da-digit__value {
+            color: var(--brand-secondary);
+        }
+    }
+}
+
+@keyframes da-pulse {
+    0% {
+        box-shadow: 0 0 0 0 var(--da-ring-glow-color);
+    }
+    70% {
+        box-shadow: 0 0 0 1.4rem color-mix(in srgb, var(--da-ring-glow-color) 15%, transparent);
+    }
+    100% {
+        box-shadow: 0 0 0 0 var(--da-ring-glow-color);
+    }
+}
+
+@media screen and (max-width: 768px) {
+    .da-digit-analyzer__grid {
+        grid-template-columns: repeat(5, minmax(5.4rem, 1fr));
+        column-gap: 0.8rem;
+        row-gap: 1.4rem;
+        max-width: 32rem;
+    }
+
+    .da-digit__ring {
+        width: 5.6rem;
+        height: 5.6rem;
+    }
+}
+
+.eo-analyzer {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2rem;
+
+    &__controls {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        flex-wrap: nowrap;
+    }
+
+    &__bars {
+        position: relative;
+        display: flex;
+        justify-content: center;
+        align-items: flex-end;
+        gap: 4rem;
+        height: 22rem;
+
+        &::after {
+            content: '';
+            position: absolute;
+            bottom: 1.6rem;
+            left: 10%;
+            right: 10%;
+            height: 1px;
+            background: var(--border-normal);
+        }
+    }
+
+    &__bar-wrapper {
+        position: relative;
+        width: 7.2rem;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 0.4rem;
+    }
+
+    &__bar {
+        position: absolute;
+        bottom: 1.6rem;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 7.2rem;
+        border-radius: $BORDER_RADIUS $BORDER_RADIUS 0 0;
+        display: flex;
+        align-items: flex-end;
+        justify-content: center;
+        padding-bottom: 0.8rem;
+        background: var(--brand-grey-600);
+        transition:
+            height 0.24s ease,
+            background 0.24s ease;
+
+        &--positive {
+            background: linear-gradient(180deg, var(--brand-pigment-green-600), var(--brand-pigment-green-500));
+        }
+
+        &--neutral {
+            background: linear-gradient(180deg, var(--brand-citrine-600), var(--brand-citrine-500));
+        }
+
+        &--negative {
+            background: linear-gradient(180deg, var(--brand-imperial-red-600), var(--brand-imperial-red-500));
+        }
+    }
+
+    &__bar-percentage {
+        font-size: var(--text-size-xxs);
+        font-weight: 700;
+        color: var(--text-colored-background);
+    }
+
+    &__bar-label {
+        text-transform: uppercase;
+        letter-spacing: 0.08rem;
+        margin-top: 0;
+    }
+}
+
+@keyframes da-pulse {
+    0% {
+        box-shadow: 0 0 0 0 var(--da-ring-glow-color);
+    }
+    70% {
+        box-shadow: 0 0 0 1.4rem color-mix(in srgb, var(--da-ring-glow-color) 15%, transparent);
+    }
+    100% {
+        box-shadow: 0 0 0 0 var(--da-ring-glow-color);
+    }
+}
+
+@media screen and (max-width: 768px) {
+    .eo-analyzer__bars {
+        gap: 2.4rem;
+        height: 20rem;
+    }
+
+    .eo-analyzer__bar,
+    .eo-analyzer__bar-wrapper {
+        width: 5.6rem;
+    }
+}
+
+.ou-analyzer {
+    display: flex;
+    flex-direction: column;
+    gap: 1.6rem;
+
+    &__controls {
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+    }
+
+    &__controls-row {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        flex-wrap: nowrap;
+    }
+
+    &__label {
+        min-width: 12rem;
+    }
+
+    &__input-group {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+    }
+
+    &__error {
+        margin-left: calc(12rem + 0.8rem);
+    }
+}
+
+.rf-analyzer {
+    display: flex;
+    flex-direction: column;
+    gap: 1.6rem;
+
+    &__controls {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+        flex-wrap: nowrap;
+    }
+
+    &__label {
+        min-width: 12rem;
+    }
+
+    &__input-group {
+        display: flex;
+        align-items: center;
+        gap: 0.8rem;
+    }
+
+    &__error {
+        margin-left: calc(12rem + 0.8rem);
+    }
+}

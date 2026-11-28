@@ -1,0 +1,205 @@
+.mobile-menu {
+    height: 100%;
+
+    &__toggle {
+        padding-inline-start: 1rem;
+        padding-inline-end: 1rem;
+        border-inline-end: 1px solid var(--general-section-1);
+        display: flex;
+        height: 100%;
+        cursor: pointer;
+    }
+
+    &__footer {
+        justify-content: center;
+        height: 4rem;
+    }
+
+    &__header {
+        display: flex;
+        padding-inline-end: 1.6rem;
+        padding-inline-start: 0.4rem;
+        justify-content: space-between;
+        align-items: center;
+        width: 100%;
+
+        &__actions {
+            display: flex;
+            align-items: center;
+            gap: 0.8rem;
+        }
+
+        &__install-btn {
+            height: 2.8rem;
+            min-width: auto;
+            padding: 0 1.2rem;
+            font-size: 1.2rem;
+        }
+
+        &__language {
+            display: flex;
+            align-items: center;
+            gap: 0.4rem;
+        }
+    }
+
+    &__content {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+
+        &__platform {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            border-bottom: 1px solid var(--general-section-1);
+            min-height: 7rem;
+            cursor: pointer;
+        }
+
+        .deriv-context-menu {
+            box-shadow: none !important;
+        }
+
+        &__items {
+            position: relative;
+            flex: 1 1 auto;
+            min-height: 0;
+            overflow-y: auto;
+            padding-top: 1rem;
+
+            &--padding {
+                padding-inline-start: 4.8rem;
+                padding-inline-end: 1.6rem;
+            }
+
+            &--bottom-border {
+                border-bottom: 1px solid var(--general-section-1);
+            }
+
+            &__item {
+                height: 5.6rem;
+                cursor: pointer;
+                width: 100%;
+
+                .deriv-toggle-switch {
+                    margin-left: auto;
+                    margin-right: 1.6rem;
+                }
+
+                &--active {
+                    // Custom full-width active state - bypass component constraints
+                    position: relative;
+                    
+                    // Create full-width background overlay
+                    &::before {
+                        content: '';
+                        position: absolute;
+                        top: 0;
+                        left: -4.8rem;        // Stretch to left edge
+                        right: -1.6rem;       // Stretch to right edge  
+                        bottom: 0;
+                        background: var(--state-active);
+                        z-index: -1;          // Behind content
+                        // No border-radius for perfect full stretch
+                    }
+                    
+                    .deriv-text {
+                        color: var(--text-prominent) !important;
+                        font-weight: bold !important;
+                        position: relative;
+                        z-index: 1;
+                    }
+                    
+                    .mobile-menu__content__items--right-margin {
+                        position: relative;
+                        z-index: 1;
+                        
+                        svg {
+                            fill: var(--text-prominent) !important;
+                        }
+                    }
+                    
+                    // Ensure hover doesn't override active state
+                    &:hover::before {
+                        background: var(--state-active) !important;
+                    }
+                }
+            }
+
+            &--right-margin {
+                margin-inline-end: 1.6rem;
+            }
+
+            &--chevron {
+                position: absolute;
+                right: 1.5rem;
+            }
+
+            &__icons {
+                g > path,
+                path {
+                    fill: var(--text-prominent);
+                }
+            }
+        }
+
+        &__logout {
+            flex: 0 0 auto;
+            border-top: 1px solid var(--general-section-1);
+            padding: 0.4rem 1.6rem 0.4rem 4.8rem;
+        }
+    }
+
+    &__language-drawer {
+        padding-inline-start: 0.8rem;
+        padding-inline-end: 0.8rem;
+
+        button {
+            height: auto;
+        }
+
+        .languages-modal__body-button {
+            height: 88px;
+            width: 133px;
+            display: flex;
+            align-items: center;
+            flex-direction: column;
+            padding: 8px;
+
+            .deriv-text {
+                color: var(--text-prominent) !important;
+            }
+
+            &-selected {
+                border: 1px solid var(--brand-blue, var(--brand-secondary));
+                border-radius: 4px;
+            }
+        }
+    }
+
+    &__back-btn {
+        display: flex;
+        align-items: center;
+        padding: 3.2rem;
+        padding-top: 2rem;
+        cursor: pointer;
+
+        span {
+            margin-inline-start: 1.6rem;
+        }
+    }
+
+    .deriv-drawer__container {
+        background: var(--general-main-1);
+    }
+
+    &__toggle,
+    &__back-btn,
+    .deriv-drawer__header__close-btn {
+        button > svg > path,
+        svg > path {
+            fill: var(--text-prominent);
+        }
+    }
+}

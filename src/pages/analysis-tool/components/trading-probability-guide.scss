@@ -1,0 +1,63 @@
+.trading-probability-guide {
+    background-color: var(--general-section-1);
+    border-radius: 8px;
+    padding: 1.6rem;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+
+    &__header {
+        margin-bottom: 1.6rem;
+        border-bottom: 1px solid var(--border-disabled);
+        padding-bottom: 0.8rem;
+    }
+
+    &__content {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+        gap: 2.4rem;
+        margin-bottom: 1.6rem;
+    }
+
+    &__section {
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+    }
+
+    &__subtitle {
+        color: var(--text-prominent);
+    }
+
+    &__table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 1.2rem;
+        color: var(--text-general);
+
+        th,
+        td {
+            padding: 0.8rem;
+            text-align: center;
+            border: 1px solid var(--border-normal);
+        }
+
+        th {
+            background-color: var(--general-main-2);
+            font-weight: bold;
+        }
+
+        &--signals {
+
+            th,
+            td {
+                text-align: left;
+            }
+        }
+    }
+
+    &__footer {
+        padding-top: 1.6rem;
+        border-top: 1px solid var(--border-disabled);
+        text-align: center;
+        font-style: italic;
+    }
+}

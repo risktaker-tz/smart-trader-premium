@@ -1,0 +1,2273 @@
+// Bubble Lab — scoped styles. All selectors are prefixed `bl-` and applied
+// only to the portal root; no application-wide tokens or host styles are
+// modified (MASTER_IMPLEMENTATION.md §5: locally scoped styling only).
+// Palette and geometry follow specs/VISUAL_MOTION.md §2.
+
+.bl-root {
+    position: relative;
+    // Above the lab's app-owned Trading View full layer (.dtl__tv-view,
+    // z-index 4000) so the robot/panel stay visible and operable over the
+    // chart (master repair §7 / A01–A02), and below app-level dialogs
+    // (≥ 9998) so account/system dialogs still surface. The overlay owns no
+    // full-screen backdrop — only its own small hit areas receive pointers,
+    // so chart pan/zoom/drawing outside the robot/panel is unaffected (A05).
+    z-index: 4010;
+
+    /* Collapsed mascot */
+
+    .bl-collapsed {
+        position: fixed;
+        z-index: 4012;
+        touch-action: none;
+    }
+}
+
+.bl-mascot {
+    position: relative;
+    display: block;
+    width: 76px;
+    height: 76px;
+    padding: 0;
+    background: none;
+    border: none;
+    cursor: grab;
+    filter: drop-shadow(0 6px 18px rgba(25, 217, 255, 0.28));
+    transition: transform 0.14s ease-out;
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 3px;
+        border-radius: 50%;
+    }
+
+    &:hover {
+        transform: scale(1.04);
+    }
+
+    &:active {
+        cursor: grabbing;
+    }
+
+    &--dragging {
+        animation: none !important;
+        transform: none;
+        cursor: grabbing;
+    }
+
+    &--reduced {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+.bl-mascot__rim {
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    background: conic-gradient(from 140deg, #19d9ff, #467aff, #a86cff, #19d9ff);
+    opacity: 0.9;
+    mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 3px));
+    pointer-events: none;
+}
+
+.bl-mascot__face {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    user-select: none;
+}
+
+.bl-mascot:not(.bl-mascot--dragging):not(.bl-mascot--reduced) .bl-mascot__face {
+    animation: bl-idle-float 3.6s ease-in-out infinite;
+}
+
+.bl-mascot__badge {
+    position: absolute;
+    top: -2px;
+    right: -2px;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: 10px;
+    background: #ff3c61;
+    border: 2px solid #101a2b;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+}
+
+@keyframes bl-idle-float {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+
+    50% {
+        transform: translateY(-4px);
+    }
+}
+
+/* Expanded panel */
+
+.bl-expanded {
+    position: fixed;
+    z-index: 4011;
+    touch-action: none;
+    // Geometry (left/top/width/height) is applied inline by the overlay:
+    // normal = saved anchor + preferred size, maximized = usable viewport.
+    // The panel fills exactly that box; CONTENT never stretches it (§6.2).
+    box-sizing: border-box;
+}
+
+.bl-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border-radius: 24px;
+    background: linear-gradient(160deg, #142036 0%, #101a2b 60%, #101a2b 100%);
+    border: 1.5px solid rgba(70, 122, 255, 0.55);
+    box-shadow:
+        -1px -1px 0 rgba(168, 108, 255, 0.5),
+        1px 1px 0 rgba(25, 217, 255, 0.6),
+        0 18px 48px rgba(3, 10, 24, 0.55);
+    color: #f4f7ff;
+    font-size: 14px;
+    line-height: 1.45;
+    text-align: left;
+
+    &--dragging {
+        user-select: none;
+    }
+
+    // A maximized panel is a fixed window mode: its header is not a drag surface.
+    &--max .bl-panel__header {
+        cursor: default;
+    }
+
+    &--reduced * {
+        animation: none !important;
+        transition: none !important;
+    }
+}
+
+.bl-resize-handle {
+    position: absolute;
+    z-index: 5;
+    touch-action: none;
+    user-select: none;
+
+    &--right {
+        top: 40px;
+        right: -4px;
+        bottom: 40px;
+        width: 10px;
+        cursor: ew-resize;
+    }
+
+    &--bottom {
+        left: 40px;
+        right: 40px;
+        bottom: -4px;
+        height: 10px;
+        cursor: ns-resize;
+    }
+
+    &--corner {
+        right: -4px;
+        bottom: -4px;
+        width: 18px;
+        height: 18px;
+        cursor: nwse-resize;
+
+        /* MOBILE RESIZING ADDENDUM — the corner grip becomes a clearly
+           recognizable diagonal resize affordance: small, subtle at rest,
+           brighter on hover/press, anchored INSIDE the panel's rounded
+           corner so it stays visible at every panel size (the hit area
+           itself already extends beyond the panel for touch comfort). */
+        &::before {
+            content: '';
+            position: absolute;
+            right: 4px;
+            bottom: 4px;
+            width: 11px;
+            height: 11px;
+            border-radius: 3px;
+            background: repeating-linear-gradient(
+                135deg,
+                transparent 0,
+                transparent 2px,
+                rgba(170, 187, 210, 0.85) 2px,
+                rgba(170, 187, 210, 0.85) 3px
+            );
+            transition: background 0.14s ease-out;
+            pointer-events: none;
+        }
+
+        &:hover::before,
+        &:active::before {
+            background: repeating-linear-gradient(135deg, transparent 0, transparent 2px, #13dfff 2px, #13dfff 3px);
+        }
+    }
+}
+
+/* Active resize gesture ONLY: suppress text selection (and any stray page
+   interaction) while the user drags a handle. The flag class is added by the
+   resize handler and removed on pointer up/cancel/unmount — with no gesture
+   in progress, normal scrolling and selection elsewhere are untouched. */
+body.bl-resizing {
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.bl-panel__header {
+    display: flex;
+    flex-shrink: 0;
+    gap: 10px;
+    align-items: center;
+    height: 64px;
+    padding: 0 10px 0 14px;
+    background: linear-gradient(180deg, #162c55 0%, #171d3f 100%);
+    border-bottom: 1px solid #2a3d5c;
+    cursor: grab;
+    user-select: none;
+
+    &:active {
+        cursor: grabbing;
+    }
+}
+
+.bl-panel__mascot {
+    flex-shrink: 0;
+    width: 46px;
+    height: 46px;
+    pointer-events: none;
+
+    img {
+        width: 100%;
+        height: 100%;
+    }
+}
+
+.bl-panel__title-wrap {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    flex: 1;
+}
+
+.bl-panel__title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+}
+
+.bl-panel__status {
+    font-size: 12px;
+    color: #aabbd2;
+
+    &--running {
+        color: #00e58a;
+    }
+
+    &--waiting {
+        color: #ffc861;
+    }
+
+    &--stopping {
+        color: #ff4165;
+    }
+}
+
+.bl-panel__controls {
+    display: flex;
+    flex-shrink: 0;
+    gap: 2px;
+}
+
+.bl-panel__control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 10px;
+    color: #aabbd2;
+    cursor: pointer;
+    transition:
+        background 0.14s ease-out,
+        color 0.14s ease-out;
+
+    svg {
+        width: 20px;
+        height: 20px;
+    }
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.08);
+        color: #f4f7ff;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 1px;
+    }
+
+    &--active {
+        color: #13dfff;
+    }
+
+    &--close:hover {
+        background: rgba(255, 65, 101, 0.18);
+        color: #ff4165;
+    }
+}
+
+/* Section tabs — PARITY WITH THE APP HEADER NAVIGATION: one single-row
+   strip that NEVER wraps onto a second line. When the panel is resized
+   narrower than the tabs' natural width the strip overflows and scrolls
+   HORIZONTALLY instead (the row itself never grows taller), so a resize
+   can never push the section content — the histogram charts above all —
+   downward and eat vertical space. The scrollbar is hidden exactly like
+   the app header's; clicking a partially out-of-view tab exposes it
+   (BubbleLabOverlay scrolls the clicked tab into view, both directions). */
+.bl-panel__tabs {
+    display: flex;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+    gap: 4px;
+    padding: 6px 12px 0;
+    background: #101a2b;
+    border-bottom: 1px solid #2a3d5c;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+        display: none;
+    }
+}
+
+.bl-panel__tab {
+    display: inline-flex;
+    flex-shrink: 0;
+    gap: 7px;
+    align-items: center;
+    padding: 9px 14px;
+    background: transparent;
+    border: none;
+    border-bottom: 2px solid transparent;
+    border-radius: 8px 8px 0 0;
+    color: #aabbd2;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    min-height: 44px;
+    white-space: nowrap;
+
+    &:hover {
+        color: #f4f7ff;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: -2px;
+    }
+
+    &--active {
+        background: #10386c;
+        border-bottom-color: #13dfff;
+        color: #f4f7ff;
+    }
+}
+
+.bl-panel__tab-icon {
+    display: inline-flex;
+    width: 16px;
+    height: 16px;
+
+    svg {
+        width: 100%;
+        height: 100%;
+    }
+}
+
+.bl-panel__body {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+}
+
+.bl-panel__main {
+    min-width: 0;
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    /* Contain the scroll inside the panel — an internal scroll hitting its
+       edge must never chain into page scrolling (mobile resize addendum). */
+    overscroll-behavior: contain;
+    padding: 14px 16px;
+}
+
+.bl-panel__rail {
+    display: none;
+    width: 210px;
+    flex-shrink: 0;
+    flex-direction: column;
+    gap: 12px;
+    overflow-y: auto;
+    padding: 14px 14px 14px 0;
+}
+
+@media (min-width: 760px) {
+    .bl-panel--max .bl-panel__rail {
+        display: flex;
+    }
+}
+
+/* Fields and layout primitives — everything shrinks inside the fixed panel
+   box; long content wraps or scrolls instead of stretching the window. */
+
+.bl-tab-body {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    flex-direction: column;
+    gap: 12px;
+
+    &--scroll {
+        overflow-y: auto;
+    }
+}
+
+.bl-grid {
+    display: grid;
+    min-width: 0;
+    gap: 10px;
+
+    &--two {
+        grid-template-columns: 1fr;
+
+        @media (min-width: 560px) {
+            grid-template-columns: 1fr 1fr;
+        }
+    }
+}
+
+.bl-field {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 4px;
+
+    &--static .bl-field__value {
+        font-size: 14px;
+        font-weight: 600;
+    }
+
+    // Invalid committed draft (master repair §8): visible error, no silent
+    // substitution, Start blocked until fixed.
+    &--invalid .bl-field__input {
+        border-color: #ff4165;
+        box-shadow: 0 0 0 1px rgba(255, 65, 101, 0.55);
+    }
+}
+
+.bl-field__error {
+    color: #ff4165;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.bl-field__label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+    color: #aabbd2;
+}
+
+.bl-field__input {
+    height: 42px;
+    padding: 0 12px;
+    background: #111b2d;
+    border: 1px solid #344765;
+    border-radius: 10px;
+    color: #f4f7ff;
+    font-size: 14px;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+
+    &:focus-visible {
+        outline: none;
+        border-color: #13dfff;
+        box-shadow: 0 0 0 1px #13dfff;
+    }
+
+    &:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    &--select {
+        appearance: none;
+        background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23aabbd2' stroke-width='1.6' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+        background-repeat: no-repeat;
+        background-position: right 12px center;
+        padding-right: 32px;
+    }
+}
+
+.bl-field__hint {
+    font-size: 11px;
+    color: #7c8db0;
+
+    &--warn {
+        color: #ffc861;
+    }
+}
+
+.bl-duration-row {
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+
+    // The numeric draft input (a .bl-field wrapper) keeps a compact column;
+    // the unit select takes the remaining width and can shrink.
+    .bl-field {
+        width: 90px;
+        flex-shrink: 0;
+    }
+
+    .bl-field__input--select {
+        flex: 1;
+        min-width: 0;
+    }
+}
+
+.bl-direction-row,
+.bl-digit-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.bl-direction-btn {
+    min-width: 92px;
+    height: 42px;
+    padding: 0 16px;
+    background: #111b2d;
+    border: 1px solid #344765;
+    border-radius: 10px;
+    color: #f4f7ff;
+    cursor: pointer;
+    font-size: 14px;
+    font-weight: 600;
+    transition:
+        border-color 0.14s ease-out,
+        background 0.14s ease-out;
+
+    &:hover {
+        border-color: #13dfff;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 1px;
+    }
+
+    &--active {
+        background: #10386c;
+        border-color: #13dfff;
+        box-shadow: 0 0 0 1px #13dfff;
+    }
+}
+
+.bl-digit-btn {
+    width: 38px;
+    height: 38px;
+    padding: 0;
+    background: #111b2d;
+    border: 1px solid #344765;
+    border-radius: 10px;
+    color: #f4f7ff;
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 700;
+
+    &:hover {
+        border-color: #13dfff;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 1px;
+    }
+
+    &--active {
+        background: #10386c;
+        border-color: #13dfff;
+        box-shadow: 0 0 0 1px #13dfff;
+    }
+}
+
+.bl-actions {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding-top: 2px;
+}
+
+.bl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0 22px;
+    border: none;
+    border-radius: 12px;
+    color: #fff;
+    cursor: pointer;
+    font-size: 15px;
+    font-weight: 700;
+    transition:
+        filter 0.14s ease-out,
+        opacity 0.14s ease-out;
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 2px;
+    }
+
+    &:disabled {
+        cursor: not-allowed;
+        filter: grayscale(0.7);
+        opacity: 0.5;
+    }
+
+    &--start {
+        background: linear-gradient(180deg, #06ce78 0%, #008a57 100%);
+        border: 1px solid #0ae08a;
+    }
+
+    &--stop {
+        background: linear-gradient(180deg, #ff3c61 0%, #b81944 100%);
+        border: 1px solid #ff5f80;
+    }
+
+    &--ghost {
+        min-height: 38px;
+        background: transparent;
+        border: 1px solid #344765;
+        color: #aabbd2;
+        font-size: 13px;
+        font-weight: 600;
+
+        &:hover {
+            border-color: #13dfff;
+            color: #f4f7ff;
+        }
+    }
+
+    &--small {
+        min-height: 34px;
+        padding: 0 14px;
+    }
+}
+
+.bl-note {
+    margin: 0;
+    padding: 10px 12px;
+    background: rgba(16, 56, 108, 0.35);
+    border: 1px solid #2a3d5c;
+    border-radius: 10px;
+    color: #aabbd2;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+
+    &--warn {
+        background: rgba(255, 200, 97, 0.08);
+        border-color: rgba(255, 200, 97, 0.4);
+        color: #ffc861;
+    }
+
+    &--ok {
+        background: rgba(6, 206, 120, 0.08);
+        border-color: rgba(6, 206, 120, 0.4);
+        color: #3ddc97;
+    }
+}
+
+.bl-scope {
+    margin: 0;
+    color: #aabbd2;
+    font-size: 12px;
+}
+
+/* Stats */
+
+.bl-stats-grid {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, 1fr);
+
+    @media (min-width: 560px) {
+        grid-template-columns: repeat(4, 1fr);
+    }
+}
+
+.bl-stat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px;
+    background: #142036;
+    border: 1px solid #2a3d5c;
+    border-radius: 12px;
+
+    &__label {
+        color: #aabbd2;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.2px;
+    }
+
+    &__value {
+        font-size: 16px;
+        font-weight: 700;
+
+        &.is-positive {
+            color: #00e58a;
+        }
+
+        &.is-negative {
+            color: #ff4165;
+        }
+    }
+}
+
+/* Right rail cards */
+
+.bl-card {
+    padding: 12px;
+    background: #142036;
+    border: 1px solid #2a3d5c;
+    border-radius: 14px;
+
+    &__title {
+        margin: 0 0 8px;
+        color: #f4f7ff;
+        font-size: 13px;
+        font-weight: 700;
+        letter-spacing: 0.2px;
+    }
+
+    &__row {
+        display: flex;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 4px 0;
+        font-size: 12.5px;
+
+        span {
+            color: #aabbd2;
+        }
+
+        strong {
+            color: #f4f7ff;
+            font-weight: 600;
+            overflow-wrap: anywhere;
+
+            &.is-positive {
+                color: #00e58a;
+            }
+
+            &.is-negative {
+                color: #ff4165;
+            }
+        }
+    }
+
+    &__empty {
+        margin: 0;
+        color: #7c8db0;
+        font-size: 12px;
+    }
+}
+
+/* Alerts */
+
+.bl-alerts-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+}
+
+.bl-chip-row {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.bl-chip {
+    height: 34px;
+    padding: 0 12px;
+    background: #111b2d;
+    border: 1px solid #344765;
+    border-radius: 17px;
+    color: #aabbd2;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 1px;
+    }
+
+    &--active {
+        background: #10386c;
+        border-color: #13dfff;
+        color: #f4f7ff;
+    }
+}
+
+.bl-event-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    &--compact .bl-event {
+        padding: 6px 8px;
+    }
+}
+
+.bl-event {
+    display: grid;
+    grid-template-columns: 62px 1fr;
+    gap: 2px 10px;
+    padding: 8px 10px;
+    background: #111b2d;
+    border: 1px solid #2a3d5c;
+    border-radius: 10px;
+    font-size: 12.5px;
+
+    &__time {
+        grid-row: span 2;
+        color: #7c8db0;
+        font-variant-numeric: tabular-nums;
+    }
+
+    &__title {
+        font-weight: 700;
+        color: #f4f7ff;
+    }
+
+    &__detail {
+        color: #aabbd2;
+        overflow-wrap: anywhere;
+    }
+
+    &--win {
+        border-color: rgba(0, 229, 138, 0.45);
+
+        .bl-event__title {
+            color: #00e58a;
+        }
+
+        .bl-event__detail {
+            color: #00e58a;
+            font-weight: 700;
+        }
+    }
+
+    &--loss {
+        border-color: rgba(255, 65, 101, 0.45);
+
+        .bl-event__title {
+            color: #ff4165;
+        }
+
+        .bl-event__detail {
+            color: #ff4165;
+            font-weight: 700;
+        }
+    }
+
+    /* MASTER INTEGRATION §2 — break-even settlements are NEUTRAL: neither
+       the win (green) nor the loss (red) treatment may claim them. */
+    &--neutral {
+        .bl-event__title {
+            color: #aabbd2;
+        }
+
+        .bl-event__detail {
+            color: #aabbd2;
+            font-weight: 600;
+        }
+    }
+
+    &--error {
+        border-color: rgba(255, 65, 101, 0.45);
+
+        .bl-event__title {
+            color: #ff4165;
+        }
+    }
+
+    &--warning {
+        border-color: rgba(255, 200, 97, 0.4);
+
+        .bl-event__title {
+            color: #ffc861;
+        }
+    }
+}
+
+/* Small screens: NO viewport takeover. Correction 4 — the expanded panel is
+   a compact FLOATING window on phones too: the user's chosen geometry is
+   respected, resizing handles stay available (touch), and Maximize happens
+   ONLY through the user's explicit control. Only non-geometry refinements
+   (radii, header height, paddings) adapt here. */
+
+@media (max-width: 759px) {
+    .bl-panel {
+        border-radius: 18px;
+    }
+
+    /* Touch-appropriate hit areas for the same resize controls. */
+
+    .bl-resize-handle {
+        &--right {
+            width: 16px;
+            right: -8px;
+        }
+
+        &--bottom {
+            height: 16px;
+            bottom: -8px;
+        }
+
+        &--corner {
+            width: 30px;
+            height: 30px;
+            right: -10px;
+            bottom: -10px;
+
+            /* Touch: a slightly larger diagonal glyph inside the SAME larger
+               hit area — remains visible and recognizable on phones. */
+            &::before {
+                right: 12px;
+                bottom: 12px;
+                width: 13px;
+                height: 13px;
+            }
+        }
+    }
+
+    .bl-panel__header {
+        height: 58px;
+    }
+
+    .bl-panel__main {
+        padding: 12px;
+    }
+}
+
+/* Maximized mode fits the usable viewport INCLUDING device safe areas and
+   cutouts (correction 4 §6.5). The overlay's inline maximized geometry is the
+   same margin-box; this rule refines it with env(safe-area-inset-*) so the
+   panel never sits under a notch or gesture bar. Restore (user action)
+   removes the class and returns the saved normal geometry. */
+
+.bl-expanded--max {
+    left: calc(12px + env(safe-area-inset-left, 0px)) !important;
+    top: calc(12px + env(safe-area-inset-top, 0px)) !important;
+    width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)) !important;
+    height: calc(100vh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+    height: calc(100dvh - 24px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+}
+
+/* Menu row switch (below Color Modes & Themes) */
+
+.bl-menu-switch {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    width: 36px;
+    height: 20px;
+    padding: 2px;
+    background: #344765;
+    border-radius: 10px;
+    transition: background 0.16s ease-out;
+    vertical-align: middle;
+
+    &__thumb {
+        width: 16px;
+        height: 16px;
+        background: #f4f7ff;
+        border-radius: 50%;
+        transition: transform 0.16s ease-out;
+    }
+
+    &--on {
+        background: #06ce78;
+
+        .bl-menu-switch__thumb {
+            transform: translateX(16px);
+        }
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bl-menu-switch,
+    .bl-menu-switch__thumb {
+        transition: none !important;
+    }
+}
+
+/* ── Stats drawer-parity subviews (Improvement A) ── */
+
+.bl-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.bl-section__title {
+    margin: 0;
+    color: #f4f7ff;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.2px;
+}
+
+/* Toolbar stays FIXED above the scrolling subview body — scrolling can never
+   hide the persistent execution control (correction 5). */
+
+.bl-stats-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+
+    /* Narrow floating layouts (320–390 px): the section chips wrap and the
+       execution control NEVER leaves the toolbar (correction 5 §6.2). */
+    flex-wrap: wrap;
+
+    .bl-chip-row {
+        flex-wrap: wrap;
+    }
+}
+
+.bl-stats-body {
+    min-height: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-right: 2px;
+}
+
+/* Transactions subview */
+
+.bl-transactions {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.bl-transactions__head {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    padding: 0 10px;
+    color: #aabbd2;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+}
+
+.bl-transactions__list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.bl-transaction {
+    display: grid;
+    grid-template-columns: minmax(0, 1.6fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    padding: 9px 10px;
+    background: #142036;
+    border: 1px solid #2a3d5c;
+    border-radius: 10px;
+    font-size: 12px;
+
+    &--win .bl-transaction__pl {
+        color: #06ce78;
+    }
+
+    &--loss .bl-transaction__pl {
+        color: #ff4165;
+    }
+
+    /* MASTER INTEGRATION §2 — break-even settlements are NEUTRAL (the
+       default text color; never green, never red). */
+    &--neutral .bl-transaction__pl {
+        color: #aabbd2;
+        font-weight: 600;
+    }
+
+    &--open {
+        border-color: rgba(19, 223, 255, 0.45);
+    }
+}
+
+.bl-transaction__type {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+}
+
+.bl-transaction__name {
+    color: #f4f7ff;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bl-transaction__meta {
+    color: #7d8fa8;
+    font-size: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bl-transaction__spots {
+    color: #aabbd2;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bl-transaction__stake,
+.bl-transaction__pl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: right;
+}
+
+.bl-transaction__pending {
+    color: #13dfff;
+    font-weight: 600;
+}
+
+/* Journal subview reuses .bl-event-list rows. */
+
+.bl-journal {
+    min-width: 0;
+}
+
+/* Settings — audio sections */
+
+.bl-switch-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+}
+
+.bl-switch {
+    position: relative;
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    width: 40px;
+    height: 22px;
+    padding: 2px;
+    background: #344765;
+    border: none;
+    border-radius: 11px;
+    cursor: pointer;
+    transition: background 0.16s ease-out;
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: 2px;
+    }
+
+    &__thumb {
+        width: 18px;
+        height: 18px;
+        background: #f4f7ff;
+        border-radius: 50%;
+        transition: transform 0.16s ease-out;
+    }
+
+    &--on {
+        background: #06ce78;
+
+        .bl-switch__thumb {
+            transform: translateX(18px);
+        }
+    }
+}
+
+/* Grouped market selector (Improvement C): optgroups inherit the existing
+   select styling; group headers read slightly dimmer, like the drawer's
+   group titles. */
+
+.bl-field__input--select optgroup {
+    color: #aabbd2;
+    font-weight: 600;
+    font-style: normal;
+}
+
+.bl-field__input--select optgroup option {
+    color: #f4f7ff;
+    font-weight: 400;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .bl-switch,
+    .bl-switch__thumb {
+        transition: none !important;
+    }
+}
+
+/* ─── MASTER PRECISION AUDIT §5 — contract resale row affordances ─── */
+
+.bl-transaction__sell {
+    display: inline-flex;
+    margin-top: 4px;
+    min-width: 0;
+}
+
+.bl-transaction__no-sell {
+    color: #7c8db0;
+    font-size: 10px;
+    white-space: nowrap;
+}
+
+/* ─── ADDENDUM — adaptive compact layout (panel-width states) ───
+   The floating panel is resizable to very small sizes on ANY viewport, so
+   the breakpoints are the PANEL's own width (bl-panel--narrow < 500px,
+   bl-panel--tiny < 330px), not the window's. Pure presentation: resizing
+   and navigating never touches trades, configuration, statistics or
+   alerts (zero regression). */
+
+.bl-panel--narrow {
+    /* The tabs NEVER wrap (base rule) — at this tier they only compact.
+       The strip overflows and scrolls horizontally, identical to the app
+       header navigation, so a resize can never push the section body
+       (histogram charts included) downward. */
+    .bl-panel__tabs {
+        gap: 2px;
+        padding: 4px 8px 0;
+    }
+
+    .bl-panel__tab {
+        padding: 8px 10px;
+        font-size: 12.5px;
+        gap: 5px;
+        min-width: 0;
+    }
+
+    .bl-panel__main {
+        padding: 10px 12px;
+    }
+
+    /* Single-column fields regardless of the viewport media query — the
+       panel's width is what matters here. */
+    .bl-grid--two {
+        grid-template-columns: 1fr;
+    }
+
+    .bl-stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+
+    .bl-direction-btn {
+        min-width: 72px;
+        height: 38px;
+        padding: 0 12px;
+        font-size: 13px;
+    }
+
+    .bl-digit-btn {
+        width: 34px;
+        height: 34px;
+        font-size: 14px;
+    }
+
+    .bl-duration-row .bl-field {
+        width: 72px;
+    }
+
+    .bl-transaction,
+    .bl-transactions__head {
+        gap: 6px;
+        grid-template-columns: minmax(0, 1.7fr) minmax(0, 1.1fr) minmax(0, 0.9fr) minmax(0, 0.9fr);
+    }
+
+    .bl-panel__rail {
+        display: none !important;
+    }
+}
+
+.bl-panel--tiny {
+    .bl-panel__header {
+        min-height: 46px;
+        padding: 4px 8px;
+        gap: 6px;
+    }
+
+    .bl-panel__title {
+        font-size: 12px;
+    }
+
+    .bl-panel__status {
+        font-size: 9.5px;
+    }
+
+    .bl-panel__control {
+        width: 26px;
+        height: 26px;
+    }
+
+    /* Icon-only tabs: the label is visually hidden but still announced to
+       screen readers — every section (Trade Settings, Stats, Alerts) stays
+       reachable and labeled at the smallest usable width. */
+    .bl-panel__tabs {
+        flex-wrap: nowrap;
+        padding: 3px 6px 0;
+    }
+
+    .bl-panel__tab {
+        flex: 1 1 0;
+        justify-content: center;
+        padding: 8px 0;
+        gap: 0;
+        min-width: 0;
+    }
+
+    .bl-panel__tab-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+        border: 0;
+    }
+
+    .bl-panel__main {
+        padding: 8px 10px;
+    }
+
+    /* Transactions collapse to a stacked card: identity row, then the
+       numbers row — readable at ~240px without horizontal clipping. */
+    .bl-transactions__head {
+        display: none;
+    }
+
+    .bl-transaction {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            'type   stake'
+            'spots  pl';
+        row-gap: 4px;
+    }
+
+    .bl-transaction__type {
+        grid-area: type;
+    }
+
+    .bl-transaction__spots {
+        grid-area: spots;
+    }
+
+    .bl-transaction__stake {
+        grid-area: stake;
+    }
+
+    .bl-transaction__pl {
+        grid-area: pl;
+    }
+
+    .bl-duration-row {
+        flex-direction: column;
+
+        .bl-field {
+            width: 100%;
+        }
+    }
+
+    .bl-stats-grid {
+        gap: 6px;
+    }
+
+    .bl-stat-card {
+        padding: 8px;
+    }
+
+    .bl-event {
+        grid-template-columns: 48px minmax(0, 1fr);
+    }
+
+    .bl-actions {
+        flex-wrap: wrap;
+    }
+
+    .bl-btn--small {
+        padding: 6px 10px;
+        font-size: 11px;
+    }
+}
+
+/* ─── MOBILE RESIZING ADDENDUM — fully adaptive interface at EVERY size ───
+   The panel now shrinks continuously in both axes (no configured minimum).
+   These tiers compact the interface progressively instead of blocking the
+   gesture: classes are inclusive (micro ⊃ tiny ⊃ narrow; mini ⊃ short) so
+   the compaction is cumulative, and ALL of them keep internal scrolling,
+   the navigation and the resize handle reachable. Pure presentation —
+   resizing never touches trades, configuration, statistics, alerts or the
+   user's chosen geometry. */
+
+/* Compact section navigation (micro width tier): the conventional tab row is
+   replaced by ONE always-visible entry point; its floating menu carries the
+   four sections AND the window actions (whose header buttons collapse at
+   this size), so nothing becomes unreachable even at the functional floor. */
+
+.bl-panel__sectionnav {
+    position: relative;
+    z-index: 6;
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    background: #101a2b;
+    border-bottom: 1px solid #2a3d5c;
+}
+
+.bl-panel__sectionnav-toggle {
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    min-height: 34px;
+    padding: 4px 10px;
+    background: transparent;
+    border: none;
+    color: #aabbd2;
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+
+    svg {
+        width: 16px;
+        height: 16px;
+        flex-shrink: 0;
+    }
+
+    &:hover {
+        color: #f4f7ff;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: -2px;
+    }
+}
+
+.bl-panel__sectionnav-current {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bl-section-menu {
+    position: absolute;
+    top: 100%;
+    left: 6px;
+    right: 6px;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    max-height: 240px;
+    padding: 6px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: #142036;
+    border: 1px solid rgba(70, 122, 255, 0.55);
+    border-radius: 12px;
+    box-shadow: 0 14px 34px rgba(3, 10, 24, 0.6);
+}
+
+.bl-section-menu__item {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    min-height: 34px;
+    padding: 6px 8px;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    color: #aabbd2;
+    cursor: pointer;
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+
+    .bl-panel__tab-icon {
+        width: 14px;
+        height: 14px;
+        flex-shrink: 0;
+    }
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.06);
+        color: #f4f7ff;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #13dfff;
+        outline-offset: -2px;
+    }
+
+    &--active {
+        background: #10386c;
+        color: #f4f7ff;
+    }
+
+    &--action {
+        font-weight: 500;
+    }
+}
+
+.bl-section-menu__label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bl-section-menu__divider {
+    height: 1px;
+    margin: 4px 2px;
+    background: #2a3d5c;
+}
+
+/* Width tier: micro (< 220 px). Nonessential visuals collapse; the compact
+   menu above carries navigation + window actions. Content reflows to the
+   narrow column layouts and everything scrolls internally. */
+
+.bl-panel--micro {
+    .bl-panel__mascot,
+    .bl-panel__title-wrap,
+    .bl-panel__control:not(.bl-panel__control--close) {
+        display: none;
+    }
+
+    .bl-panel__header {
+        height: 38px;
+        min-height: 38px;
+        padding: 2px 6px;
+        gap: 4px;
+    }
+
+    .bl-panel__control {
+        width: 26px;
+        height: 26px;
+
+        svg {
+            width: 15px;
+            height: 15px;
+        }
+    }
+
+    .bl-panel__main {
+        padding: 6px 8px;
+    }
+
+    .bl-panel__sectionnav-toggle {
+        min-height: 30px;
+        padding: 3px 8px;
+        font-size: 11.5px;
+    }
+
+    .bl-field__input {
+        height: 36px;
+        padding: 0 8px;
+        font-size: 13px;
+    }
+
+    .bl-duration-row {
+        flex-direction: column;
+
+        .bl-field {
+            width: 100%;
+        }
+    }
+
+    .bl-direction-btn {
+        min-width: 64px;
+        height: 34px;
+        padding: 0 8px;
+        font-size: 12px;
+    }
+
+    .bl-digit-btn {
+        width: 30px;
+        height: 30px;
+        font-size: 13px;
+    }
+
+    .bl-btn {
+        min-height: 36px;
+        padding: 0 12px;
+        font-size: 13px;
+    }
+
+    .bl-btn--small {
+        min-height: 28px;
+        padding: 4px 8px;
+        font-size: 10.5px;
+    }
+
+    .bl-chip {
+        height: 30px;
+        padding: 0 8px;
+    }
+
+    .bl-stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: 6px;
+    }
+
+    .bl-stat-card {
+        padding: 8px;
+    }
+
+    .bl-transactions__head {
+        display: none;
+    }
+
+    .bl-transaction {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+            'type   stake'
+            'spots  pl';
+        row-gap: 4px;
+        padding: 7px 8px;
+    }
+
+    .bl-transaction__type {
+        grid-area: type;
+    }
+
+    .bl-transaction__spots {
+        grid-area: spots;
+    }
+
+    .bl-transaction__stake {
+        grid-area: stake;
+    }
+
+    .bl-transaction__pl {
+        grid-area: pl;
+    }
+
+    .bl-event {
+        grid-template-columns: 44px minmax(0, 1fr);
+        font-size: 11.5px;
+    }
+
+    .bl-actions {
+        flex-wrap: wrap;
+    }
+}
+
+/* Height tiers: short (< 340 px) and mini (< 220 px). Vertical space is
+   compacted progressively — the body keeps scrolling internally, the
+   navigation stays reachable, and the resize handle stays clear. */
+
+.bl-panel--short {
+    .bl-panel__header {
+        height: 50px;
+    }
+
+    .bl-panel__mascot {
+        width: 36px;
+        height: 36px;
+    }
+
+    .bl-panel__title {
+        font-size: 14px;
+    }
+
+    .bl-panel__control {
+        width: 32px;
+        height: 32px;
+    }
+
+    .bl-panel__tab {
+        min-height: 38px;
+        padding: 6px 10px;
+    }
+
+    .bl-panel__main {
+        padding: 10px 12px;
+    }
+
+    .bl-card {
+        padding: 9px;
+    }
+
+    .bl-tab-body {
+        gap: 8px;
+    }
+}
+
+.bl-panel--mini {
+    .bl-panel__header {
+        height: 36px;
+        min-height: 36px;
+        padding: 2px 6px;
+        gap: 4px;
+    }
+
+    .bl-panel__mascot {
+        width: 26px;
+        height: 26px;
+    }
+
+    /* The title strip is nonessential at this height; the window controls
+       and navigation carry everything the user needs. */
+    .bl-panel__title-wrap {
+        display: none;
+    }
+
+    .bl-panel__control {
+        width: 26px;
+        height: 26px;
+
+        svg {
+            width: 15px;
+            height: 15px;
+        }
+    }
+
+    .bl-panel__tab {
+        min-height: 30px;
+        padding: 4px 8px;
+        gap: 4px;
+        font-size: 12px;
+    }
+
+    .bl-panel__tab-icon {
+        width: 13px;
+        height: 13px;
+    }
+
+    .bl-panel__sectionnav-toggle {
+        min-height: 28px;
+        padding: 2px 8px;
+        font-size: 11px;
+    }
+
+    .bl-panel__main {
+        padding: 6px 8px;
+    }
+
+    .bl-tab-body,
+    .bl-grid {
+        gap: 6px;
+    }
+
+    .bl-field {
+        gap: 2px;
+    }
+
+    .bl-field__input {
+        height: 34px;
+    }
+
+    .bl-btn {
+        min-height: 36px;
+    }
+
+    .bl-card {
+        padding: 8px;
+    }
+
+    .bl-card__title {
+        margin-bottom: 4px;
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Histograms section (MASTER INTEGRATION §5)
+   The Trading Lab's own histogram cards render inside this container
+   UNMODIFIED — the card internals keep their `dtl__histogram-*`
+   styling. Only the Bubble Lab container is styled here: it must fit
+   the floating window at ANY size (§7) without forcing maximization,
+   blocking the resize handle or hiding the navigation — the section
+   scrolls inside .bl-panel__main like every other section.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.bl-histograms {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* EXECUTION FOOTER — Start/Stop BELOW the histograms (the user's explicit
+   placement: never above the charts). Hosts the SAME persistent control
+   the Stats toolbar uses; centered under the cards so it reads as part of
+   the section. Scrolls with the content — the charts are never covered,
+   never pushed aside. */
+.bl-histograms-exec {
+    min-width: 0;
+    display: flex;
+    justify-content: center;
+    margin-top: 10px;
+}
+
+.bl-histograms__unavailable {
+    background: #111b2d;
+    border: 1px solid #2a3d5c;
+    border-radius: 10px;
+    padding: 12px;
+
+    .bl-card__title {
+        margin-bottom: 6px;
+    }
+
+    .bl-card__empty {
+        margin: 0;
+    }
+}
+
+/* The reused Trading Lab cards are block elements sized by their own
+   layout; inside Bubble Lab they fill the available width, their
+   histogram rows wrap naturally, and long labels ellipsize instead of
+   stretching the floating window. */
+.bl-histograms .dtl__collapsible-card,
+.bl-histograms .dtl__histogram-dual {
+    max-width: 100%;
+}
+
+.bl-histograms .dtl__histogram-bar {
+    min-width: 0;
+}
+
+/* Compact tiers (inclusive: micro ⊃ tiny ⊃ narrow) — the same
+   progressive-compaction policy as the other sections. Values are
+   never distorted: only spacing and typography adapt. */
+.bl-panel--narrow .bl-histograms {
+    gap: 8px;
+}
+
+.bl-panel--tiny .bl-histograms {
+    gap: 6px;
+}
+
+.bl-panel--tiny .bl-histograms__unavailable {
+    padding: 8px;
+}
+
+.bl-panel--micro .bl-histograms__unavailable {
+    padding: 6px;
+}
+
+.bl-panel--short .bl-histograms .dtl__histogram-chart {
+    /* Vertical compaction: the chart area yields height first; calculated
+       percentages and labels are untouched. */
+    min-height: 110px;
+}
+
+.bl-panel--mini .bl-histograms .dtl__histogram-chart {
+    min-height: 90px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   Digit Helper section (navigation addendum — immediately AFTER
+   Histograms). A dedicated Live Digit Distribution view for digits
+   0–9 with the section's own market + ticks controls. Presentation
+   only: scoped bl- classes, the panel's own palette, no application
+   tokens touched. Circle colors are keyed to RANK so every circle
+   is instantly tellable apart — rank 1 (most appearing) GREEN,
+   rank 2 BLUE, rank 10 (least appearing) RED, every rank between
+   its own maximally-distinct hue; the Advanced O/U Pro functional
+   highlighting keeps its MEANING — the rank chip preserves the rank
+   ordering, the coral pointer/ring preserves the latest-tick
+   emphasis. Colors describe, they never predict.
+   ═══════════════════════════════════════════════════════════════════ */
+
+.bl-digit-helper {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.bl-digit-helper__head {
+    padding-bottom: 8px;
+    border-bottom: 1px solid #2a3d5c;
+}
+
+.bl-digit-helper__unavailable {
+    background: #111b2d;
+    border: 1px solid #2a3d5c;
+    border-radius: 10px;
+    padding: 12px;
+
+    .bl-card__empty {
+        margin: 0;
+    }
+}
+
+.bl-digit-helper__panel {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* The section's own analysis controls — market selector + ticks window,
+   rendered in every section state (they are the way out of an unsupported
+   market and the way to any other analysis window). The market select
+   reuses the panel's own field chrome (the Trade tab's select classes);
+   the ticks input is the Trading Lab's "Ticks to Analyse" editing
+   convention (1–20,000, resynced on blur). */
+.bl-digit-helper__meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 8px 12px;
+}
+
+.bl-digit-helper__control {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+
+    &--market {
+        flex: 1 1 220px;
+    }
+
+    &--ticks {
+        flex: 0 0 auto;
+        width: 132px;
+    }
+}
+
+.bl-digit-helper__control-label {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: rgb(255 255 255 / 50%);
+}
+
+.bl-digit-helper__market-select,
+.bl-digit-helper__ticks-input {
+    height: 34px;
+    padding: 0 10px;
+    font-size: 12.5px;
+}
+
+.bl-digit-helper__market-select {
+    flex: 1;
+    min-width: 0;
+
+    // Room for the select chrome's chevron (right 8px) without the
+    // option text running under it.
+    padding-right: 28px;
+    background-position: right 8px center;
+}
+
+.bl-digit-helper__ticks-input {
+    width: 100%;
+    font-variant-numeric: tabular-nums;
+}
+
+.bl-digit-helper__sample {
+    font-size: 11px;
+    font-weight: 600;
+    color: rgb(255 255 255 / 50%);
+}
+
+/* The ten circles — a 5 × 2 arrangement (digits 0–4 above 5–9, the same
+   reading order the reference workspaces render). Every circle shrinks
+   fluidly with the panel width (aspect-ratio + minmax) — the grid never
+   overflows, never scrolls horizontally, never clips. */
+.bl-digit-helper__grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 10px 8px;
+    width: 100%;
+}
+
+.bl-digit-helper__cell {
+    position: relative;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+
+    /* Reserved crown zone — the latest-tick pointer floats here without
+       ever shifting the circles (layout is identical on every cell). */
+    padding-top: 12px;
+}
+
+.bl-digit-helper__pointer {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    width: 0;
+    height: 0;
+    border-left: 7px solid transparent;
+    border-right: 7px solid transparent;
+    border-top: 9px solid #ff444f;
+    transform: translateX(-50%);
+    animation: bl-digit-pointer-bounce 0.6s ease-in-out infinite alternate;
+}
+
+@keyframes bl-digit-pointer-bounce {
+    0% {
+        transform: translateX(-50%) translateY(0);
+        opacity: 1;
+    }
+
+    100% {
+        transform: translateX(-50%) translateY(3px);
+        opacity: 0.7;
+    }
+}
+
+/* Reduced motion: the panel's own policy — the pointer stays in place. */
+.bl-panel--reduced .bl-digit-helper__pointer {
+    animation: none;
+}
+
+.bl-digit-helper__rank {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1;
+    color: rgb(255 255 255 / 40%);
+    font-variant-numeric: tabular-nums;
+
+    &--top {
+        color: rgb(255 255 255 / 85%);
+    }
+}
+
+.bl-digit-helper__circle {
+    width: min(100%, 6.6rem);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    border: 2px solid var(--dh-hue);
+    background:
+        radial-gradient(circle at 50% 28%, rgb(255 255 255 / 6%), transparent 55%),
+        var(--dh-tint);
+    box-shadow: 0 2px 12px var(--dh-tint);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease;
+    min-width: 0;
+}
+
+/* TEN RANK-KEYED COLORS — every circle instantly tellable apart. The
+   ordering the user specified: rank 1 (the MOST appearing digit) is
+   GREEN, rank 2 is BLUE, rank 10 (the LEAST appearing) is RED, and
+   every rank between carries its own maximally-distinct hue — the ten
+   colors are separated across hue AND lightness (green, blue, orange,
+   yellow, violet, cyan, hot pink, silver, bronze, red) so no two can
+   be confused, on this panel or any screen. Each color ships as a
+   pair: the solid border color and its translucent tint (fill + glow).
+   Colors follow the ranking as it re-sorts live — they describe the
+   distribution's order, they never predict. */
+.bl-digit-helper__circle--rank-1 {
+    --dh-hue: #00c853;
+    --dh-tint: rgb(0 200 83 / 13%);
+}
+
+.bl-digit-helper__circle--rank-2 {
+    --dh-hue: #2979ff;
+    --dh-tint: rgb(41 121 255 / 14%);
+}
+
+.bl-digit-helper__circle--rank-3 {
+    --dh-hue: #ff9100;
+    --dh-tint: rgb(255 145 0 / 13%);
+}
+
+.bl-digit-helper__circle--rank-4 {
+    --dh-hue: #ffe500;
+    --dh-tint: rgb(255 229 0 / 12%);
+}
+
+.bl-digit-helper__circle--rank-5 {
+    --dh-hue: #9d5cff;
+    --dh-tint: rgb(157 92 255 / 13%);
+}
+
+.bl-digit-helper__circle--rank-6 {
+    --dh-hue: #00e5ff;
+    --dh-tint: rgb(0 229 255 / 13%);
+}
+
+.bl-digit-helper__circle--rank-7 {
+    --dh-hue: #ff4fd8;
+    --dh-tint: rgb(255 79 216 / 12%);
+}
+
+.bl-digit-helper__circle--rank-8 {
+    --dh-hue: #e3ecf5;
+    --dh-tint: rgb(227 236 245 / 10%);
+}
+
+.bl-digit-helper__circle--rank-9 {
+    --dh-hue: #d9a05b;
+    --dh-tint: rgb(217 160 91 / 12%);
+}
+
+.bl-digit-helper__circle--rank-10 {
+    --dh-hue: #ff444f;
+    --dh-tint: rgb(255 68 79 / 12%);
+}
+
+/* Latest-tick emphasis — the ADVANCED O/U PRO semantics preserved: the
+   coral border + soft ring the reference's own --latest treatment
+   applies, over the digit's identity (border wins, identity stays in
+   the fill). */
+.bl-digit-helper__circle--latest {
+    border-color: #ff444f;
+    box-shadow:
+        0 0 0 3px rgb(255 68 79 / 16%),
+        0 2px 14px rgb(255 68 79 / 22%);
+}
+
+.bl-digit-helper__digit {
+    font-size: 1.5rem;
+    font-weight: 700;
+    line-height: 1;
+    color: rgb(255 255 255 / 92%);
+    font-variant-numeric: tabular-nums;
+}
+
+.bl-digit-helper__percent {
+    font-size: 0.85rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--dh-hue);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Compact tiers (inclusive: micro ⊃ tiny ⊃ narrow) — the same
+   progressive-compaction policy as the other sections. Values are
+   never distorted: only spacing and typography adapt, and the fluid
+   circle sizing keeps every digit reachable without scrolling. */
+.bl-panel--narrow .bl-digit-helper {
+    gap: 8px;
+}
+
+.bl-panel--narrow .bl-digit-helper__grid {
+    gap: 8px 6px;
+}
+
+.bl-panel--tiny .bl-digit-helper {
+    gap: 6px;
+}
+
+.bl-panel--tiny .bl-digit-helper__grid {
+    gap: 6px 4px;
+}
+
+.bl-panel--tiny .bl-digit-helper__digit {
+    font-size: 1.2rem;
+}
+
+.bl-panel--tiny .bl-digit-helper__percent {
+    font-size: 0.72rem;
+}
+
+.bl-panel--tiny .bl-digit-helper__rank,
+.bl-panel--tiny .bl-digit-helper__sample,
+.bl-panel--tiny .bl-digit-helper__control-label {
+    font-size: 9.5px;
+}
+
+.bl-panel--tiny .bl-digit-helper__market-select,
+.bl-panel--tiny .bl-digit-helper__ticks-input {
+    height: 30px;
+    font-size: 11.5px;
+}
+
+.bl-panel--micro .bl-digit-helper__digit {
+    font-size: 1rem;
+}
+
+.bl-panel--micro .bl-digit-helper__percent {
+    font-size: 0.62rem;
+}
+
+.bl-panel--micro .bl-digit-helper__rank,
+.bl-panel--micro .bl-digit-helper__sample,
+.bl-panel--micro .bl-digit-helper__control-label {
+    font-size: 8.5px;
+}
+
+/* Height compaction: the circles yield vertical space first; the digit,
+   percentage and rank values are untouched. */
+.bl-panel--short .bl-digit-helper__circle {
+    width: min(100%, 5.4rem);
+}
+
+.bl-panel--mini .bl-digit-helper__circle {
+    width: min(100%, 4.6rem);
+}

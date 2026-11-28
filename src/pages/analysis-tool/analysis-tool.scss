@@ -1,0 +1,82 @@
+@use 'components/shared/styles/mixins' as *;
+
+.analysis-tool {
+    height: 100%;
+    overflow-y: auto;
+    padding: 1.6rem;
+    background-color: var(--general-main-1);
+    background-image: url("data:image/svg+xml,%3Csvg width='100' height='100' viewBox='0 0 100 100' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.05'/%3E%3C/svg%3E");
+    width: 100%;
+    scrollbar-width: none; /* Firefox */
+    -ms-overflow-style: none; /* IE/Edge */
+
+    &::-webkit-scrollbar {
+        display: none; /* Chrome/Safari */
+    }
+
+    @include mobile-or-tablet-screen {
+        padding-bottom: 8rem;
+    }
+
+    &__header {
+        margin-bottom: 2.4rem;
+        width: 100%;
+    }
+
+    &__tabs {
+        display: flex;
+        justify-content: center;
+        border-bottom: 1px solid var(--border-disabled);
+        margin-bottom: 2.4rem;
+        overflow-x: auto;
+        scrollbar-width: none;
+        /* Firefox */
+        -ms-overflow-style: none;
+        /* IE/Edge */
+        width: 100%;
+
+        &::-webkit-scrollbar {
+            display: none;
+            /* Chrome/Safari */
+        }
+    }
+
+    &__tab {
+        flex: 0 0 auto;
+        padding: 1.2rem 0.8rem;
+        cursor: pointer;
+        color: var(--text-less-prominent);
+        font-weight: bold;
+        white-space: nowrap;
+        border-bottom: 2px solid transparent;
+        transition: all 0.2s ease;
+        text-align: center;
+
+        &:hover {
+            color: var(--text-prominent);
+        }
+
+        &--active {
+            color: var(--text-prominent);
+            border-bottom-color: var(--brand-red-coral);
+        }
+    }
+
+    &__content {
+        width: 100%;
+        margin: 0 auto;
+    }
+}
+
+/* Mobile Responsiveness */
+@media (max-width: 768px) {
+    .analysis-tool {
+        padding: 1.2rem 1.2rem 8rem;
+
+        &__tabs {
+            gap: 0.5rem;
+            justify-content: flex-start;
+            padding-left: 0.4rem;
+        }
+    }
+}

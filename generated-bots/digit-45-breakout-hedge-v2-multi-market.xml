@@ -1,0 +1,174 @@
+﻿<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable type="" id="hedge_breakout_ready_var" islocal="false" iscloud="false">hedge_breakout_ready</variable>
+  <variable type="" id="mm_base_stake" islocal="false" iscloud="false">MM: Base Stake</variable><variable type="" id="mm_current_stake" islocal="false" iscloud="false">MM: Current Stake</variable><variable type="" id="mm_martingale_factor" islocal="false" iscloud="false">MM: Martingale Factor</variable><variable type="" id="mm_take_profit" islocal="false" iscloud="false">MM: Take Profit</variable><variable type="" id="mm_stop_loss" islocal="false" iscloud="false">MM: Stop Loss</variable><variable type="" id="mm_session_pl" islocal="false" iscloud="false">MM: Session P/L</variable></variables>
+  <block type="trade_definition" id="trade_definition_main" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_main" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_digits" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_both" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION"><block type="variables_set" id="set_3"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field><value name="VALUE"><shadow type="math_number" id="default_mm_base_stake"><field name="NUM">0.35</field></shadow></value><next><block type="variables_set" id="set_5"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field><value name="VALUE"><block type="variables_get" id="get_4"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field></block></value><next><block type="variables_set" id="set_8"><field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field><value name="VALUE"><shadow type="math_number" id="default_mm_martingale_factor"><field name="NUM">2</field></shadow></value><next><block type="variables_set" id="set_11"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field><value name="VALUE"><shadow type="math_number" id="default_mm_take_profit"><field name="NUM">10</field></shadow></value><next><block type="variables_set" id="set_14"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field><value name="VALUE"><shadow type="math_number" id="default_mm_stop_loss"><field name="NUM">10</field></shadow></value><next><block type="variables_set" id="set_16"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field><value name="VALUE"><shadow type="math_number" id="num_15"><field name="NUM">0</field></shadow></value></block></next></block></next></block></next></block></next></block></next></block></statement><statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_digits">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION" strategy_value="duration">
+          <shadow type="math_number_positive" id="duration_one_tick">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <shadow type="math_number_positive" id="amount_one_usd">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <value name="PREDICTION">
+          <shadow type="math_number" id="prediction_five">
+            <field name="NUM">5</field>
+          </shadow>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_main" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="sell_when_available">
+        <value name="IF0">
+          <block type="check_sell" id="check_sell_available"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_main" x="760" y="260">
+    
+  <statement name="AFTERPURCHASE_STACK"><block type="controls_if" id="if_60"><value name="IF0"><block type="hedge_completed" id="hc_59"></block></value><statement name="DO0"><block type="variables_set" id="set_21"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field><value name="VALUE"><block type="math_arithmetic" id="math_20"><field name="OP">ADD</field><value name="A"><block type="variables_get" id="get_18"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="hedge_profit_loss" id="hedgepl_19"></block></value></block></value><next><block type="controls_if" id="if_25"><value name="IF0"><block type="hedge_result_is" id="hr_22"><field name="HEDGE_RESULT">win</field></block></value><statement name="DO0"><block type="variables_set" id="set_24"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field><value name="VALUE"><block type="variables_get" id="get_23"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field></block></value></block></statement><next><block type="controls_if" id="if_31"><value name="IF0"><block type="hedge_result_is" id="hr_26"><field name="HEDGE_RESULT">loss</field></block></value><statement name="DO0"><block type="variables_set" id="set_30"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field><value name="VALUE"><block type="math_arithmetic" id="math_29"><field name="OP">MULTIPLY</field><value name="A"><block type="variables_get" id="get_27"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value><value name="B"><block type="variables_get" id="get_28"><field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field></block></value></block></value></block></statement><next><block type="controls_if" id="if_37"><value name="IF0"><block type="logic_compare" id="cmp_34"><field name="OP">GTE</field><value name="A"><block type="variables_get" id="get_32"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="variables_get" id="get_33"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field></block></value></block></value><statement name="DO0"><block type="notify" id="notify_35"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_36"><field name="TEXT">Take profit reached. Bot stopped.</field></shadow></value></block></statement><next><block type="controls_if" id="if_45"><value name="IF0"><block type="logic_compare" id="cmp_42"><field name="OP">LTE</field><value name="A"><block type="variables_get" id="get_38"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="math_arithmetic" id="math_41"><field name="OP">MINUS</field><value name="A"><shadow type="math_number" id="num_39"><field name="NUM">0</field></shadow></value><value name="B"><block type="variables_get" id="get_40"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field></block></value></block></value></block></value><statement name="DO0"><block type="notify" id="notify_43"><field name="NOTIFICATION_TYPE">error</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_44"><field name="TEXT">Stop loss reached. Bot stopped.</field></shadow></value></block></statement><next><block type="controls_if" id="if_58"><value name="IF0"><block type="logic_operation" id="logic_54"><field name="OP">AND</field><value name="A"><block type="logic_compare" id="cmp_48"><field name="OP">LT</field><value name="A"><block type="variables_get" id="get_46"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="variables_get" id="get_47"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field></block></value></block></value><value name="B"><block type="logic_compare" id="cmp_53"><field name="OP">GT</field><value name="A"><block type="variables_get" id="get_49"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="math_arithmetic" id="math_52"><field name="OP">MINUS</field><value name="A"><shadow type="math_number" id="num_50"><field name="NUM">0</field></shadow></value><value name="B"><block type="variables_get" id="get_51"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field></block></value></block></value></block></value></block></value><statement name="DO0"><block type="hedge_reset_result" id="resetHedge_55"><next><block type="hedge_reset_digit_breakout" id="resetDigit_56"><next><block type="trade_again" id="again_57"></block></next></block></next></block></statement></block></next></block></next></block></next></block></next></block></next></block></statement></block></statement></block>
+  <block type="before_purchase" id="before_purchase_main" deletable="false" x="0" y="580">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="advanced_scan_digit_zone_hedge_markets" id="scan_digit_zone_all_markets">
+        <value name="GROUP">
+          <block type="advanced_market_group" id="scan_group_continuous">
+            <field name="GROUP">continuous_indices</field>
+          </block>
+        </value>
+        <value name="MAX_MARKETS">
+          <shadow type="math_number" id="scan_max_markets_64"><field name="NUM">64</field></shadow>
+        </value>
+        <value name="HISTORY_COUNT">
+          <shadow type="math_number" id="scan_history_1000"><field name="NUM">1000</field></shadow>
+        </value>
+        <value name="BATCH_SIZE">
+          <shadow type="math_number" id="scan_batch_4"><field name="NUM">4</field></shadow>
+        </value>
+        <value name="COUNT">
+          <shadow type="math_number" id="scan_repeat_2"><field name="NUM">2</field></shadow>
+        </value>
+        <value name="WATCHED_DIGITS">
+          <block type="hedge_digit_list" id="scan_watched_digits_45">
+            <mutation items="2"></mutation>
+            <value name="DIGIT0"><shadow type="math_number" id="scan_digit_4"><field name="NUM">4</field></shadow></value>
+            <value name="DIGIT1"><shadow type="math_number" id="scan_digit_5"><field name="NUM">5</field></shadow></value>
+          </block>
+        </value>
+        <field name="BREAKOUT_MODE">any</field>
+        <value name="BREAKOUT_DIGITS">
+          <block type="hedge_digit_list" id="scan_breakout_digits_placeholder">
+            <mutation items="2"></mutation>
+            <value name="DIGIT0"><shadow type="math_number" id="scan_breakout_digit_3"><field name="NUM">3</field></shadow></value>
+            <value name="DIGIT1"><shadow type="math_number" id="scan_breakout_digit_6"><field name="NUM">6</field></shadow></value>
+          </block>
+        </value>
+        <value name="RANK_COUNT">
+          <shadow type="math_number" id="scan_rank_3"><field name="NUM">3</field></shadow>
+        </value>
+        <next>
+          <block type="notify" id="notify_scan_status">
+            <field name="NOTIFICATION_TYPE">info</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE"><block type="advanced_quality_scan_details" id="scan_details_message"></block></value>
+            <next>
+              <block type="controls_if" id="if_best_digit_market_found">
+                <value name="IF0"><block type="advanced_best_market_found" id="best_digit_market_found"></block></value>
+                <statement name="DO0">
+                  <block type="advanced_switch_to_best_market" id="switch_to_best_digit_market">
+                    <next>
+                      <block type="notify" id="notify_digit_zone_breakout">
+                        <field name="NOTIFICATION_TYPE">success</field>
+                        <field name="NOTIFICATION_SOUND">silent</field>
+                        <value name="MESSAGE"><block type="hedge_digit_zone_event_details" id="digit_zone_details_after_scan"></block></value>
+                        <next>
+                          <block type="purchase_over_under_hedge" id="purchase_multi_market_ou_hedge">
+                            <value name="UNDER_BARRIER"><shadow type="math_number" id="under_barrier_4"><field name="NUM">4</field></shadow></value>
+                            <value name="OVER_BARRIER"><shadow type="math_number" id="over_barrier_5"><field name="NUM">5</field></shadow></value>
+                            <value name="TOTAL_STAKE"><block type="variables_get" id="get_multi_mm_stake"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value>
+                            <statement name="ON_REQUEST">
+                              <block type="notify" id="notify_multi_hedge_request">
+                                <field name="NOTIFICATION_TYPE">info</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE"><shadow type="text" id="txt_multi_request"><field name="TEXT">Fresh multi-market signal. Sending UNDER 4 + OVER 5 hedge.</field></shadow></value>
+                              </block>
+                            </statement>
+                            <statement name="ON_SUCCESS">
+                              <block type="notify" id="notify_multi_hedge_success">
+                                <field name="NOTIFICATION_TYPE">success</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE"><block type="hedge_pair_event_details" id="multi_hedge_success_details"></block></value>
+                              </block>
+                            </statement>
+                            <statement name="ON_PARTIAL">
+                              <block type="notify" id="notify_multi_hedge_partial">
+                                <field name="NOTIFICATION_TYPE">warn</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE"><block type="hedge_pair_event_details" id="multi_hedge_partial_details"></block></value>
+                              </block>
+                            </statement>
+                            <statement name="ON_ERROR">
+                              <block type="notify" id="notify_multi_hedge_error">
+                                <field name="NOTIFICATION_TYPE">error</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE"><block type="hedge_pair_event_details" id="multi_hedge_error_details"></block></value>
+                              </block>
+                            </statement>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>
+

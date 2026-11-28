@@ -1,0 +1,340 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable type="" id="base_stake_percent" islocal="false" iscloud="false">Base Stake Percent</variable>
+    <variable type="" id="after_loss_stake_percent" islocal="false" iscloud="false">After Loss Stake Percent</variable>
+    <variable type="" id="current_stake" islocal="false" iscloud="false">Current Stake</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_odd_under7_even_over2" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_odd_under7_even_over2" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">TRUE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_odd_under7_even_over2" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_odd_under7_even_over2" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_odd_under7_even_over2" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_odd_under7_even_over2" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_error_odd_under7_even_over2" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set_base_stake_percent_odd_under7_even_over2">
+        <field name="VAR" id="base_stake_percent" variabletype="">Base Stake Percent</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="base_stake_percent_default_odd_under7_even_over2">
+            <field name="NUM">10</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="set_after_loss_stake_percent_odd_under7_even_over2">
+            <field name="VAR" id="after_loss_stake_percent" variabletype="">After Loss Stake Percent</field>
+            <value name="VALUE">
+              <shadow type="math_number" id="after_loss_stake_percent_default_odd_under7_even_over2">
+                <field name="NUM">20</field>
+              </shadow>
+            </value>
+            <next>
+              <block type="money_set_stake_variable_from_balance_percent" id="set_current_stake_from_base_percent_start">
+                <field name="VAR" id="current_stake" variabletype="">Current Stake</field>
+                <value name="PERCENT">
+                  <block type="variables_get" id="get_base_percent_for_start">
+                    <field name="VAR" id="base_stake_percent" variabletype="">Base Stake Percent</field>
+                  </block>
+                </value>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_odd_under7_even_over2">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION" strategy_value="duration">
+          <shadow type="math_number_positive" id="duration_odd_under7_even_over2">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <block type="variables_get" id="get_current_stake_trade_options_odd_under7_even_over2">
+            <field name="VAR" id="current_stake" variabletype="">Current Stake</field>
+          </block>
+        </value>
+        <value name="PREDICTION">
+          <shadow type="math_number" id="prediction_odd_under7_even_over2">
+            <field name="NUM">7</field>
+          </shadow>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_odd_under7_even_over2" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="if_sell_available_odd_under7_even_over2">
+        <value name="IF0">
+          <block type="check_sell" id="check_sell_odd_under7_even_over2"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_odd_under7_even_over2" deletable="false" x="0" y="560">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="advanced_scan_digit_over_under_distribution_markets" id="smart_over_under_distribution_filter_odd_under7_even_over2">
+            <field name="ENABLED">TRUE</field>
+            <value name="GROUP">
+              <block type="advanced_market_group" id="smart_filter_digit_supported_group">
+                <field name="GROUP">digit_supported_indices</field>
+              </block>
+            </value>
+            <value name="MAX_MARKETS">
+              <shadow type="math_number" id="smart_filter_max_markets">
+                <field name="NUM">12</field>
+              </shadow>
+            </value>
+            <value name="SCAN_SECONDS">
+              <shadow type="math_number" id="smart_filter_scan_seconds">
+                <field name="NUM">12</field>
+              </shadow>
+            </value>
+            <value name="HISTORY_COUNT">
+              <shadow type="math_number" id="smart_filter_history_count">
+                <field name="NUM">1000</field>
+              </shadow>
+            </value>
+            <value name="BATCH_SIZE">
+              <shadow type="math_number" id="smart_filter_batch_size">
+                <field name="NUM">3</field>
+              </shadow>
+            </value>
+            <value name="RANK_COUNT">
+              <shadow type="math_number" id="smart_filter_rank_count">
+                <field name="NUM">3</field>
+              </shadow>
+            </value>
+            <value name="WEAK_DISTANCE">
+              <shadow type="math_number" id="smart_filter_weak_distance">
+                <field name="NUM">3</field>
+              </shadow>
+            </value>
+            <value name="RUNS_BEFORE_RESCAN">
+              <shadow type="math_number" id="smart_filter_runs_before_rescan">
+                <field name="NUM">3</field>
+              </shadow>
+            </value>
+            <value name="UNDER_EXCLUDED_DIGITS">
+              <block type="hedge_digit_list" id="smart_filter_under_excluded_digits">
+                <mutation items="3"></mutation>
+                <value name="DIGIT0"><shadow type="math_number" id="smart_filter_under_7"><field name="NUM">7</field></shadow></value>
+                <value name="DIGIT1"><shadow type="math_number" id="smart_filter_under_8"><field name="NUM">8</field></shadow></value>
+                <value name="DIGIT2"><shadow type="math_number" id="smart_filter_under_9"><field name="NUM">9</field></shadow></value>
+              </block>
+            </value>
+            <value name="OVER_EXCLUDED_DIGITS">
+              <block type="hedge_digit_list" id="smart_filter_over_excluded_digits">
+                <mutation items="3"></mutation>
+                <value name="DIGIT0"><shadow type="math_number" id="smart_filter_over_0"><field name="NUM">0</field></shadow></value>
+                <value name="DIGIT1"><shadow type="math_number" id="smart_filter_over_1"><field name="NUM">1</field></shadow></value>
+                <value name="DIGIT2"><shadow type="math_number" id="smart_filter_over_2"><field name="NUM">2</field></shadow></value>
+              </block>
+            </value>
+            <next>
+              <block type="controls_if" id="if_under7_or_over2_setup">
+        <mutation else="1"></mutation>
+        <value name="IF0">
+          <block type="advanced_digit_over_under_side_is" id="under7_smart_side_is_under">
+            <field name="SIDE">under</field>
+          </block>
+        </value>
+        <statement name="DO0">
+          <block type="purchase_digit_over_under" id="purchase_under7_signal">
+            <field name="CONTRACT_TYPE">DIGITUNDER</field>
+            <value name="BARRIER">
+              <shadow type="math_number" id="under7_barrier">
+                <field name="NUM">7</field>
+              </shadow>
+            </value>
+            <value name="STAKE">
+              <block type="variables_get" id="get_stake_under7">
+                <field name="VAR" id="current_stake" variabletype="">Current Stake</field>
+              </block>
+            </value>
+            <statement name="ON_REQUEST">
+              <block type="notify" id="notify_under7_request">
+                <field name="NOTIFICATION_TYPE">info</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <shadow type="text" id="under7_request_text">
+                    <field name="TEXT">UNDER 7 setup: last two digits are odd below 7 and top 3 distribution excludes 7, 8, and 9.</field>
+                  </shadow>
+                </value>
+              </block>
+            </statement>
+            <statement name="ON_SUCCESS">
+              <block type="notify" id="notify_under7_success">
+                <field name="NOTIFICATION_TYPE">success</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="hedge_pair_event_details" id="under7_success_details"></block>
+                </value>
+              </block>
+            </statement>
+            <statement name="ON_ERROR">
+              <block type="notify" id="notify_under7_error">
+                <field name="NOTIFICATION_TYPE">error</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="hedge_pair_event_details" id="under7_error_details"></block>
+                </value>
+              </block>
+            </statement>
+          </block>
+        </statement>
+        <statement name="ELSE">
+          <block type="controls_if" id="if_over2_setup">
+            <value name="IF0">
+              <block type="advanced_digit_over_under_side_is" id="over2_smart_side_is_over">
+                <field name="SIDE">over</field>
+              </block>
+            </value>
+            <statement name="DO0">
+              <block type="purchase_digit_over_under" id="purchase_over2_signal">
+                <field name="CONTRACT_TYPE">DIGITOVER</field>
+                <value name="BARRIER">
+                  <shadow type="math_number" id="over2_barrier">
+                    <field name="NUM">2</field>
+                  </shadow>
+                </value>
+                <value name="STAKE">
+                  <block type="variables_get" id="get_stake_over2">
+                    <field name="VAR" id="current_stake" variabletype="">Current Stake</field>
+                  </block>
+                </value>
+                <statement name="ON_REQUEST">
+                  <block type="notify" id="notify_over2_request">
+                    <field name="NOTIFICATION_TYPE">info</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text" id="over2_request_text">
+                        <field name="TEXT">OVER 2 setup: last two digits are even above 2 and top 3 distribution excludes 0, 1, and 2.</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </statement>
+                <statement name="ON_SUCCESS">
+                  <block type="notify" id="notify_over2_success">
+                    <field name="NOTIFICATION_TYPE">success</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <block type="hedge_pair_event_details" id="over2_success_details"></block>
+                    </value>
+                  </block>
+                </statement>
+                <statement name="ON_ERROR">
+                  <block type="notify" id="notify_over2_error">
+                    <field name="NOTIFICATION_TYPE">error</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <block type="hedge_pair_event_details" id="over2_error_details"></block>
+                    </value>
+                  </block>
+                </statement>
+              </block>
+            </statement>
+          </block>
+        </statement>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_odd_under7_even_over2" x="760" y="260">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="controls_if" id="if_last_result_loss_use_after_loss_percent">
+        <value name="IF0">
+          <block type="money_last_result_is" id="last_result_is_loss_for_percent_stake">
+            <field name="RESULT">loss</field>
+          </block>
+        </value>
+        <statement name="DO0">
+          <block type="money_set_stake_variable_from_balance_percent" id="set_current_stake_from_loss_percent">
+            <field name="VAR" id="current_stake" variabletype="">Current Stake</field>
+            <value name="PERCENT">
+              <block type="variables_get" id="get_loss_percent_after_loss">
+                <field name="VAR" id="after_loss_stake_percent" variabletype="">After Loss Stake Percent</field>
+              </block>
+            </value>
+            <next>
+              <block type="notify" id="notify_after_loss_percent_stake">
+                <field name="NOTIFICATION_TYPE">warn</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <shadow type="text" id="after_loss_percent_stake_text">
+                    <field name="TEXT">Loss detected: next stake uses After Loss Stake Percent from balance.</field>
+                  </shadow>
+                </value>
+              </block>
+            </next>
+          </block>
+        </statement>
+        <next>
+          <block type="controls_if" id="if_last_result_win_use_base_percent">
+            <value name="IF0">
+              <block type="money_last_result_is" id="last_result_is_win_for_percent_stake">
+                <field name="RESULT">win</field>
+              </block>
+            </value>
+            <statement name="DO0">
+              <block type="money_set_stake_variable_from_balance_percent" id="set_current_stake_from_base_percent_after_win">
+                <field name="VAR" id="current_stake" variabletype="">Current Stake</field>
+                <value name="PERCENT">
+                  <block type="variables_get" id="get_base_percent_after_win">
+                    <field name="VAR" id="base_stake_percent" variabletype="">Base Stake Percent</field>
+                  </block>
+                </value>
+                <next>
+                  <block type="notify" id="notify_after_win_base_percent_stake">
+                    <field name="NOTIFICATION_TYPE">success</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text" id="after_win_base_percent_stake_text">
+                        <field name="TEXT">Win detected: stake reset to Base Stake Percent from balance.</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="trade_again" id="trade_again_odd_under7_even_over2"></block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>

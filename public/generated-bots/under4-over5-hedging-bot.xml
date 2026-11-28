@@ -1,0 +1,244 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable type="" id="u45_base_stake" islocal="false" iscloud="false">Base Stake Per Leg</variable>
+    <variable type="" id="u45_current_total_stake" islocal="false" iscloud="false">Current Total Hedge Stake</variable>
+    <variable type="" id="u45_martingale_step" islocal="false" iscloud="false">Martingale Add Step</variable>
+    <variable type="" id="u45_recovery_steps" islocal="false" iscloud="false">Recovery Steps</variable>
+    <variable type="" id="u45_cycle_pl" islocal="false" iscloud="false">Cycle P/L</variable>
+  </variables>
+  <block type="trade_definition" id="u45_trade_definition" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="u45_market" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">FALSE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="u45_tradetype" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="u45_contracttype" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="u45_candle" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="u45_restart_buy_sell" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="u45_restart_error" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="u45_set_base">
+        <field name="VAR" id="u45_base_stake" variabletype="">Base Stake Per Leg</field>
+        <value name="VALUE"><shadow type="math_number" id="u45_base_default"><field name="NUM">0.35</field></shadow></value>
+        <next>
+          <block type="variables_set" id="u45_set_current_total">
+            <field name="VAR" id="u45_current_total_stake" variabletype="">Current Total Hedge Stake</field>
+            <value name="VALUE">
+              <block type="math_arithmetic" id="u45_base_times_two">
+                <field name="OP">MULTIPLY</field>
+                <value name="A"><block type="variables_get" id="u45_get_base_start"><field name="VAR" id="u45_base_stake" variabletype="">Base Stake Per Leg</field></block></value>
+                <value name="B"><shadow type="math_number" id="u45_two_start"><field name="NUM">2</field></shadow></value>
+              </block>
+            </value>
+            <next>
+              <block type="variables_set" id="u45_set_step">
+                <field name="VAR" id="u45_martingale_step" variabletype="">Martingale Add Step</field>
+                <value name="VALUE"><shadow type="math_number" id="u45_step_default"><field name="NUM">1</field></shadow></value>
+                <next>
+                  <block type="variables_set" id="u45_set_recovery_steps">
+                    <field name="VAR" id="u45_recovery_steps" variabletype="">Recovery Steps</field>
+                    <value name="VALUE"><shadow type="math_number" id="u45_recovery_zero"><field name="NUM">0</field></shadow></value>
+                    <next>
+                      <block type="variables_set" id="u45_set_cycle_pl">
+                        <field name="VAR" id="u45_cycle_pl" variabletype="">Cycle P/L</field>
+                        <value name="VALUE"><shadow type="math_number" id="u45_pl_zero"><field name="NUM">0</field></shadow></value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_stable_tradeoptions" id="u45_stable_options">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION" strategy_value="duration"><shadow type="math_number_positive" id="u45_duration"><field name="NUM">1</field></shadow></value>
+        <value name="AMOUNT"><shadow type="math_number_positive" id="u45_amount"><field name="NUM">0.70</field></shadow></value>
+        <value name="PREDICTION"><shadow type="math_number" id="u45_prediction"><field name="NUM">5</field></shadow></value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="u45_before_purchase" deletable="false" x="0" y="620">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase_over_under_hedge" id="u45_purchase_pair">
+        <value name="UNDER_BARRIER"><shadow type="math_number" id="u45_under_barrier"><field name="NUM">4</field></shadow></value>
+        <value name="OVER_BARRIER"><shadow type="math_number" id="u45_over_barrier"><field name="NUM">5</field></shadow></value>
+        <value name="TOTAL_STAKE"><block type="variables_get" id="u45_get_current_total_for_purchase"><field name="VAR" id="u45_current_total_stake" variabletype="">Current Total Hedge Stake</field></block></value>
+        <statement name="ON_REQUEST">
+          <block type="notify" id="u45_request_notify">
+            <field name="NOTIFICATION_TYPE">info</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE"><shadow type="text" id="u45_request_text"><field name="TEXT">Sending UNDER 4 + OVER 5 hedge pair.</field></shadow></value>
+          </block>
+        </statement>
+        <statement name="ON_SUCCESS">
+          <block type="notify" id="u45_success_notify">
+            <field name="NOTIFICATION_TYPE">success</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE"><block type="hedge_pair_event_details" id="u45_success_details"></block></value>
+          </block>
+        </statement>
+        <statement name="ON_PARTIAL">
+          <block type="notify" id="u45_partial_notify">
+            <field name="NOTIFICATION_TYPE">warn</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE"><block type="hedge_pair_event_details" id="u45_partial_details"></block></value>
+          </block>
+        </statement>
+        <statement name="ON_ERROR">
+          <block type="notify" id="u45_error_notify">
+            <field name="NOTIFICATION_TYPE">error</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE"><block type="hedge_pair_event_details" id="u45_error_details"></block></value>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="u45_after_purchase" x="760" y="300">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="controls_if" id="u45_if_hedge_completed">
+        <value name="IF0"><block type="hedge_completed" id="u45_hedge_completed"></block></value>
+        <statement name="DO0">
+          <block type="variables_set" id="u45_update_cycle_pl">
+            <field name="VAR" id="u45_cycle_pl" variabletype="">Cycle P/L</field>
+            <value name="VALUE">
+              <block type="math_arithmetic" id="u45_add_hedge_pl">
+                <field name="OP">ADD</field>
+                <value name="A"><block type="variables_get" id="u45_get_cycle_pl"><field name="VAR" id="u45_cycle_pl" variabletype="">Cycle P/L</field></block></value>
+                <value name="B"><block type="hedge_profit_loss" id="u45_hedge_profit_loss"></block></value>
+              </block>
+            </value>
+            <next>
+              <block type="controls_if" id="u45_if_cycle_positive">
+                <value name="IF0">
+                  <block type="logic_compare" id="u45_cycle_gt_zero">
+                    <field name="OP">GT</field>
+                    <value name="A"><block type="variables_get" id="u45_get_pl_positive"><field name="VAR" id="u45_cycle_pl" variabletype="">Cycle P/L</field></block></value>
+                    <value name="B"><shadow type="math_number" id="u45_zero_positive"><field name="NUM">0</field></shadow></value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="variables_set" id="u45_reset_recovery_steps">
+                    <field name="VAR" id="u45_recovery_steps" variabletype="">Recovery Steps</field>
+                    <value name="VALUE"><shadow type="math_number" id="u45_reset_steps_zero"><field name="NUM">0</field></shadow></value>
+                    <next>
+                      <block type="variables_set" id="u45_reset_total_stake">
+                        <field name="VAR" id="u45_current_total_stake" variabletype="">Current Total Hedge Stake</field>
+                        <value name="VALUE">
+                          <block type="math_arithmetic" id="u45_reset_base_times_two">
+                            <field name="OP">MULTIPLY</field>
+                            <value name="A"><block type="variables_get" id="u45_get_base_reset"><field name="VAR" id="u45_base_stake" variabletype="">Base Stake Per Leg</field></block></value>
+                            <value name="B"><shadow type="math_number" id="u45_two_reset"><field name="NUM">2</field></shadow></value>
+                          </block>
+                        </value>
+                        <next>
+                          <block type="notify" id="u45_reset_notify">
+                            <field name="NOTIFICATION_TYPE">success</field>
+                            <field name="NOTIFICATION_SOUND">silent</field>
+                            <value name="MESSAGE"><shadow type="text" id="u45_reset_text"><field name="TEXT">Recovery complete. Hedge stake reset to base.</field></shadow></value>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+                <next>
+                  <block type="controls_if" id="u45_if_cycle_not_positive">
+                    <value name="IF0">
+                      <block type="logic_compare" id="u45_cycle_lte_zero">
+                        <field name="OP">LTE</field>
+                        <value name="A"><block type="variables_get" id="u45_get_pl_not_positive"><field name="VAR" id="u45_cycle_pl" variabletype="">Cycle P/L</field></block></value>
+                        <value name="B"><shadow type="math_number" id="u45_zero_not_positive"><field name="NUM">0</field></shadow></value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="variables_set" id="u45_add_recovery_step">
+                        <field name="VAR" id="u45_recovery_steps" variabletype="">Recovery Steps</field>
+                        <value name="VALUE">
+                          <block type="math_arithmetic" id="u45_recovery_steps_plus_one">
+                            <field name="OP">ADD</field>
+                            <value name="A"><block type="variables_get" id="u45_get_recovery_steps"><field name="VAR" id="u45_recovery_steps" variabletype="">Recovery Steps</field></block></value>
+                            <value name="B"><shadow type="math_number" id="u45_one_step"><field name="NUM">1</field></shadow></value>
+                          </block>
+                        </value>
+                        <next>
+                          <block type="variables_set" id="u45_set_recovery_total_stake">
+                            <field name="VAR" id="u45_current_total_stake" variabletype="">Current Total Hedge Stake</field>
+                            <value name="VALUE">
+                              <block type="math_arithmetic" id="u45_recovery_leg_times_two">
+                                <field name="OP">MULTIPLY</field>
+                                <value name="A">
+                                  <block type="math_arithmetic" id="u45_recovery_leg_stake">
+                                    <field name="OP">ADD</field>
+                                    <value name="A"><block type="variables_get" id="u45_get_base_recovery"><field name="VAR" id="u45_base_stake" variabletype="">Base Stake Per Leg</field></block></value>
+                                    <value name="B">
+                                      <block type="math_arithmetic" id="u45_steps_times_add">
+                                        <field name="OP">MULTIPLY</field>
+                                        <value name="A"><block type="variables_get" id="u45_get_steps_for_stake"><field name="VAR" id="u45_recovery_steps" variabletype="">Recovery Steps</field></block></value>
+                                        <value name="B"><block type="variables_get" id="u45_get_step_for_stake"><field name="VAR" id="u45_martingale_step" variabletype="">Martingale Add Step</field></block></value>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                                <value name="B"><shadow type="math_number" id="u45_two_recovery"><field name="NUM">2</field></shadow></value>
+                              </block>
+                            </value>
+                            <next>
+                              <block type="notify" id="u45_recovery_notify">
+                                <field name="NOTIFICATION_TYPE">warn</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE"><shadow type="text" id="u45_recovery_text"><field name="TEXT">Cycle still negative. Increasing next hedge stake for recovery.</field></shadow></value>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="hedge_reset_result" id="u45_reset_hedge_result">
+                        <next><block type="trade_again" id="u45_trade_again"></block></next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </statement>
+      </block>
+      <block type="trade_again" id="u45_fallback_trade_again"></block>
+    </statement>
+  </block>
+</xml>

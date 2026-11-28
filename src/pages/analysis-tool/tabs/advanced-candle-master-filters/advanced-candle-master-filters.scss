@@ -1,0 +1,969 @@
+.acf-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 1.6rem;
+    width: 100%;
+
+    // Shared card style
+    &__hero,
+    &__settings-grid,
+    &__section,
+    &__actions,
+    &__columns > section {
+        background: var(--general-section-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 8px;
+        box-shadow: 0 12px 28px rgba(14, 19, 31, 0.08);
+    }
+
+    // ── Hero ─────────────────────────────────────────────────────────────────
+    &__hero {
+        align-items: flex-start;
+        display: flex;
+        justify-content: space-between;
+        gap: 1.6rem;
+        padding: 2rem;
+    }
+
+    &__phase {
+        border-radius: 999px;
+        font-size: 1.1rem;
+        font-weight: 700;
+        letter-spacing: 0.04rem;
+        padding: 0.6rem 1rem;
+        white-space: nowrap;
+
+        &--idle {
+            background: rgba(110, 121, 145, 0.12);
+            color: var(--text-less-prominent);
+        }
+        &--scanning {
+            background: rgba(255, 173, 58, 0.16);
+            color: #8a5200;
+        }
+        &--complete {
+            background: rgba(0, 148, 117, 0.14);
+            color: #007761;
+        }
+        &--error {
+            background: rgba(255, 68, 79, 0.12);
+            color: var(--brand-red-coral);
+        }
+    }
+
+    // ── Settings grid ─────────────────────────────────────────────────────────
+    &__settings-grid {
+        display: grid;
+        gap: 1.2rem;
+        grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+        padding: 1.6rem;
+
+        label {
+            display: flex;
+            flex-direction: column;
+            gap: 0.6rem;
+        }
+    }
+
+    // ── Generic section card ──────────────────────────────────────────────────
+    &__section {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+        padding: 1.6rem;
+    }
+
+    &__section-header {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+    }
+
+    // ── Timeframe checkmarks ──────────────────────────────────────────────────
+    &__tf-list {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+    }
+
+    &__tf-toggle {
+        align-items: center;
+        background: var(--general-main-1);
+        border: 1px solid rgba(110, 121, 145, 0.3);
+        border-radius: 6px;
+        cursor: pointer;
+        display: flex;
+        gap: 0.6rem;
+        padding: 0.6rem 1rem;
+        transition: border-color 160ms ease, background 160ms ease;
+
+        input {
+            accent-color: var(--brand-red-coral);
+            appearance: none;
+            background: var(--general-section-1);
+            border: 2px solid rgba(110, 121, 145, 0.56);
+            border-radius: 4px;
+            box-shadow: inset 0 0 0 2px var(--general-section-1);
+            flex: 0 0 1.6rem;
+            height: 1.6rem;
+            margin: 0;
+            width: 1.6rem;
+
+            &:checked {
+                background: var(--brand-red-coral);
+                background-image: url("data:image/svg+xml,%3Csvg width='14' height='11' viewBox='0 0 14 11' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1.4 5.6L5.2 9.1L12.6 1.4' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+                background-position: center;
+                background-repeat: no-repeat;
+                background-size: 1rem 0.8rem;
+                border-color: var(--brand-red-coral);
+            }
+        }
+
+        &--on {
+            background: rgba(255, 68, 79, 0.06);
+            border-color: rgba(255, 68, 79, 0.52);
+        }
+    }
+
+    &__tf-label {
+        color: var(--text-prominent);
+        font-size: 1.3rem;
+        font-weight: 700;
+    }
+
+    &__tf-weight {
+        color: var(--text-less-prominent);
+        font-size: 1rem;
+        font-weight: 600;
+    }
+
+    // ── Market groups ─────────────────────────────────────────────────────────
+    &__group-list {
+        display: grid;
+        gap: 1rem;
+        grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
+    }
+
+    &__group {
+        background: var(--general-main-1);
+        border: 1px solid var(--border-disabled);
+        border-radius: 6px;
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+        padding: 1rem;
+        transition: border-color 160ms ease;
+
+        &--checked {
+            border-color: rgba(255, 68, 79, 0.42);
+            box-shadow: 0 10px 22px rgba(14, 19, 31, 0.06);
+        }
+    }
+
+    &__group-row {
+        align-items: center;
+        display: flex;
+        justify-content: space-between;
+        gap: 1.2rem;
+    }
+
+    &__toggle {
+        align-items: center;
+        background: var(--general-main-1);
+        border: 1px solid rgba(110, 121, 145, 0.3);
+        border-radius: 6px;
+        cursor: pointer;
+        display: flex;
+        gap: 1rem;
+        min-height: 4rem;
+        padding: 0.9rem 1rem;
+        transition: border-color 160ms ease, background 160ms ease;
+
+        input {
+            accent-color: var(--brand-red-coral);
+            appearance: none;
+            background: var(--general-section-1);
+            border: 2px solid rgba(110, 121, 145, 0.56);
+            border-radius: 4px;
+            box-shadow: inset 0 0 0 2px var(--general-section-1);
+            flex: 0 0 2rem;
+            height: 2rem;
+            margin: 0;
+            width: 2rem;
+
+            &:checked {
+                background: var(--brand-red-coral);
+                background-image: url("data:image/svg+xml,%3Csvg width='14' height='11' viewBox='0 0 14 11' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1.4 5.6L5.2 9.1L12.6 1.4' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+                background-position: center;
+                background-repeat: no-repeat;
+                background-size: 1.2rem 1rem;
+                border-color: var(--brand-red-coral);
+            }
+        }
+
+        span {
+            color: var(--text-prominent);
+            font-size: 1.3rem;
+            font-weight: 700;
+        }
+
+        &:has(input:checked) {
+            background: rgba(255, 68, 79, 0.06);
+            border-color: rgba(255, 68, 79, 0.52);
+        }
+    }
+
+    &__link-btn {
+        background: transparent;
+        border: 0;
+        color: var(--brand-red-coral);
+        cursor: pointer;
+        font-size: 1.2rem;
+        font-weight: 700;
+        padding: 0;
+        white-space: nowrap;
+    }
+
+    &__market-dropdown {
+        background: var(--general-main-1);
+        border: 1px solid rgba(110, 121, 145, 0.24);
+        border-radius: 0.6rem;
+        color: var(--text-prominent);
+        font-size: 1.2rem;
+        font-weight: 700;
+        min-height: 3.8rem;
+        padding: 0 1rem;
+        width: 100%;
+    }
+
+    // ── Actions bar ───────────────────────────────────────────────────────────
+    &__actions {
+        align-items: center;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.2rem;
+        padding: 1.2rem 1.6rem;
+    }
+
+    // ── Results columns ───────────────────────────────────────────────────────
+    &__columns {
+        display: grid;
+        gap: 1.6rem;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+
+        > section {
+            display: flex;
+            flex-direction: column;
+            gap: 1.2rem;
+            min-height: 24rem;
+            padding: 1.6rem;
+        }
+    }
+
+    &__list {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        max-height: 52rem;
+        overflow: auto;
+        padding-right: 0.4rem;
+    }
+
+    // ── Candidate card ────────────────────────────────────────────────────────
+    &__candidate {
+        background: var(--general-main-1);
+        border: 1px solid var(--border-disabled);
+        border-radius: 8px;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+        padding: 1rem 1.2rem;
+        transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+
+        &:hover {
+            border-color: rgba(110, 121, 145, 0.5);
+        }
+
+        &--armed {
+            background: rgba(255, 68, 79, 0.05);
+            border-color: rgba(255, 68, 79, 0.5);
+            box-shadow: 0 0 0 1px rgba(255, 68, 79, 0.18);
+        }
+    }
+
+    // Hidden native checkbox — we style the card itself as the affordance
+    &__candidate-check {
+        appearance: none;
+        flex: 0 0 1.8rem;
+        height: 1.8rem;
+        width: 1.8rem;
+        border: 2px solid rgba(110, 121, 145, 0.56);
+        border-radius: 4px;
+        background: var(--general-section-1);
+        box-shadow: inset 0 0 0 2px var(--general-section-1);
+        cursor: pointer;
+        margin: 0;
+        align-self: flex-start;
+        transition: border-color 160ms ease, background 160ms ease;
+
+        &:checked {
+            background: var(--brand-red-coral);
+            background-image: url("data:image/svg+xml,%3Csvg width='14' height='11' viewBox='0 0 14 11' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1.4 5.6L5.2 9.1L12.6 1.4' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+            background-position: center;
+            background-repeat: no-repeat;
+            background-size: 1rem 0.8rem;
+            border-color: var(--brand-red-coral);
+        }
+    }
+
+    &__candidate-header {
+        align-items: center;
+        display: flex;
+        gap: 1rem;
+    }
+
+    &__candidate-rank {
+        color: var(--text-less-prominent);
+        font-size: 1.1rem;
+        font-weight: 700;
+        min-width: 2.4rem;
+    }
+
+    &__candidate-name {
+        align-items: center;
+        display: flex;
+        flex: 1;
+        flex-wrap: wrap;
+        gap: 0.6rem;
+    }
+
+    &__candidate-scores {
+        align-items: flex-end;
+        display: flex;
+        flex-direction: row;
+        gap: 1rem;
+        margin-left: auto;
+    }
+
+    &__candidate-score {
+        align-items: flex-end;
+        display: flex;
+        flex-direction: column;
+        gap: 0.1rem;
+        text-align: right;
+
+        &--total {
+            border-left: 1px solid var(--border-disabled);
+            padding-left: 1rem;
+        }
+    }
+
+    &__side-badge {
+        border-radius: 4px;
+        font-size: 1.1rem;
+        font-weight: 700;
+        padding: 0.2rem 0.6rem;
+
+        &--rise {
+            background: rgba(0, 148, 117, 0.12);
+            color: #007761;
+        }
+        &--fall {
+            background: rgba(255, 68, 79, 0.12);
+            color: var(--brand-red-coral);
+        }
+    }
+
+    // ── Timeframe chips (per-candidate EMA status) ────────────────────────────
+    &__tf-row-label {
+        margin-top: 0.2rem;
+        margin-bottom: -0.2rem;
+    }
+
+    &__tf-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.4rem;
+    }
+
+    &__tf-chip {
+        align-items: center;
+        border-radius: 4px;
+        cursor: default;
+        display: flex;
+        gap: 0.3rem;
+        padding: 0.3rem 0.6rem;
+        font-size: 1.1rem;
+        font-weight: 700;
+
+        &--confirmed {
+            background: rgba(0, 148, 117, 0.14);
+            border: 1px solid rgba(0, 148, 117, 0.3);
+            color: #007761;
+        }
+        &--neutral {
+            background: rgba(110, 121, 145, 0.1);
+            border: 1px solid rgba(110, 121, 145, 0.2);
+            color: var(--text-less-prominent);
+        }
+        &--against {
+            background: rgba(255, 68, 79, 0.1);
+            border: 1px solid rgba(255, 68, 79, 0.25);
+            color: var(--brand-red-coral);
+        }
+        &--nodata {
+            background: transparent;
+            border: 1px dashed var(--border-disabled);
+            color: var(--text-less-prominent);
+            opacity: 0.5;
+        }
+
+        // Combined EMA+BB agreement variants
+        &--combined-both {
+            background: rgba(0, 148, 117, 0.22);
+            border: 1px solid rgba(0, 148, 117, 0.5);
+            color: #005e4b;
+            font-weight: 800;
+        }
+        &--combined-partial {
+            background: rgba(255, 173, 58, 0.1);
+            border: 1px solid rgba(255, 173, 58, 0.3);
+            color: #8a5200;
+        }
+        &--combined-neutral {
+            background: rgba(110, 121, 145, 0.1);
+            border: 1px solid rgba(110, 121, 145, 0.2);
+            color: var(--text-less-prominent);
+        }
+        &--combined-disagree {
+            background: rgba(255, 68, 79, 0.1);
+            border: 1px solid rgba(255, 68, 79, 0.3);
+            color: var(--brand-red-coral);
+        }
+        &--combined-nodata {
+            background: transparent;
+            border: 1px dashed var(--border-disabled);
+            color: var(--text-less-prominent);
+            opacity: 0.4;
+        }
+    }
+
+    &__tf-chip-label {
+        font-size: 1rem;
+        letter-spacing: 0.02rem;
+    }
+
+    &__tf-chip-icon {
+        font-size: 1.1rem;
+    }
+
+    // ── Scan log ──────────────────────────────────────────────────────────────
+    &__journal {
+        background: var(--general-main-1);
+        border-radius: 6px;
+        display: flex;
+        flex-direction: column;
+        font-size: 1.2rem;
+        gap: 0;
+        line-height: 1.45;
+        max-height: 52rem;
+        overflow: auto;
+        padding: 1rem;
+
+        div {
+            border-bottom: 1px solid var(--border-disabled);
+            color: var(--text-prominent);
+            padding-bottom: 0.8rem;
+            margin-bottom: 0.4rem;
+
+            &:last-child {
+                border-bottom: 0;
+                margin-bottom: 0;
+                padding-bottom: 0;
+            }
+        }
+    }
+
+    // ── Journal section divider (between active signals and invalidated) ───────
+    &__journal-divider {
+        align-items: center;
+        border-bottom: 1px solid var(--border-disabled);
+        display: flex;
+        gap: 0.8rem;
+        margin: 0.6rem 0 0.4rem;
+        padding-bottom: 0.4rem;
+
+        span {
+            color: var(--text-disabled);
+            font-size: 1rem;
+            font-style: italic;
+            letter-spacing: 0.04em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        &::before,
+        &::after {
+            background: var(--border-disabled);
+            content: '';
+            flex: 1;
+            height: 1px;
+            opacity: 0.5;
+        }
+    }
+
+    // ── Keyframes ─────────────────────────────────────────────────────────────
+    @keyframes acf-spin {
+        from { transform: rotate(0deg); }
+        to   { transform: rotate(360deg); }
+    }
+
+    @keyframes acf-pulse-dot {
+        0%, 100% { opacity: 1;   transform: scale(1); }
+        50%       { opacity: 0.4; transform: scale(0.7); }
+    }
+
+    @keyframes acf-scanning-glow {
+        0%, 100% { box-shadow: 0 0 0 2px rgba(255, 173, 58, 0.18), 0 12px 28px rgba(14, 19, 31, 0.08); }
+        50%       { box-shadow: 0 0 0 3px rgba(255, 173, 58, 0.38), 0 16px 36px rgba(255, 173, 58, 0.12); }
+    }
+
+    @keyframes acf-badge-pulse {
+        0%, 100% { opacity: 1; }
+        50%       { opacity: 0.6; }
+    }
+
+    @keyframes acf-slide-in {
+        from { opacity: 0; transform: translateX(-6px); }
+        to   { opacity: 1; transform: translateX(0); }
+    }
+
+    // ── Automation Controls ───────────────────────────────────────────────────
+    &__auto-scan-controls {
+        background: var(--general-section-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 8px;
+        box-shadow: 0 12px 28px rgba(14, 19, 31, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+        padding: 1.6rem;
+        transition: border-color 300ms ease, box-shadow 300ms ease;
+
+        // Live scanning state — animated amber glow on the whole card
+        &--live {
+            animation: acf-scanning-glow 2.4s ease-in-out infinite;
+            border-color: rgba(255, 173, 58, 0.55);
+        }
+    }
+
+    &__auto-scan-header {
+        align-items: flex-start;
+        display: flex;
+        flex-direction: row;
+        gap: 1.2rem;
+        justify-content: space-between;
+    }
+
+    &__auto-scan-toggles {
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+    }
+
+    // ── Live scanning indicator pill ──────────────────────────────────────────
+    &__scan-live-indicator {
+        align-items: center;
+        animation: acf-slide-in 220ms ease;
+        background: rgba(255, 173, 58, 0.12);
+        border: 1px solid rgba(255, 173, 58, 0.45);
+        border-radius: 999px;
+        display: flex;
+        flex-shrink: 0;
+        gap: 0.6rem;
+        padding: 0.4rem 1rem;
+    }
+
+    &__scan-live-dot {
+        animation: acf-pulse-dot 1.2s ease-in-out infinite;
+        background: #f0a500;
+        border-radius: 50%;
+        display: inline-block;
+        height: 0.8rem;
+        width: 0.8rem;
+    }
+
+    &__scan-live-text {
+        color: #8a5200;
+        font-size: 1rem;
+        font-weight: 800;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        white-space: nowrap;
+    }
+
+    &__auto-toggle {
+        align-items: flex-start;
+        background: var(--general-main-1);
+        border: 1.5px solid rgba(110, 121, 145, 0.28);
+        border-radius: 8px;
+        cursor: pointer;
+        display: flex;
+        gap: 1.2rem;
+        padding: 1.2rem 1.4rem;
+        transition: border-color 180ms ease, background 180ms ease, box-shadow 180ms ease;
+
+        input[type='checkbox'] {
+            accent-color: var(--brand-red-coral);
+            appearance: none;
+            background: var(--general-section-1);
+            border: 2px solid rgba(110, 121, 145, 0.56);
+            border-radius: 4px;
+            box-shadow: inset 0 0 0 2px var(--general-section-1);
+            cursor: pointer;
+            flex: 0 0 2rem;
+            height: 2rem;
+            margin: 0;
+            margin-top: 0.2rem;
+            width: 2rem;
+
+            &:checked {
+                background: var(--brand-red-coral);
+                background-image: url("data:image/svg+xml,%3Csvg width='14' height='11' viewBox='0 0 14 11' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1.4 5.6L5.2 9.1L12.6 1.4' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+                background-position: center;
+                background-repeat: no-repeat;
+                background-size: 1.2rem 1rem;
+                border-color: var(--brand-red-coral);
+            }
+
+            &:disabled {
+                opacity: 0.45;
+                cursor: not-allowed;
+            }
+        }
+
+        &--active {
+            background: rgba(255, 68, 79, 0.05);
+            border-color: rgba(255, 68, 79, 0.5);
+            box-shadow: 0 0 0 1px rgba(255, 68, 79, 0.14);
+        }
+
+        // Scanning state — amber border to match the live card glow
+        &--scanning {
+            background: rgba(255, 173, 58, 0.06);
+            border-color: rgba(255, 173, 58, 0.55);
+            box-shadow: 0 0 0 1px rgba(255, 173, 58, 0.18);
+        }
+
+        &--nested {
+            background: rgba(0, 148, 117, 0.04);
+            border-color: rgba(0, 148, 117, 0.3);
+            margin-left: 2.4rem;
+
+            &.acf-panel__auto-toggle--active {
+                background: rgba(0, 148, 117, 0.07);
+                border-color: rgba(0, 148, 117, 0.55);
+                box-shadow: 0 0 0 1px rgba(0, 148, 117, 0.14);
+            }
+        }
+    }
+
+    &__auto-toggle-icon {
+        font-size: 1.8rem;
+        line-height: 1;
+        margin-top: 0.1rem;
+
+        // Spinning rotation while scanning is active
+        &--spin {
+            animation: acf-spin 1.6s linear infinite;
+            display: inline-block;
+        }
+    }
+
+    &__auto-toggle-text {
+        display: flex;
+        flex: 1;
+        flex-direction: column;
+        gap: 0.3rem;
+
+        strong {
+            color: var(--text-prominent);
+            font-size: 1.3rem;
+            font-weight: 700;
+        }
+
+        em {
+            color: var(--text-less-prominent);
+            font-size: 1.1rem;
+            font-style: normal;
+        }
+    }
+
+    // ── Inline state labels (— Active / — Enabled / — Enabled voice) ─────────
+    &__toggle-state-label {
+        animation: acf-slide-in 200ms ease;
+        color: #8a5200;          // amber — scanning/active
+        font-size: 1.2rem;
+        font-weight: 700;
+
+        // Enabled but not yet scanning
+        &--ready {
+            color: var(--brand-red-coral);
+        }
+
+        // Voice alerts enabled
+        &--voice {
+            color: #007761;
+        }
+    }
+
+    &__auto-toggle-badge {
+        align-self: flex-start;
+        background: rgba(110, 121, 145, 0.12);
+        border-radius: 999px;
+        color: var(--text-less-prominent);
+        font-size: 1rem;
+        font-weight: 700;
+        letter-spacing: 0.05rem;
+        padding: 0.3rem 0.9rem;
+        transition: background 200ms ease, color 200ms ease;
+        white-space: nowrap;
+
+        // Enabled (not scanning)
+        &--on {
+            background: rgba(255, 68, 79, 0.14);
+            color: var(--brand-red-coral);
+        }
+
+        // Actively scanning — amber pulse
+        &--scanning {
+            animation: acf-badge-pulse 1.2s ease-in-out infinite;
+            background: rgba(255, 173, 58, 0.22);
+            color: #8a5200;
+        }
+
+        // Voice alerts badge
+        &--voice {
+            background: rgba(0, 148, 117, 0.16);
+            color: #007761;
+        }
+    }
+
+    // ── Scan button live-state wrapper ────────────────────────────────────────
+    &__scan-btn-inner {
+        align-items: center;
+        display: inline-flex;
+        gap: 0.6rem;
+    }
+
+    &__scan-btn-spinner {
+        animation: acf-spin 1s linear infinite;
+        display: inline-block;
+        font-style: normal;
+    }
+
+    &__signal-legend {
+        background: rgba(110, 121, 145, 0.06);
+        border: 1px dashed rgba(110, 121, 145, 0.2);
+        border-radius: 6px;
+        padding: 0.8rem 1.2rem;
+    }
+
+// ── Signal quality badges ─────────────────────────────────────────────────────
+    &__signal-badge {
+        border-radius: 6px;
+        font-size: 1.15rem;
+        font-weight: 800;
+        letter-spacing: 0.02rem;
+        margin-bottom: 0.4rem;
+        padding: 0.5rem 1rem;
+
+        &--super-ultra-strong {
+            background: linear-gradient(135deg, rgba(255, 215, 0, 0.18), rgba(180, 0, 255, 0.18));
+            border: 1px solid rgba(200, 100, 255, 0.7);
+            color: #c000ff;
+            text-shadow: 0 0 8px rgba(200, 100, 255, 0.5);
+        }
+
+        &--advanced-ultra-high {
+            background: linear-gradient(135deg, rgba(0, 229, 255, 0.16), rgba(0, 80, 200, 0.16));
+            border: 1px solid rgba(0, 200, 255, 0.65);
+            color: #0090d0;
+            text-shadow: 0 0 6px rgba(0, 200, 255, 0.4);
+        }
+
+        &--ultra-strong {
+            background: rgba(255, 0, 20, 0.14);
+            border: 1px solid rgba(255, 0, 20, 0.5);
+            color: #cc001a;
+        }
+
+        &--strong {
+            background: rgba(255, 120, 0, 0.13);
+            border: 1px solid rgba(255, 120, 0, 0.45);
+            color: #b35200;
+        }
+
+        &--abnormal-strong {
+            background: rgba(255, 200, 0, 0.13);
+            border: 1px solid rgba(255, 200, 0, 0.45);
+            color: #8a6000;
+        }
+
+        &--medium {
+            background: rgba(0, 120, 220, 0.1);
+            border: 1px solid rgba(0, 120, 220, 0.35);
+            color: #0057a8;
+        }
+
+        &--normal {
+            background: rgba(0, 148, 117, 0.1);
+            border: 1px solid rgba(0, 148, 117, 0.35);
+            color: #007761;
+        }
+    }
+
+// ── Candidate with signal quality variant ─────────────────────────────────────
+    &__candidate {
+        &--locked {
+            border-color: #f0a500 !important;
+            box-shadow: 0 0 0 2px rgba(240, 165, 0, 0.22) !important;
+        }
+
+        &--signal-super-ultra-strong {
+            border-color: rgba(200, 0, 255, 0.75);
+            box-shadow: 0 0 0 2px rgba(200, 0, 255, 0.22), 0 0 12px rgba(200, 0, 255, 0.12);
+        }
+
+        &--signal-advanced-ultra-high {
+            border-color: rgba(0, 200, 255, 0.7);
+            box-shadow: 0 0 0 2px rgba(0, 200, 255, 0.18), 0 0 10px rgba(0, 200, 255, 0.1);
+        }
+
+        &--signal-ultra-strong {
+            border-color: rgba(255, 0, 20, 0.65);
+            box-shadow: 0 0 0 1px rgba(255, 0, 20, 0.2);
+        }
+
+        &--signal-strong {
+            border-color: rgba(255, 120, 0, 0.6);
+        }
+
+        &--signal-abnormal-strong {
+            border-color: rgba(255, 200, 0, 0.55);
+        }
+
+        &--signal-medium {
+            border-color: rgba(0, 120, 220, 0.45);
+        }
+
+        &--signal-normal {
+            border-color: rgba(0, 148, 117, 0.45);
+        }
+    }
+
+    &__candidate-row {
+        align-items: flex-start;
+        display: flex;
+        gap: 0.8rem;
+    }
+
+// ── Lock button (per-candidate during auto-scan) ──────────────────────────────
+    &__lock-btn {
+        background: transparent;
+        border: 0;
+        border-radius: 4px;
+        cursor: pointer;
+        font-size: 1.5rem;
+        line-height: 1;
+        margin-left: auto;
+        padding: 0.2rem 0.4rem;
+        transition: transform 120ms ease;
+
+        &:hover {
+            transform: scale(1.2);
+        }
+
+        &--locked {
+            filter: drop-shadow(0 0 4px rgba(240, 165, 0, 0.7));
+        }
+    }
+
+// ── Journal signal entry colours ──────────────────────────────────────────────
+    &__journal-entry {
+        &--super-ultra-strong {
+            color: #c000ff !important;
+            font-weight: 900;
+            text-shadow: 0 0 6px rgba(200, 0, 255, 0.35);
+        }
+
+        &--advanced-ultra-high {
+            color: #0090d0 !important;
+            font-weight: 800;
+            text-shadow: 0 0 5px rgba(0, 200, 255, 0.3);
+        }
+
+        &--ultra-strong {
+            color: #cc001a !important;
+            font-weight: 800;
+        }
+
+        &--strong {
+            color: #b35200 !important;
+            font-weight: 700;
+        }
+
+        &--abnormal-strong {
+            color: #8a6000 !important;
+            font-weight: 700;
+        }
+
+        &--medium {
+            color: #0057a8 !important;
+            font-weight: 700;
+        }
+
+        &--normal {
+            color: #007761 !important;
+            font-weight: 700;
+        }
+
+        &--invalidated {
+            color: rgba(110, 121, 145, 0.55) !important;
+            font-size: 1.1rem;
+            font-style: italic;
+            font-weight: 500;
+            opacity: 0.75;
+        }
+
+        &--rank-up {
+            color: #00e5ff !important;
+            font-weight: 800;
+        }
+
+        &--rank-down {
+            color: #ff9800 !important;
+            font-style: italic;
+            font-weight: 700;
+        }
+    }
+}
+
+// ── Responsive ────────────────────────────────────────────────────────────────
+@media (max-width: 900px) {
+    .acf-panel {
+        &__hero {
+            flex-direction: column;
+        }
+
+        &__columns {
+            grid-template-columns: 1fr;
+        }
+
+        &__group-row {
+            align-items: flex-start;
+            flex-direction: column;
+        }
+    }
+}

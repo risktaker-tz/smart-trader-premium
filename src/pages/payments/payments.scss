@@ -1,0 +1,1306 @@
+.payments-page {
+    background: var(--general-main-1);
+    color: var(--text-prominent);
+    height: var(--tab-content-height);
+    overflow: auto;
+    padding: clamp(1.4rem, 3vw, 2.4rem);
+    // Claim the entire tab-content width in every state, exactly like the
+    // payment agent flow — never leave dead space on the right.
+    width: 100%;
+}
+
+.payments-shell {
+    margin: 0 auto;
+    max-width: 148rem;
+    width: 100%;
+}
+
+.payments-hero {
+    align-items: center;
+    border-bottom: 1px solid var(--border-normal);
+    color: var(--text-prominent);
+    display: flex;
+    gap: 1.6rem;
+    justify-content: space-between;
+    padding: 0.4rem 0 1.4rem;
+
+    @media (max-width: 900px) {
+        align-items: stretch;
+        flex-direction: column;
+    }
+
+    h1 {
+        color: var(--text-prominent);
+        font-size: 2.8rem;
+        letter-spacing: 0;
+        line-height: 1.2;
+        margin: 0.8rem 0 0;
+    }
+
+    &__badge {
+        align-items: center;
+        background: var(--brand-secondary);
+        border-radius: 999px;
+        color: #ffffff;
+        display: inline-flex;
+        font-size: 1.2rem;
+        font-weight: 800;
+        gap: 0.6rem;
+        padding: 0.6rem 1rem;
+        text-transform: uppercase;
+    }
+
+    &__account {
+        align-items: center;
+        background: var(--general-section-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        display: flex;
+        gap: 1.2rem;
+        min-width: 0;
+        padding: 0.8rem 1rem 0.8rem 1.2rem;
+
+        span {
+            color: var(--text-less-prominent);
+            font-size: 1.1rem;
+        }
+
+        strong {
+            color: var(--text-prominent);
+            display: block;
+            font-size: 1.5rem;
+            margin-top: 0.2rem;
+            overflow-wrap: anywhere;
+        }
+
+        button {
+            align-items: center;
+            background: transparent;
+            border: 1px solid var(--border-normal);
+            border-radius: 0.6rem;
+            color: var(--text-prominent);
+            cursor: pointer;
+            display: inline-flex;
+            height: 4.4rem;
+            justify-content: center;
+            width: 4.4rem;
+
+            &:hover,
+            &:focus-visible {
+                border-color: var(--border-active);
+                color: var(--text-info-blue);
+                outline: none;
+            }
+
+            &:disabled {
+                cursor: not-allowed;
+                opacity: 0.45;
+            }
+        }
+    }
+
+    &__identity {
+        min-width: 14rem;
+    }
+
+    &__actions {
+        display: flex;
+        gap: 0.6rem;
+    }
+}
+
+.payments-mode-tabs {
+    background: var(--general-section-1);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    display: grid;
+    gap: 0.8rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 1.4rem;
+    padding: 0.6rem;
+
+    button {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.6rem;
+        color: var(--text-less-prominent);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 1.5rem;
+        font-weight: 800;
+        gap: 0.8rem;
+        justify-content: center;
+        min-height: 4.4rem;
+        padding: 1rem;
+
+        &:focus-visible {
+            box-shadow: 0 0 0 0.3rem rgba(19, 189, 182, 0.18);
+            outline: none;
+        }
+    }
+
+    &__active {
+        background: var(--button-primary-default) !important;
+        color: var(--text-colored-background) !important;
+    }
+}
+
+.payments-mode-content {
+    display: block;
+}
+
+.payments-status {
+    align-items: center;
+    border-radius: 0.8rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    font-size: 1.4rem;
+    font-weight: 700;
+    justify-content: space-between;
+    line-height: 1.5;
+    margin-top: 1.4rem;
+    padding: 1.2rem 1.4rem;
+
+    button {
+        background: var(--general-main-2);
+        border: 1px solid currentColor;
+        border-radius: 0.6rem;
+        color: inherit;
+        cursor: pointer;
+        font-size: 1.3rem;
+        font-weight: 700;
+        padding: 0.7rem 1rem;
+    }
+
+    &--error {
+        background: var(--transparent-danger);
+        border: 1px solid var(--text-loss-danger);
+        color: var(--text-loss-danger);
+    }
+
+    &--info {
+        background: var(--transparent-info);
+        border: 1px solid var(--text-info-blue);
+        color: var(--text-info-blue);
+    }
+
+    &--success {
+        background: var(--transparent-success);
+        border: 1px solid var(--text-profit-success);
+        color: var(--text-profit-success);
+    }
+}
+
+// The payment-permission notice: shown only while the session actually holds
+// the elevated payment permission, with the one-click disconnect that returns
+// the app to its trade-only login state.
+.payments-permission-row {
+    align-items: center;
+    background: var(--general-main-2);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.8rem;
+    justify-content: space-between;
+    margin-top: 1.4rem;
+    padding: 1rem 1.4rem;
+
+    span {
+        align-items: center;
+        display: inline-flex;
+        font-size: 1.3rem;
+        font-weight: 700;
+        gap: 0.6rem;
+        line-height: 1.5;
+    }
+
+    button {
+        background: var(--general-main-2);
+        border: 1px solid currentColor;
+        border-radius: 0.6rem;
+        color: inherit;
+        cursor: pointer;
+        font-size: 1.3rem;
+        font-weight: 700;
+        padding: 0.7rem 1rem;
+    }
+}
+
+.payments-flow-card {
+    background: var(--general-section-1);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    box-shadow: 0 2rem 5rem rgba(17, 23, 34, 0.08);
+    margin-top: 1.4rem;
+    min-width: 0;
+    padding: 1.4rem;
+}
+
+.payments-agent-workspace {
+    display: grid;
+    gap: 1.4rem;
+    grid-template-columns: minmax(0, 1fr) minmax(30rem, 42rem);
+    min-width: 0;
+
+    @media (max-width: 1120px) {
+        grid-template-columns: 1fr;
+    }
+}
+
+.payments-agent-workspace__navigation {
+    align-items: center;
+    border-bottom: 1px solid var(--border-divider);
+    display: flex;
+    gap: 1.2rem;
+    justify-content: space-between;
+    margin-bottom: 1.4rem;
+    padding-bottom: 1.2rem;
+
+    button {
+        align-items: center;
+        background: transparent;
+        border: 1px solid var(--border-normal);
+        border-radius: 0.6rem;
+        color: var(--text-prominent);
+        cursor: pointer;
+        display: inline-flex;
+        font-size: 1.3rem;
+        font-weight: 800;
+        gap: 0.7rem;
+        min-height: 4.4rem;
+        padding: 0.8rem 1.2rem;
+
+        &:hover,
+        &:focus-visible {
+            border-color: var(--border-active);
+            color: var(--text-info-blue);
+            outline: none;
+        }
+    }
+
+    span {
+        color: var(--text-less-prominent);
+        font-size: 1.2rem;
+        font-weight: 700;
+        text-align: right;
+    }
+
+    @media (max-width: 520px) {
+        align-items: stretch;
+        flex-direction: column;
+
+        span {
+            text-align: left;
+        }
+    }
+}
+
+.payments-flow-main {
+    display: grid;
+    gap: 1.4rem;
+    grid-template-columns: minmax(28rem, 0.9fr) minmax(32rem, 1fr);
+    min-width: 0;
+
+    @media (max-width: 760px) {
+        grid-template-columns: 1fr;
+    }
+}
+
+.payments-agent-browser,
+.payments-agent-details,
+.payments-action-panel {
+    background: var(--general-main-2);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    min-width: 0;
+    padding: 1.6rem;
+}
+
+.payments-agent-browser__header,
+.payments-panel__header {
+    align-items: flex-start;
+    display: flex;
+    gap: 1rem;
+    justify-content: space-between;
+    margin-bottom: 1.4rem;
+
+    h2 {
+        color: var(--text-prominent);
+        font-size: 2rem;
+        letter-spacing: 0;
+        margin: 0 0 0.4rem;
+    }
+
+    p {
+        color: var(--text-less-prominent);
+        font-size: 1.3rem;
+        line-height: 1.5;
+        margin: 0;
+    }
+
+    svg {
+        color: var(--brand-secondary);
+        flex: 0 0 auto;
+    }
+}
+
+.payments-agent-browser__favorites {
+    color: var(--text-less-prominent);
+    display: block;
+    font-size: 1.2rem;
+    font-weight: 700;
+    margin-top: 0.5rem;
+}
+
+.payments-input {
+    background: var(--general-main-1);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.6rem;
+    color: var(--text-prominent);
+    display: block;
+    font-size: 1.4rem;
+    margin-bottom: 1rem;
+    outline: none;
+    padding: 1.1rem 1.2rem;
+    width: 100%;
+
+    &:focus {
+        border-color: var(--border-active);
+        box-shadow: 0 0 0 0.3rem rgba(19, 189, 182, 0.12);
+    }
+}
+
+.payments-agent-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+    max-height: 50rem;
+    overflow: auto;
+}
+
+.payments-agent-card {
+    background: var(--general-section-2);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    color: var(--text-prominent);
+    position: relative;
+
+    strong {
+        font-size: 1.4rem;
+        line-height: 1.3;
+    }
+
+    span {
+        color: var(--text-less-prominent);
+        font-size: 1.2rem;
+        line-height: 1.45;
+    }
+
+    &__title {
+        align-items: flex-start;
+        display: flex;
+        gap: 0.8rem;
+        justify-content: space-between;
+        padding-right: 3.2rem;
+        width: 100%;
+    }
+
+    &__select {
+        background: transparent;
+        border: 0;
+        color: inherit;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        padding: 1.2rem;
+        text-align: left;
+        width: 100%;
+    }
+
+    &__favorite {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 0.4rem;
+        color: var(--text-less-prominent);
+        cursor: pointer;
+        display: inline-flex;
+        height: 3.2rem;
+        justify-content: center;
+        position: absolute;
+        right: 0.8rem;
+        top: 0.8rem;
+        width: 3.2rem;
+
+        &:hover,
+        &:focus-visible,
+        &--active {
+            color: var(--status-warning);
+            outline: none;
+        }
+    }
+
+    &__status {
+        border: 1px solid var(--border-normal);
+        border-radius: 0.4rem;
+        flex: 0 0 auto;
+        font-size: 1rem !important;
+        font-weight: 800;
+        padding: 0.25rem 0.45rem;
+    }
+
+    &:hover,
+    &:focus-within,
+    &--active {
+        border-color: var(--border-active);
+        outline: none;
+    }
+
+    &--active {
+        background: var(--button-tertiary-hover);
+    }
+}
+
+.payments-details {
+    display: grid;
+    gap: 1rem;
+
+    div {
+        background: var(--general-section-2);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        padding: 1.2rem;
+    }
+
+    span {
+        color: var(--text-less-prominent);
+        display: block;
+        font-size: 1.2rem;
+        margin-bottom: 0.4rem;
+    }
+
+    strong {
+        color: var(--text-prominent);
+        display: block;
+        font-size: 1.4rem;
+        line-height: 1.45;
+        overflow-wrap: anywhere;
+    }
+
+    &__note {
+        color: var(--text-less-prominent);
+        font-size: 1.3rem;
+        line-height: 1.55;
+        margin: 0.4rem 0 0;
+        white-space: pre-wrap;
+    }
+}
+
+.payments-contact-actions {
+    display: flex !important;
+    flex-wrap: wrap;
+    gap: 0.8rem !important;
+
+    a {
+        align-items: center;
+        background: var(--button-tertiary-hover);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.6rem;
+        color: var(--text-info-blue);
+        display: inline-flex;
+        font-size: 1.2rem;
+        font-weight: 800;
+        gap: 0.5rem;
+        min-height: 4.4rem;
+        overflow-wrap: anywhere;
+        padding: 0.8rem 1rem;
+        text-decoration: none;
+    }
+}
+
+.payments-field-error {
+    color: var(--text-loss-danger);
+    font-size: 1.2rem;
+    line-height: 1.4;
+    margin: -0.4rem 0 1rem;
+}
+
+.payments-note {
+    align-items: flex-start;
+    background: var(--status-alert-background);
+    border: 1px solid var(--text-warning);
+    border-radius: 0.8rem;
+    color: #7b5b12;
+    display: flex;
+    font-size: 1.3rem;
+    gap: 0.9rem;
+    line-height: 1.5;
+    padding: 1rem;
+}
+
+.payments-withdraw-steps {
+    display: grid;
+    gap: 0.6rem;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 1.2rem;
+}
+
+.payments-withdraw-steps__item {
+    background: var(--general-section-2);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.6rem;
+    color: var(--text-less-prominent);
+    font-size: 1.2rem;
+    font-weight: 800;
+    padding: 0.8rem;
+    text-align: center;
+
+    &--active {
+        border-color: var(--border-active);
+        color: var(--text-prominent);
+    }
+}
+
+.payments-selected-agent,
+.payments-receipt {
+    background: var(--general-section-2);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    display: grid;
+    gap: 0.6rem;
+    margin-bottom: 1.2rem;
+    padding: 1.2rem;
+
+    span,
+    small {
+        color: var(--text-less-prominent);
+        font-size: 1.2rem;
+        line-height: 1.4;
+    }
+
+    strong {
+        color: var(--text-prominent);
+        font-size: 1.5rem;
+        line-height: 1.4;
+        overflow-wrap: anywhere;
+    }
+}
+
+.payments-receipt {
+    margin-top: 1.2rem;
+}
+
+.payments-divider {
+    background: var(--border-divider);
+    height: 1px;
+    margin: 1.4rem 0;
+}
+
+.payments-empty,
+.payments-footer-note {
+    color: var(--text-less-prominent);
+    font-size: 1.3rem;
+    line-height: 1.5;
+}
+
+.payments-empty {
+    background: var(--general-section-2);
+    border: 1px dashed var(--border-normal);
+    border-radius: 0.8rem;
+    padding: 1.8rem;
+    text-align: center;
+}
+
+.payments-primary-button,
+.payments-secondary-button,
+.payments-screenshot-button {
+    align-items: center;
+    border: 0;
+    border-radius: 0.6rem;
+    cursor: pointer;
+    display: inline-flex;
+    font-size: 1.4rem;
+    font-weight: 800;
+    gap: 0.6rem;
+    justify-content: center;
+    min-height: 4.2rem;
+    padding: 1rem 1.4rem;
+    width: 100%;
+
+    &:disabled {
+        cursor: not-allowed;
+        opacity: 0.45;
+    }
+}
+
+.payments-primary-button {
+    background: var(--button-primary-default);
+    color: var(--text-colored-background);
+}
+
+.payments-secondary-button {
+    background: var(--button-secondary-default);
+    color: var(--text-colored-background);
+    margin-bottom: 1rem;
+}
+
+.payments-screenshot-button {
+    background: var(--button-tertiary-hover);
+    color: var(--text-info-blue);
+}
+
+.payments-footer-note {
+    margin-top: 1.4rem;
+}
+
+// ---------------------------------------------------------------------------
+// Service switch — Payment Agent | Mobile Services
+// ---------------------------------------------------------------------------
+
+.payments-service-switch {
+    display: grid;
+    gap: 1rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 1.4rem 0 0.4rem;
+
+    @media (max-width: 640px) {
+        grid-template-columns: 1fr;
+    }
+
+    &__option {
+        align-items: center;
+        background: var(--general-section-1);
+        border: 0.2rem solid var(--border-normal);
+        border-radius: 0.8rem;
+        color: var(--text-prominent);
+        cursor: pointer;
+        display: flex;
+        gap: 0.9rem;
+        padding: 1.1rem 1.3rem;
+        text-align: left;
+        transition: border-color 0.15s ease;
+
+        svg {
+            flex-shrink: 0;
+        }
+
+        span {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+        }
+
+        strong {
+            font-size: 1.5rem;
+        }
+
+        small {
+            color: var(--text-less-prominent);
+            font-size: 1.15rem;
+        }
+
+        &:hover {
+            border-color: var(--brand-secondary);
+        }
+
+        &--active {
+            border-color: var(--brand-secondary);
+            box-shadow: 0 0 0 0.1rem var(--brand-secondary) inset;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Mobile Services flow
+// ---------------------------------------------------------------------------
+
+.payments-mobile {
+    background: var(--general-section-1);
+    border: 1px solid var(--border-normal);
+    border-radius: 0.8rem;
+    margin-top: 1.4rem;
+    padding: 1.6rem;
+    width: 100%;
+
+    &__header {
+        align-items: flex-start;
+        border-bottom: 1px solid var(--border-normal);
+        display: flex;
+        gap: 1rem;
+        justify-content: space-between;
+        padding-bottom: 1.2rem;
+
+        @media (max-width: 760px) {
+            align-items: stretch;
+            flex-direction: column;
+            gap: 0.9rem;
+        }
+
+        h2 {
+            color: var(--text-prominent);
+            font-size: 2rem;
+            margin: 0 0 0.3rem;
+        }
+
+        p {
+            color: var(--text-less-prominent);
+            margin: 0;
+            max-width: 62rem;
+        }
+    }
+
+    &__header-actions {
+        align-items: center;
+        display: flex;
+        flex-shrink: 0;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+    }
+
+    // The workspace claims the full page width like the payment agent flow:
+    // the transaction column on the left, live facts and history on the right.
+    // The column template is byte-identical to .payments-agent-workspace so
+    // both services reserve the exact same space across the entire page.
+    &__workspace {
+        display: grid;
+        gap: 1.4rem;
+        grid-template-columns: minmax(0, 1fr) minmax(30rem, 42rem);
+        margin-top: 1.4rem;
+        min-width: 0;
+
+        @media (max-width: 1120px) {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    &__main {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+        min-width: 0;
+    }
+
+    &__rail {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+        min-width: 0;
+    }
+
+    &__section {
+        background: var(--general-main-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        min-width: 0;
+        padding: 1.2rem 1.3rem;
+    }
+
+    &__section-head {
+        align-items: center;
+        display: flex;
+        gap: 0.8rem;
+        justify-content: space-between;
+        margin-bottom: 0.9rem;
+
+        h3 {
+            align-items: center;
+            color: var(--text-prominent);
+            display: flex;
+            font-size: 1.45rem;
+            gap: 0.6rem;
+            margin: 0;
+
+            svg {
+                color: var(--brand-secondary);
+                flex-shrink: 0;
+            }
+        }
+
+        > span {
+            color: var(--text-less-prominent);
+            font-size: 1.15rem;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+    }
+
+    // The market picker is a single dropdown menu holding every supportable
+    // country; the workspace below renders only the selected market's details.
+    &__markets {
+        margin: 0;
+    }
+
+    &__market-select {
+        appearance: none;
+        background: var(--general-section-2)
+            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1.5 1.5 6 6l4.5-4.5' fill='none' stroke='%2376839c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+            no-repeat right 1.1rem center;
+        border: 0.2rem solid var(--border-normal);
+        border-radius: 0.8rem;
+        color: var(--text-prominent);
+        cursor: pointer;
+        font-family: inherit;
+        font-size: 1.4rem;
+        font-weight: 700;
+        padding: 0.9rem 3.4rem 0.9rem 1.1rem;
+        text-overflow: ellipsis;
+        transition: border-color 0.15s ease;
+        width: 100%;
+
+        &:hover,
+        &:focus-visible {
+            border-color: var(--border-active);
+            outline: none;
+        }
+
+        &:focus-visible {
+            border-color: var(--brand-secondary);
+            box-shadow: 0 0 0 0.1rem var(--brand-secondary) inset;
+        }
+
+        &:disabled {
+            cursor: default;
+            opacity: 0.6;
+        }
+    }
+
+    &__markets-note {
+        margin-top: 1.4rem;
+
+        // The retry control rides along with the honest note — pinned to the
+        // end of the row and never stretched or squashed by the wrapped text.
+        .payments-mobile__markets-retry {
+            align-self: center;
+            flex-shrink: 0;
+            margin-left: auto;
+            white-space: nowrap;
+        }
+    }
+
+    &__facts {
+        display: flex;
+        flex-direction: column;
+        gap: 0.7rem;
+        margin: 0;
+
+        > div {
+            align-items: baseline;
+            display: flex;
+            gap: 1rem;
+            justify-content: space-between;
+        }
+
+        dt {
+            color: var(--text-less-prominent);
+            font-size: 1.2rem;
+        }
+
+        dd {
+            color: var(--text-prominent);
+            font-size: 1.3rem;
+            font-weight: 800;
+            margin: 0;
+            text-align: right;
+        }
+    }
+
+    &__balance-value {
+        color: var(--text-prominent);
+        font-size: 1.8rem;
+        font-weight: 800;
+        margin: 0 0 0.4rem;
+
+        span {
+            color: var(--text-less-prominent);
+            font-size: 1.2rem;
+            font-weight: 700;
+        }
+    }
+
+    &__steps-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+        list-style: none;
+        margin: 0;
+        padding: 0;
+
+        li {
+            align-items: flex-start;
+            color: var(--text-prominent);
+            display: flex;
+            font-size: 1.25rem;
+            gap: 0.7rem;
+            line-height: 1.5;
+
+            svg {
+                color: var(--brand-secondary);
+                flex-shrink: 0;
+                margin-top: 0.2rem;
+            }
+        }
+    }
+
+    &__rail-note {
+        color: var(--text-less-prominent);
+        font-size: 1.2rem;
+        line-height: 1.5;
+        margin: 0;
+    }
+
+    &__connect {
+        align-items: center;
+        background: var(--general-main-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        display: flex;
+        gap: 1.2rem;
+        margin-top: 1.2rem;
+        padding: 1.2rem;
+
+        @media (max-width: 760px) {
+            align-items: stretch;
+            flex-direction: column;
+        }
+
+        svg {
+            color: var(--brand-secondary);
+            flex-shrink: 0;
+        }
+
+        h3 {
+            color: var(--text-prominent);
+            font-size: 1.6rem;
+            margin: 0 0 0.3rem;
+        }
+
+        p {
+            color: var(--text-less-prominent);
+            margin: 0 0 0.8rem;
+        }
+    }
+
+    &__chip {
+        align-items: center;
+        background: var(--transparent-success);
+        border-radius: 999px;
+        color: var(--text-success);
+        display: inline-flex;
+        font-size: 1.2rem;
+        font-weight: 700;
+        gap: 0.5rem;
+        padding: 0.5rem 1rem;
+    }
+
+    &__form {
+        display: flex;
+        flex-direction: column;
+        gap: 1.1rem;
+    }
+
+    &__panel {
+        display: block;
+    }
+
+    &__channels {
+        display: grid;
+        gap: 0.8rem;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+
+        button {
+            align-items: center;
+            background: var(--general-main-1);
+            border: 0.2rem solid var(--border-normal);
+            border-radius: 0.8rem;
+            color: var(--text-prominent);
+            cursor: pointer;
+            display: flex;
+            gap: 0.7rem;
+            justify-content: center;
+            padding: 0.9rem 1rem;
+
+            &--active {
+                border-color: var(--brand-secondary);
+            }
+        }
+    }
+
+    &__label {
+        color: var(--text-less-prominent);
+        display: block;
+        font-size: 1.15rem;
+        margin-bottom: 0.4rem;
+    }
+
+    &__estimate {
+        align-items: center;
+        color: var(--text-prominent);
+        display: flex;
+        flex-wrap: wrap;
+        font-size: 1.2rem;
+        gap: 0.4rem 0.6rem;
+        margin: 0.4rem 0 0;
+    }
+
+    &__refresh {
+        align-items: center;
+        background: transparent;
+        border: 1px solid var(--border-normal);
+        border-radius: 0.5rem;
+        color: var(--text-prominent);
+        cursor: pointer;
+        display: inline-flex;
+        height: 2.8rem;
+        justify-content: center;
+        padding: 0;
+        width: 2.8rem;
+    }
+
+    &__summary {
+        background: var(--general-main-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        display: grid;
+        gap: 0.8rem;
+        grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+        margin: 1rem 0;
+
+        > div {
+            min-width: 0;
+            padding: 0.9rem 1.1rem;
+        }
+
+        span {
+            color: var(--text-less-prominent);
+            display: block;
+            font-size: 1.1rem;
+        }
+
+        strong {
+            color: var(--text-prominent);
+            overflow-wrap: anywhere;
+        }
+
+        &--failed {
+            border-color: var(--text-loss-danger);
+        }
+
+        &--done {
+            border-color: var(--text-success);
+        }
+    }
+
+    &__monitor-header {
+        align-items: flex-start;
+        display: flex;
+        gap: 1rem;
+        justify-content: space-between;
+        margin-top: 0.6rem;
+
+        h3 {
+            color: var(--text-prominent);
+            font-size: 1.7rem;
+            margin: 0;
+        }
+
+        p {
+            color: var(--text-less-prominent);
+            margin: 0.3rem 0 0;
+        }
+    }
+
+    &__live {
+        align-items: center;
+        background: var(--general-main-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 999px;
+        color: var(--text-less-prominent);
+        display: inline-flex;
+        flex-shrink: 0;
+        font-size: 1.1rem;
+        gap: 0.4rem;
+        padding: 0.4rem 0.9rem;
+
+        &::before {
+            background: var(--text-less-prominent);
+            border-radius: 50%;
+            content: '';
+            display: inline-block;
+            height: 0.7rem;
+            width: 0.7rem;
+        }
+
+        &--on {
+            color: var(--text-success);
+
+            &::before {
+                background: var(--text-success);
+            }
+        }
+    }
+
+    &__monitor-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+        margin-top: 0.4rem;
+
+        .payments-secondary-button {
+            margin-bottom: 0;
+        }
+    }
+
+    &__action-box {
+        background: var(--general-main-1);
+        border: 1px solid var(--brand-secondary);
+        border-radius: 0.8rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.8rem;
+        margin-top: 1rem;
+        padding: 1.1rem;
+
+        h4 {
+            color: var(--text-prominent);
+            margin: 0;
+        }
+
+        p {
+            color: var(--text-less-prominent);
+            margin: 0;
+
+            strong {
+                color: var(--text-prominent);
+            }
+        }
+
+        .payments-primary-button {
+            align-self: flex-start;
+        }
+    }
+
+    // Transaction progress uses four stages in the Mobile Payments flow (the shared
+    // default is three) — the grid must match or the last chip wraps.
+    .payments-withdraw-steps {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    &__code-step {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        margin-top: 1.2rem;
+
+        p {
+            color: var(--text-prominent);
+            margin: 0;
+        }
+    }
+
+    &__checkout {
+        background: var(--general-main-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+        margin-bottom: 1.2rem;
+        padding: 1.1rem;
+
+        h4 {
+            color: var(--text-prominent);
+            margin: 0;
+        }
+
+        > div {
+            span {
+                color: var(--text-less-prominent);
+                display: block;
+                font-size: 1.1rem;
+            }
+
+            strong {
+                color: var(--text-prominent);
+            }
+        }
+
+        .payments-primary-button {
+            align-self: flex-start;
+            margin-bottom: 0;
+        }
+    }
+
+    &__history {
+        // The history is a rail section card; only the list scrolls so the
+        // rail never grows endlessly with the ledger.
+        display: flex;
+        flex-direction: column;
+    }
+
+    &__history-list {
+        display: flex;
+        flex-direction: column;
+        gap: 0.7rem;
+        list-style: none;
+        margin: 0;
+        max-height: 30rem;
+        overflow-y: auto;
+        padding: 0;
+
+        li {
+            align-items: center;
+            background: var(--general-section-2);
+            border: 1px solid var(--border-normal);
+            border-radius: 0.7rem;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem 1rem;
+            justify-content: space-between;
+            padding: 0.8rem 1rem;
+
+            > div {
+                align-items: center;
+                display: flex;
+                flex-wrap: wrap;
+                gap: 0.5rem 1rem;
+
+                &:last-child {
+                    color: var(--text-less-prominent);
+                    font-size: 1.15rem;
+                }
+            }
+
+            strong {
+                color: var(--text-prominent);
+            }
+
+            span {
+                color: var(--text-less-prominent);
+            }
+
+            .payments-secondary-button {
+                margin-bottom: 0;
+                min-height: 3.2rem;
+                padding: 0.4rem 1rem;
+            }
+        }
+    }
+
+    &__footnote {
+        color: var(--text-less-prominent);
+        font-size: 1.15rem;
+    }
+
+    &__link-button {
+        align-items: center;
+        display: inline-flex;
+        gap: 0.5rem;
+        justify-content: center;
+        text-decoration: none;
+        width: fit-content;
+    }
+}

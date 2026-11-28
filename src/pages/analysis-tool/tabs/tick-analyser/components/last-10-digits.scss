@@ -1,0 +1,357 @@
+.digit-cycle {
+    background-color: var(--general-section-1);
+    border-radius: 8px;
+    padding: 1.6rem;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    width: 100%;
+
+    &__header {
+        margin-bottom: 1.6rem;
+        border-bottom: 1px solid var(--border-disabled);
+        padding-bottom: 0.8rem;
+    }
+
+    &__loading,
+    &__error {
+        padding: 1.6rem 0;
+        text-align: center;
+    }
+
+    &__wheel {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0;
+        position: relative;
+    }
+
+    &__row {
+        display: flex;
+        gap: 1rem;
+        justify-content: center;
+        align-items: center;
+        width: 100%;
+    }
+
+    &__divider {
+        width: 80%;
+        max-width: 580px;
+        height: 2px;
+        background: linear-gradient(
+            90deg,
+            transparent 0%,
+            var(--brand-coral-500) 20%,
+            var(--brand-coral-500) 80%,
+            transparent 100%
+        );
+        margin: 0.6rem 0;
+        position: relative;
+
+        &::before {
+            content: '|';
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            color: var(--brand-coral-500);
+            font-weight: 700;
+            font-size: 1.1rem;
+            background: var(--general-section-1);
+            padding: 0 0.5rem;
+            line-height: 1;
+        }
+    }
+
+    &__cell {
+        position: relative;
+        width: 7rem;
+        height: 7rem;
+        border-radius: 50%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background-color: var(--general-main-2);
+        border: 2.5px solid var(--border-normal);
+        transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.15s ease, background-color 0.2s ease;
+        cursor: default;
+        flex-shrink: 0;
+
+        // ---- PREMIUM: 1st Most (rich emerald with gold accent glow) ----
+        &--max {
+            background: linear-gradient(145deg, rgba(16, 185, 80, 0.38) 0%, rgba(5, 150, 65, 0.16) 100%);
+            border-color: #22c55e;
+            box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.18), 0 0 20px rgba(34, 197, 94, 0.2), 0 6px 18px rgba(34, 197, 94, 0.25);
+        }
+
+        // ---- PREMIUM: 2nd Most (deep sapphire with luminous edge) ----
+        &--second {
+            background: linear-gradient(145deg, rgba(79, 70, 229, 0.34) 0%, rgba(55, 48, 163, 0.12) 100%);
+            border-color: #818cf8;
+            box-shadow: 0 0 0 3px rgba(129, 140, 248, 0.15), 0 0 18px rgba(129, 140, 248, 0.18), 0 6px 18px rgba(99, 102, 241, 0.22);
+        }
+
+        // ---- 3rd Most (subtle teal) ----
+        &--third {
+            background-color: rgba(20, 184, 166, 0.14);
+            border-color: #2dd4bf;
+            box-shadow: 0 2px 10px rgba(20, 184, 166, 0.15);
+        }
+
+        // ---- MODERATE: Least appearing (soft muted rose) ----
+        &--min {
+            background-color: rgba(244, 114, 122, 0.14);
+            border-color: #f87171;
+            box-shadow: 0 2px 8px rgba(244, 114, 122, 0.12);
+        }
+
+        // ---- MODERATE: 2nd Least appearing (cool steel slate) ----
+        &--second-min {
+            background-color: rgba(148, 163, 184, 0.14);
+            border-color: #94a3b8;
+            box-shadow: 0 2px 8px rgba(148, 163, 184, 0.10);
+        }
+
+        // ---- Active (latest tick) always uses coral ----
+        &--active {
+            border-color: var(--brand-coral-500) !important;
+            box-shadow: 0 0 0 4px rgba(255, 159, 28, 0.25), 0 4px 14px rgba(255, 159, 28, 0.2) !important;
+            transform: scale(1.08);
+            z-index: 2;
+        }
+    }
+
+    &__digit {
+        font-size: 1.7rem;
+        font-weight: 700;
+        line-height: 1;
+        color: var(--text-prominent);
+        opacity: 1;
+    }
+
+    &__percent {
+        font-size: 0.95rem;
+        font-weight: 700;
+        line-height: 1;
+        color: var(--text-prominent);
+        opacity: 1;
+        margin-top: 0.2rem;
+    }
+
+    &__arrow {
+        position: absolute;
+        top: -16px;
+        left: 50%;
+        transform: translateX(-50%);
+        width: 0;
+        height: 0;
+        border-left: 8px solid transparent;
+        border-right: 8px solid transparent;
+        border-top: 10px solid var(--brand-coral-500);
+        animation: digit-cycle-arrow-bounce 0.6s ease-in-out infinite alternate;
+    }
+}
+
+// Bottom row arrow points UP instead of down
+.digit-cycle__row:last-child .digit-cycle__cell--active .digit-cycle__arrow {
+    top: auto;
+    bottom: -16px;
+    border-top: none;
+    border-bottom: 10px solid var(--brand-coral-500);
+    animation-name: digit-cycle-arrow-bounce-up;
+}
+
+@keyframes digit-cycle-arrow-bounce {
+    0% {
+        transform: translateX(-50%) translateY(0);
+        opacity: 1;
+    }
+    100% {
+        transform: translateX(-50%) translateY(3px);
+        opacity: 0.7;
+    }
+}
+
+@keyframes digit-cycle-arrow-bounce-up {
+    0% {
+        transform: translateX(-50%) translateY(0);
+        opacity: 1;
+    }
+    100% {
+        transform: translateX(-50%) translateY(-3px);
+        opacity: 0.7;
+    }
+}
+
+// ---- Insight Boxes ----
+.digit-cycle__insights {
+    display: flex;
+    gap: 1.2rem;
+    margin-top: 1.6rem;
+    width: 100%;
+    justify-content: center;
+}
+
+.digit-cycle__insight-box {
+    flex: 1;
+    max-width: 280px;
+    background: var(--general-main-2);
+    border-radius: 10px;
+    padding: 1rem 1.2rem;
+    border-left: 3.5px solid transparent;
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+
+    &--gaining {
+        border-left-color: #22c55e;
+        background: linear-gradient(135deg, rgba(34, 197, 94, 0.06) 0%, var(--general-main-2) 100%);
+    }
+
+    &--stable {
+        border-left-color: #818cf8;
+        background: linear-gradient(135deg, rgba(129, 140, 248, 0.06) 0%, var(--general-main-2) 100%);
+    }
+
+    &-label {
+        font-size: 0.7rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-less-prominent);
+        line-height: 1.2;
+    }
+
+    &-digit {
+        font-size: 1.8rem;
+        font-weight: 800;
+        line-height: 1.1;
+        color: var(--text-prominent);
+    }
+
+    &-detail {
+        font-size: 0.72rem;
+        font-weight: 500;
+        color: var(--text-less-prominent);
+        line-height: 1.3;
+    }
+
+    &--gaining &-digit {
+        color: #22c55e;
+    }
+
+    &--stable &-digit {
+        color: #818cf8;
+    }
+}
+
+@media screen and (max-width: 768px) {
+    .digit-cycle {
+        padding: 1.2rem;
+
+        &__cell {
+            width: 5.8rem;
+            height: 5.8rem;
+        }
+
+        &__digit {
+            font-size: 1.4rem;
+        }
+
+        &__percent {
+            font-size: 0.8rem;
+        }
+
+        &__row {
+            gap: 0.7rem;
+        }
+
+        &__arrow {
+            top: -14px;
+            border-left-width: 7px;
+            border-right-width: 7px;
+            border-top-width: 9px;
+        }
+    }
+
+    .digit-cycle__row:last-child .digit-cycle__cell--active .digit-cycle__arrow {
+        bottom: -14px;
+        border-bottom-width: 9px;
+    }
+
+    .digit-cycle__insights {
+        gap: 0.8rem;
+        margin-top: 1.2rem;
+    }
+
+    .digit-cycle__insight-box {
+        padding: 0.8rem 1rem;
+
+        &-digit {
+            font-size: 1.5rem;
+        }
+    }
+}
+
+@media screen and (max-width: 400px) {
+    .digit-cycle {
+        padding: 1rem;
+
+        &__cell {
+            width: 4.8rem;
+            height: 4.8rem;
+        }
+
+        &__digit {
+            font-size: 1.15rem;
+        }
+
+        &__percent {
+            font-size: 0.7rem;
+        }
+
+        &__row {
+            gap: 0.5rem;
+        }
+
+        &__arrow {
+            top: -12px;
+            border-left-width: 6px;
+            border-right-width: 6px;
+            border-top-width: 8px;
+        }
+    }
+
+    .digit-cycle__row:last-child .digit-cycle__cell--active .digit-cycle__arrow {
+        bottom: -12px;
+        border-bottom-width: 8px;
+    }
+
+    .digit-cycle__insights {
+        flex-direction: column;
+        align-items: center;
+        gap: 0.6rem;
+    }
+
+    .digit-cycle__insight-box {
+        max-width: 100%;
+        flex-direction: row;
+        align-items: center;
+        gap: 0.8rem;
+        padding: 0.7rem 1rem;
+
+        &-digit {
+            font-size: 1.4rem;
+            min-width: 2rem;
+            text-align: center;
+        }
+
+        &-label {
+            font-size: 0.65rem;
+        }
+
+        &-detail {
+            font-size: 0.65rem;
+        }
+    }
+}

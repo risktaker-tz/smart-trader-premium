@@ -1,0 +1,52 @@
+.green-screen-background {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    background-color: var(--general-main-1);
+    overflow: hidden;
+    z-index: 0;
+    scrollbar-width: none; // Hide scrollbar
+    -ms-overflow-style: none; // Hide scrollbar IE/Edge
+
+    &::-webkit-scrollbar {
+        display: none; // Hide scrollbar Chrome/Safari
+    }
+
+    &__content {
+        position: absolute;
+        width: 100%;
+        height: 200%;
+        animation: scroll-up 30s linear infinite;
+        font-family: 'Courier New', monospace;
+        font-size: 1.2rem;
+        line-height: 1.8rem;
+        color: var(--status-success);
+        text-shadow: 0 0 0.5rem var(--status-success);
+        padding: 2rem;
+        box-sizing: border-box;
+        left: 0;
+        right: 0;
+        will-change: transform; // Optimize for animation
+    }
+
+    &__text {
+        width: 100%;
+        opacity: 0.9;
+        word-wrap: break-word;
+        white-space: normal;
+        display: block;
+        margin-bottom: 2rem;
+    }
+}
+
+@keyframes scroll-up {
+    0% {
+        transform: translateY(0);
+    }
+    100% {
+        transform: translateY(-50%);
+    }
+}

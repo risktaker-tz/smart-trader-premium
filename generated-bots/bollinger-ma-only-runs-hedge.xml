@@ -1,0 +1,558 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable id="only_runs_hedge_signal">only_runs_hedge_signal</variable>
+    <variable id="only_runs_hedge_message">only_runs_hedge_message</variable>
+    <variable type="" id="mm_base_stake" islocal="false" iscloud="false">MM: Base Stake</variable>
+    <variable type="" id="mm_current_stake" islocal="false" iscloud="false">MM: Current Stake</variable>
+    <variable type="" id="mm_martingale_factor" islocal="false" iscloud="false">MM: Martingale Factor</variable>
+    <variable type="" id="mm_take_profit" islocal="false" iscloud="false">MM: Take Profit</variable>
+    <variable type="" id="mm_stop_loss" islocal="false" iscloud="false">MM: Stop Loss</variable>
+    <variable type="" id="mm_session_pl" islocal="false" iscloud="false">MM: Session P/L</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_only_runs" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_only_runs" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_only_runs" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">runs</field>
+            <field name="TRADETYPE_LIST">runs</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_only_runs" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval_only_runs" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_only_runs" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_only_runs" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="or_set_base_stake">
+        <field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="or_default_base_stake">
+            <field name="NUM">0.35</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="or_set_current_stake">
+            <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+            <value name="VALUE">
+              <block type="variables_get" id="or_get_base_stake_init">
+                <field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field>
+              </block>
+            </value>
+            <next>
+              <block type="variables_set" id="or_set_martingale">
+                <field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field>
+                <value name="VALUE">
+                  <shadow type="math_number" id="or_default_martingale">
+                    <field name="NUM">2</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="variables_set" id="or_set_take_profit">
+                    <field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field>
+                    <value name="VALUE">
+                      <shadow type="math_number" id="or_default_take_profit">
+                        <field name="NUM">10</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="or_set_stop_loss">
+                        <field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field>
+                        <value name="VALUE">
+                          <shadow type="math_number" id="or_default_stop_loss">
+                            <field name="NUM">10</field>
+                          </shadow>
+                        </value>
+                        <next>
+                          <block type="variables_set" id="or_set_session_pl">
+                            <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                            <value name="VALUE">
+                              <shadow type="math_number" id="or_default_session_pl">
+                                <field name="NUM">0</field>
+                              </shadow>
+                            </value>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_only_runs">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive" id="or_duration_two_ticks">
+            <field name="NUM">2</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <block type="variables_get" id="or_trade_options_amount">
+            <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+          </block>
+        </value>
+        <field name="AMOUNT_LIMITS"></field>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_only_runs" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="or_sell_when_available">
+        <value name="IF0">
+          <block type="check_sell" id="or_check_sell_available"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_only_runs" x="760" y="260">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="controls_if" id="or_after_hedge_completed">
+        <value name="IF0">
+          <block type="hedge_completed" id="or_hedge_completed"></block>
+        </value>
+        <statement name="DO0">
+          <block type="variables_set" id="or_update_session_pl">
+            <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+            <value name="VALUE">
+              <block type="math_arithmetic" id="or_add_hedge_profit">
+                <field name="OP">ADD</field>
+                <value name="A">
+                  <block type="variables_get" id="or_get_session_pl_a">
+                    <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                  </block>
+                </value>
+                <value name="B">
+                  <block type="hedge_profit_loss" id="or_hedge_profit_loss"></block>
+                </value>
+              </block>
+            </value>
+            <next>
+              <block type="controls_if" id="or_if_hedge_win">
+                <value name="IF0">
+                  <block type="hedge_result_is" id="or_hedge_is_win">
+                    <field name="HEDGE_RESULT">win</field>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="variables_set" id="or_reset_stake_after_win">
+                    <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                    <value name="VALUE">
+                      <block type="variables_get" id="or_get_base_after_win">
+                        <field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field>
+                      </block>
+                    </value>
+                  </block>
+                </statement>
+                <next>
+                  <block type="controls_if" id="or_if_hedge_loss">
+                    <value name="IF0">
+                      <block type="hedge_result_is" id="or_hedge_is_loss">
+                        <field name="HEDGE_RESULT">loss</field>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="variables_set" id="or_martingale_after_loss">
+                        <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                        <value name="VALUE">
+                          <block type="math_arithmetic" id="or_multiply_stake">
+                            <field name="OP">MULTIPLY</field>
+                            <value name="A">
+                              <block type="variables_get" id="or_get_current_stake_loss">
+                                <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <block type="variables_get" id="or_get_martingale_loss">
+                                <field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field>
+                              </block>
+                            </value>
+                          </block>
+                        </value>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="controls_if" id="or_if_take_profit">
+                        <value name="IF0">
+                          <block type="logic_compare" id="or_cmp_take_profit">
+                            <field name="OP">GTE</field>
+                            <value name="A">
+                              <block type="variables_get" id="or_get_session_pl_tp">
+                                <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <block type="variables_get" id="or_get_take_profit">
+                                <field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field>
+                              </block>
+                            </value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="notify" id="or_notify_take_profit">
+                            <field name="NOTIFICATION_TYPE">success</field>
+                            <field name="NOTIFICATION_SOUND">silent</field>
+                            <value name="MESSAGE">
+                              <shadow type="text" id="or_txt_take_profit">
+                                <field name="TEXT">Take profit reached. Bot stopped.</field>
+                              </shadow>
+                            </value>
+                          </block>
+                        </statement>
+                        <next>
+                          <block type="controls_if" id="or_if_stop_loss">
+                            <value name="IF0">
+                              <block type="logic_compare" id="or_cmp_stop_loss">
+                                <field name="OP">LTE</field>
+                                <value name="A">
+                                  <block type="variables_get" id="or_get_session_pl_sl">
+                                    <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                                  </block>
+                                </value>
+                                <value name="B">
+                                  <block type="math_arithmetic" id="or_negative_stop_loss">
+                                    <field name="OP">MINUS</field>
+                                    <value name="A">
+                                      <shadow type="math_number" id="or_zero_for_sl">
+                                        <field name="NUM">0</field>
+                                      </shadow>
+                                    </value>
+                                    <value name="B">
+                                      <block type="variables_get" id="or_get_stop_loss">
+                                        <field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                              </block>
+                            </value>
+                            <statement name="DO0">
+                              <block type="notify" id="or_notify_stop_loss">
+                                <field name="NOTIFICATION_TYPE">error</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE">
+                                  <shadow type="text" id="or_txt_stop_loss">
+                                    <field name="TEXT">Stop loss reached. Bot stopped.</field>
+                                  </shadow>
+                                </value>
+                              </block>
+                            </statement>
+                            <next>
+                              <block type="controls_if" id="or_if_trade_again">
+                                <value name="IF0">
+                                  <block type="logic_operation" id="or_trade_again_range">
+                                    <field name="OP">AND</field>
+                                    <value name="A">
+                                      <block type="logic_compare" id="or_cmp_below_tp">
+                                        <field name="OP">LT</field>
+                                        <value name="A">
+                                          <block type="variables_get" id="or_get_session_pl_below_tp">
+                                            <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                                          </block>
+                                        </value>
+                                        <value name="B">
+                                          <block type="variables_get" id="or_get_take_profit_again">
+                                            <field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field>
+                                          </block>
+                                        </value>
+                                      </block>
+                                    </value>
+                                    <value name="B">
+                                      <block type="logic_compare" id="or_cmp_above_sl">
+                                        <field name="OP">GT</field>
+                                        <value name="A">
+                                          <block type="variables_get" id="or_get_session_pl_above_sl">
+                                            <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                                          </block>
+                                        </value>
+                                        <value name="B">
+                                          <block type="math_arithmetic" id="or_negative_stop_loss_again">
+                                            <field name="OP">MINUS</field>
+                                            <value name="A">
+                                              <shadow type="math_number" id="or_zero_for_sl_again">
+                                                <field name="NUM">0</field>
+                                              </shadow>
+                                            </value>
+                                            <value name="B">
+                                              <block type="variables_get" id="or_get_stop_loss_again">
+                                                <field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field>
+                                              </block>
+                                            </value>
+                                          </block>
+                                        </value>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                                <statement name="DO0">
+                                  <block type="hedge_reset_result" id="or_reset_hedge_result">
+                                    <next>
+                                      <block type="trade_again" id="or_trade_again"></block>
+                                    </next>
+                                  </block>
+                                </statement>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_only_runs" deletable="false" x="0" y="580">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="bollinger_ma_runs_hedge_signal" id="or_bollinger_ma_signal">
+        <field name="VARIABLE" id="only_runs_hedge_signal">only_runs_hedge_signal</field>
+        <field name="MODE">both</field>
+        <field name="TIMEFRAME">default</field>
+        <field name="APPLY_TO">close</field>
+        <value name="PERIOD">
+          <shadow type="math_number_positive" id="or_bollinger_period">
+            <field name="NUM">10</field>
+          </shadow>
+        </value>
+        <value name="DEVIATION">
+          <shadow type="math_number" id="or_bollinger_deviation">
+            <field name="NUM">0.9</field>
+          </shadow>
+        </value>
+        <value name="SHIFT">
+          <shadow type="math_number" id="or_bollinger_shift">
+            <field name="NUM">0</field>
+          </shadow>
+        </value>
+        <value name="MA_PERIOD">
+          <shadow type="math_number_positive" id="or_ma_period">
+            <field name="NUM">14</field>
+          </shadow>
+        </value>
+        <field name="MA_APPLY_TO">close</field>
+        <value name="PULLBACK_TICKS">
+          <shadow type="math_number_positive" id="or_pullback_ticks">
+            <field name="NUM">3</field>
+          </shadow>
+        </value>
+        <statement name="ON_ANALYSIS">
+          <block type="notify" id="or_notify_analysis">
+            <field name="NOTIFICATION_TYPE">info</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <block type="bollinger_ma_runs_hedge_event_title" id="or_analysis_title"></block>
+            </value>
+          </block>
+        </statement>
+        <statement name="ON_ARMED">
+          <block type="text_join" id="or_join_armed_message">
+            <field name="VARIABLE" id="only_runs_hedge_message">only_runs_hedge_message</field>
+            <statement name="STACK">
+              <block type="text_statement" id="or_armed_title_statement">
+                <value name="TEXT">
+                  <block type="bollinger_ma_runs_hedge_event_title" id="or_armed_title"></block>
+                </value>
+                <next>
+                  <block type="text_statement" id="or_armed_latest_label_statement">
+                    <value name="TEXT">
+                      <shadow type="text" id="or_armed_latest_label">
+                        <field name="TEXT">Latest ticks:</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="text_statement" id="or_armed_latest_ticks_statement">
+                        <value name="TEXT">
+                          <block type="bollinger_ma_runs_hedge_latest_ticks" id="or_armed_latest_ticks"></block>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="notify" id="or_notify_armed">
+                <field name="NOTIFICATION_TYPE">info</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="variables_get" id="or_get_armed_message">
+                    <field name="VAR" id="only_runs_hedge_message" variabletype="">only_runs_hedge_message</field>
+                  </block>
+                </value>
+              </block>
+            </next>
+          </block>
+        </statement>
+        <statement name="ON_PULLBACK">
+          <block type="text_join" id="or_join_pullback_message">
+            <field name="VARIABLE" id="only_runs_hedge_message">only_runs_hedge_message</field>
+            <statement name="STACK">
+              <block type="text_statement" id="or_pullback_title_statement">
+                <value name="TEXT">
+                  <block type="bollinger_ma_runs_hedge_event_title" id="or_pullback_title"></block>
+                </value>
+                <next>
+                  <block type="text_statement" id="or_pullback_latest_label_statement">
+                    <value name="TEXT">
+                      <shadow type="text" id="or_pullback_latest_label">
+                        <field name="TEXT">Latest ticks:</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="text_statement" id="or_pullback_latest_ticks_statement">
+                        <value name="TEXT">
+                          <block type="bollinger_ma_runs_hedge_latest_ticks" id="or_pullback_latest_ticks"></block>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="notify" id="or_notify_pullback">
+                <field name="NOTIFICATION_TYPE">info</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="variables_get" id="or_get_pullback_message">
+                    <field name="VAR" id="only_runs_hedge_message" variabletype="">only_runs_hedge_message</field>
+                  </block>
+                </value>
+              </block>
+            </next>
+          </block>
+        </statement>
+        <statement name="ON_ENTRY">
+          <block type="text_join" id="or_join_entry_message">
+            <field name="VARIABLE" id="only_runs_hedge_message">only_runs_hedge_message</field>
+            <statement name="STACK">
+              <block type="text_statement" id="or_entry_title_statement">
+                <value name="TEXT">
+                  <block type="bollinger_ma_runs_hedge_event_title" id="or_entry_title"></block>
+                </value>
+                <next>
+                  <block type="text_statement" id="or_entry_latest_label_statement">
+                    <value name="TEXT">
+                      <shadow type="text" id="or_entry_latest_label">
+                        <field name="TEXT">Latest ticks:</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="text_statement" id="or_entry_latest_ticks_statement">
+                        <value name="TEXT">
+                          <block type="bollinger_ma_runs_hedge_latest_ticks" id="or_entry_latest_ticks"></block>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="notify" id="or_notify_entry">
+                <field name="NOTIFICATION_TYPE">success</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="variables_get" id="or_get_entry_message">
+                    <field name="VAR" id="only_runs_hedge_message" variabletype="">only_runs_hedge_message</field>
+                  </block>
+                </value>
+              </block>
+            </next>
+          </block>
+        </statement>
+        <statement name="ON_INVALIDATED">
+          <block type="notify" id="or_notify_invalidated">
+            <field name="NOTIFICATION_TYPE">warn</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <block type="bollinger_ma_runs_hedge_event_title" id="or_invalidated_title"></block>
+            </value>
+          </block>
+        </statement>
+        <statement name="DO">
+          <block type="purchase_only_runs_hedge" id="or_purchase_only_runs_hedge">
+            <value name="DURATION_TICKS">
+              <shadow type="math_number_positive" id="or_hedge_duration_ticks">
+                <field name="NUM">2</field>
+              </shadow>
+            </value>
+            <value name="TOTAL_STAKE">
+              <block type="variables_get" id="or_get_current_stake_purchase">
+                <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+              </block>
+            </value>
+            <statement name="ON_REQUEST">
+              <block type="notify" id="or_notify_request">
+                <field name="NOTIFICATION_TYPE">info</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <shadow type="text" id="or_request_message">
+                    <field name="TEXT">Only Ups/Downs hedge ready. Sending both legs together.</field>
+                  </shadow>
+                </value>
+              </block>
+            </statement>
+            <statement name="ON_SUCCESS">
+              <block type="notify" id="or_notify_success">
+                <field name="NOTIFICATION_TYPE">success</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="hedge_pair_event_details" id="or_success_details"></block>
+                </value>
+              </block>
+            </statement>
+            <statement name="ON_PARTIAL">
+              <block type="notify" id="or_notify_partial">
+                <field name="NOTIFICATION_TYPE">warn</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="hedge_pair_event_details" id="or_partial_details"></block>
+                </value>
+              </block>
+            </statement>
+            <statement name="ON_ERROR">
+              <block type="notify" id="or_notify_error">
+                <field name="NOTIFICATION_TYPE">error</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <block type="hedge_pair_event_details" id="or_error_details"></block>
+                </value>
+              </block>
+            </statement>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+</xml>

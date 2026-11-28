@@ -1,0 +1,194 @@
+.community-modal {
+    &__content {
+        padding: 2.4rem;
+        min-height: 12rem;
+        max-height: 50vh;
+        overflow-y: auto;
+
+        // Custom scrollbar styling
+        &::-webkit-scrollbar {
+            width: 0.6rem;
+        }
+
+        &::-webkit-scrollbar-track {
+            background: var(--general-section-1);
+            border-radius: 0.3rem;
+        }
+
+        &::-webkit-scrollbar-thumb {
+            background: var(--text-less-prominent);
+            border-radius: 0.3rem;
+
+            &:hover {
+                background: var(--text-general);
+            }
+        }
+    }
+
+    &__item {
+        appearance: none;
+        background: transparent;
+        border: 0;
+        color: inherit;
+        font: inherit;
+        text-decoration: none;
+        text-align: left;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        padding: 1.6rem;
+        border-radius: 0.8rem;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        gap: 1.6rem;
+
+        &:hover {
+            background-color: var(--general-section-1);
+        }
+
+        &:focus-visible {
+            outline: 2px solid var(--brand-secondary);
+            outline-offset: -2px;
+        }
+    }
+
+    &__icon-wrapper {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 4rem;
+        height: 4rem;
+        border-radius: 50%;
+        background-color: var(--general-section-2);
+        flex-shrink: 0;
+        position: relative;
+
+        // Platform-specific background colors
+        &--whatsapp {
+            background-color: rgba(37, 211, 102, 0.15);
+        }
+        &--telegram {
+            background-color: rgba(0, 136, 204, 0.15);
+        }
+        &--tiktok {
+            background-color: var(--general-section-2);
+        }
+        &--facebook {
+            background-color: rgba(24, 119, 242, 0.15);
+        }
+        &--youtube {
+            background-color: rgba(255, 0, 0, 0.15);
+        }
+        &--twitter {
+            background-color: var(--general-section-2);
+        }
+        &--instagram {
+            background-color: rgba(228, 64, 95, 0.15);
+        }
+        &--website {
+            background-color: var(--general-section-2);
+        }
+        &--email {
+            background-color: var(--general-section-2);
+        }
+        &--phone {
+            background-color: rgba(0, 150, 0, 0.15);
+        }
+    }
+
+    &__custom-icon {
+        border-radius: 50%;
+        height: 100%;
+        object-fit: cover;
+        width: 100%;
+    }
+
+    &__type-icon {
+        align-items: center;
+        background: var(--general-main-1);
+        border: 1px solid var(--border-normal);
+        border-radius: 50%;
+        bottom: -0.4rem;
+        color: var(--text-prominent);
+        display: flex;
+        font-size: 0.9rem;
+        height: 1.8rem;
+        justify-content: center;
+        position: absolute;
+        right: -0.4rem;
+        width: 1.8rem;
+    }
+
+    &__icon {
+        font-size: 2rem;
+
+        // Platform-specific icon colors
+        &.fa-whatsapp {
+            color: #25d366;
+        }
+        &.fa-telegram {
+            color: #0088cc;
+        }
+        &.fa-tiktok {
+            color: var(--text-prominent);
+        }
+        &.fa-facebook {
+            color: #1877f2;
+        }
+        &.fa-youtube {
+            color: #ff0000;
+        }
+        &.fa-twitter,
+        &.fa-x-twitter {
+            color: var(--text-prominent);
+        }
+        &.fa-instagram {
+            color: #e4405f;
+        }
+        &.fa-globe {
+            color: var(--brand-secondary);
+        }
+        &.fa-envelope {
+            color: var(--text-prominent);
+        }
+        &.fa-phone {
+            color: #009600;
+        }
+    }
+
+    // Legacy support for old whatsapp icon class
+    &__whatsapp-icon {
+        font-size: 2.4rem;
+        color: #25d366;
+    }
+
+    &__text {
+        color: var(--text-general);
+    }
+
+    &__copy {
+        display: grid;
+        flex: 1;
+        gap: 0.3rem;
+        min-width: 0;
+    }
+
+    &__meta {
+        color: var(--text-less-prominent);
+    }
+
+    &__open-icon {
+        color: var(--text-less-prominent);
+        font-size: 1.2rem;
+        flex-shrink: 0;
+    }
+
+    &__loading,
+    &__empty {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 2rem;
+        color: var(--text-less-prominent);
+    }
+}

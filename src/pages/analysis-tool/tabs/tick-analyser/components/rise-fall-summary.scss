@@ -1,0 +1,216 @@
+.rise-fall-summary {
+    background-color: var(--general-section-1);
+    border-radius: 8px;
+    padding: 1.4rem;
+    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+    width: 100%;
+
+    &__header {
+        margin-bottom: 1rem;
+        border-bottom: 1px solid var(--border-disabled);
+        padding-bottom: 0.6rem;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    &__counter {
+        padding: 0.3rem 1rem;
+        border-radius: 999px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.7rem;
+
+        &--rise {
+            background-color: #22c55e;
+        }
+
+        &--fall {
+            background-color: #f87171;
+        }
+    }
+
+    // ---- Live R/F strip ----
+    &__live-strip {
+        display: flex;
+        gap: 0.5rem;
+        justify-content: center;
+        margin-bottom: 1.2rem;
+        flex-wrap: nowrap;
+        overflow: hidden;
+    }
+
+    &__live-char {
+        width: 2.2rem;
+        height: 2.2rem;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 0.85rem;
+        flex-shrink: 0;
+        transition: background-color 0.15s ease;
+
+        &--rise {
+            background-color: rgba(34, 197, 94, 0.15);
+            color: #22c55e;
+            border: 1.5px solid rgba(34, 197, 94, 0.35);
+        }
+
+        &--fall {
+            background-color: rgba(248, 113, 113, 0.15);
+            color: #f87171;
+            border: 1.5px solid rgba(248, 113, 113, 0.35);
+        }
+    }
+
+    // ---- Percentage competition bar ----
+    &__bar-section {
+        margin-bottom: 1rem;
+    }
+
+    &__bar-labels {
+        display: flex;
+        justify-content: space-between;
+        margin-bottom: 0.35rem;
+    }
+
+    &__bar-label {
+        font-size: 0.75rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        opacity: 1;
+
+        &--rise {
+            color: #22c55e;
+        }
+
+        &--fall {
+            color: #f87171;
+        }
+    }
+
+    &__bar-track {
+        display: flex;
+        height: 8px;
+        border-radius: 4px;
+        overflow: hidden;
+        background-color: var(--general-main-2);
+    }
+
+    &__bar-fill {
+        height: 100%;
+        transition: width 0.4s ease;
+
+        &--rise {
+            background: linear-gradient(90deg, #22c55e, #16a34a);
+        }
+
+        &--fall {
+            background: linear-gradient(90deg, #f87171, #ef4444);
+        }
+    }
+
+    &__bar-pcts {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 0.3rem;
+    }
+
+    &__bar-pct {
+        font-size: 1.05rem;
+        font-weight: 700;
+        opacity: 1;
+
+        &--rise {
+            color: #22c55e;
+        }
+
+        &--fall {
+            color: #f87171;
+        }
+    }
+
+    // ---- Count boxes ----
+    &__counts {
+        display: flex;
+        gap: 1rem;
+    }
+
+    &__count-box {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.15rem;
+        padding: 0.7rem 0.5rem;
+        border-radius: 8px;
+        background-color: var(--general-main-2);
+        border: 1.5px solid var(--border-normal);
+
+        &--rise {
+            border-color: rgba(34, 197, 94, 0.3);
+        }
+
+        &--fall {
+            border-color: rgba(248, 113, 113, 0.3);
+        }
+    }
+
+    &__count-value {
+        font-size: 1.3rem;
+        font-weight: 800;
+        line-height: 1.1;
+        color: var(--text-prominent);
+    }
+
+    &__count-label {
+        font-size: 0.65rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: var(--text-less-prominent);
+    }
+
+    &__loading,
+    &__error {
+        padding: 1.6rem 0;
+        text-align: center;
+    }
+}
+
+@media screen and (max-width: 768px) {
+    .rise-fall-summary {
+        padding: 1.1rem;
+
+        &__live-char {
+            width: 2rem;
+            height: 2rem;
+            font-size: 0.78rem;
+        }
+
+        &__count-value {
+            font-size: 1.1rem;
+        }
+    }
+}
+
+@media screen and (max-width: 400px) {
+    .rise-fall-summary {
+        padding: 1rem;
+
+        &__live-char {
+            width: 1.8rem;
+            height: 1.8rem;
+            font-size: 0.72rem;
+            border-radius: 4px;
+        }
+
+        &__live-strip {
+            gap: 0.35rem;
+        }
+    }
+}

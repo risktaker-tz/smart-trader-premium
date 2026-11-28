@@ -1,0 +1,129 @@
+@use 'components/shared/styles/constants' as *;
+@use 'components/shared/styles/mixins' as *;
+
+.admin-layout {
+	display: flex;
+	flex-direction: column;
+	height: 100vh;
+	width: 100%;
+
+	// Fixed Header (Admin Panel + Logout)
+	&__header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 1.2rem 1.6rem;
+		border-bottom: 1px solid var(--general-section-1);
+		background: var(--general-main-2);
+		flex-shrink: 0;
+		z-index: 10;
+
+		@include mobile-or-tablet-screen {
+			padding: 1rem 0.8rem;
+		}
+
+		&-left .admin__title {
+			margin: 0;
+			font-size: 1.6rem;
+			color: var(--text-prominent);
+		}
+
+		&-right {
+			display: flex;
+			align-items: center;
+			justify-content: flex-end;
+			gap: 0.8rem;
+			flex-wrap: wrap;
+		}
+	}
+
+	// Fixed Navigation Tabs
+	&__navigation {
+		background: var(--general-main-1);
+		border-bottom: 1px solid var(--general-section-1);
+		display: flex;
+		align-items: center;
+		justify-content: flex-start;
+		flex-shrink: 0;
+		z-index: 9;
+		overflow: hidden;
+	}
+
+	&__tabs {
+		display: flex;
+		padding: 0 1.6rem;
+		overflow-x: auto;
+		overflow-y: hidden;
+		-webkit-overflow-scrolling: touch;
+		scrollbar-width: none; // Firefox
+		-ms-overflow-style: none; // IE/Edge
+
+		// Hide scrollbar for Chrome, Safari, Opera
+		&::-webkit-scrollbar {
+			display: none;
+			height: 0;
+			width: 0;
+		}
+
+		@include mobile-or-tablet-screen {
+			padding: 0 0.8rem;
+			// Ensure full width scrolling on mobile
+			flex: 1;
+		}
+	}
+
+	&__tab {
+		display: flex;
+		align-items: center;
+		gap: 0.8rem;
+		padding: 1.2rem 2rem;
+		cursor: pointer;
+		border-bottom: 2px solid transparent;
+		transition: all 0.2s ease;
+		color: var(--text-general);
+		font-weight: 500;
+		white-space: nowrap; // Prevent text wrapping
+		flex-shrink: 0; // Prevent tabs from shrinking
+
+		@include mobile-or-tablet-screen {
+			padding: 1rem 1.2rem;
+			gap: 0.6rem;
+		}
+
+		&:hover {
+			color: var(--text-prominent);
+			background-color: var(--general-hover);
+		}
+
+		&--active {
+			color: var(--text-prominent);
+			border-bottom-color: var(--brand-red-coral);
+			background-color: var(--general-active);
+
+			svg {
+				fill: var(--text-prominent) !important;
+			}
+		}
+
+		span {
+			font-size: 1.4rem;
+			white-space: nowrap; // Prevent text wrapping
+		}
+	}
+
+	// Scrollable Content Area
+	&__content {
+		flex: 1;
+		overflow-y: auto;
+		padding: 2.4rem;
+		background: var(--general-main-1);
+
+		// Add extra bottom padding for better visibility
+		padding-bottom: 4rem;
+
+		@include mobile-or-tablet-screen {
+			padding: 0.8rem;
+			padding-bottom: 2rem;
+		}
+	}
+}

@@ -1,0 +1,150 @@
+.quantum-signal-analyzer {
+    position: relative;
+    width: 100%;
+    min-height: 60rem;
+    overflow: hidden;
+
+    &__modal {
+        position: relative;
+        z-index: 1;
+        width: 90%;
+        max-width: 60rem;
+        margin: 4rem auto;
+        background-color: rgba(0, 0, 0, 0.3);
+        border: 1px solid var(--border-normal);
+        border-radius: 1.2rem;
+        padding: 3.2rem;
+        backdrop-filter: blur(5px);
+        box-shadow: 0 0 4rem rgba(0, 0, 0, 0.2);
+    }
+
+    &__title {
+        font-size: 2.4rem;
+        font-weight: bold;
+        color: var(--brand-red-coral);
+        text-align: center;
+        margin-bottom: 2.4rem;
+        text-shadow: 0 0 1rem var(--brand-red-coral), 0 0 2rem rgba(255, 68, 79, 0.5);
+        font-family: 'Courier New', monospace;
+    }
+
+    &__content {
+        display: flex;
+        flex-direction: column;
+        gap: 2rem;
+    }
+
+    &__market {
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+        width: 100%;
+    }
+
+    &__label {
+        text-transform: uppercase;
+        letter-spacing: 0.08rem;
+        color: var(--text-prominent);
+    }
+
+    &__market-selector {
+        width: 100%;
+
+        .sc-market-selector {
+            width: 100%;
+            max-width: 100%;
+        }
+
+        .sc-market-selector__control {
+            background-color: var(--general-section-1);
+            border: 1px solid var(--border-normal);
+            color: var(--brand-red-coral);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+
+            &:hover,
+            &--open {
+                border-color: var(--brand-red-coral);
+                box-shadow: 0 0 0.8rem rgba(255, 68, 79, 0.2);
+            }
+        }
+
+        .sc-market-selector__caret {
+            border-top-color: var(--brand-red-coral);
+        }
+    }
+
+    &__tick-info {
+        display: flex;
+        flex-direction: column;
+        gap: 1.2rem;
+        margin: 1.6rem 0;
+    }
+
+    &__tick-item {
+        display: flex;
+        align-items: center;
+        gap: 1.2rem;
+    }
+
+    &__tick-label {
+        color: var(--status-success);
+        text-shadow: 0 0 0.5rem var(--status-success);
+        font-family: 'Courier New', monospace;
+    }
+
+    &__tick-value {
+        color: var(--status-success);
+        text-shadow: 0 0 0.5rem var(--status-success);
+        font-family: 'Courier New', monospace;
+        font-size: 1.6rem;
+    }
+
+    &__analyze-button {
+        width: 100%;
+        padding: 1.2rem 2.4rem;
+        background-color: var(--status-success);
+        color: var(--text-colored-background);
+        border: none;
+        border-radius: 0.6rem;
+        font-size: 1.6rem;
+        font-weight: bold;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        margin-top: 1.6rem;
+        text-transform: uppercase;
+        letter-spacing: 0.1rem;
+
+        &:hover:not(:disabled) {
+            background-color: var(--brand-success);
+            box-shadow: 0 0 2rem rgba(75, 180, 179, 0.5);
+            transform: translateY(-2px);
+        }
+
+        &:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    }
+}
+
+/* Mobile Responsiveness */
+@media (max-width: 768px) {
+    .quantum-signal-analyzer {
+        min-height: 50rem;
+
+        &__modal {
+            width: 95%;
+            margin: 2rem auto;
+            padding: 2rem;
+        }
+
+        &__title {
+            font-size: 2rem;
+            margin-bottom: 1.6rem;
+        }
+
+        &__content {
+            gap: 1.6rem;
+        }
+    }
+}

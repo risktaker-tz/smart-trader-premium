@@ -1,0 +1,105 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable id="outer_base_stake">outer_base_stake</variable>
+    <variable id="outer_multiplier">outer_multiplier</variable>
+    <variable id="outer_max_steps">outer_max_steps</variable>
+    <variable id="outer_take_profit">outer_take_profit</variable>
+    <variable id="outer_stop_loss">outer_stop_loss</variable>
+    <variable id="outer_profit_cycle_target">outer_profit_cycle_target</variable>
+    <variable id="outer_over_barrier">outer_over_barrier</variable>
+    <variable id="outer_under_barrier">outer_under_barrier</variable>
+    <variable id="outer_under_stage">outer_under_stage</variable>
+    <variable id="outer_over_stage">outer_over_stage</variable>
+    <variable id="outer_under_stake">outer_under_stake</variable>
+    <variable id="outer_over_stake">outer_over_stake</variable>
+    <variable id="outer_session_pl">outer_session_pl</variable>
+    <variable id="outer_profit_cycles">outer_profit_cycles</variable>
+    <variable id="outer_force_switch">outer_force_switch</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_outer_zone" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_outer_zone" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_outer_zone" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_outer_zone" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval_outer_zone" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_outer_zone" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_outer_zone" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="outer_zone_over_under_recovery_startup" id="startup_outer_zone">
+        <value name="BASE_STAKE"><shadow type="math_number"><field name="NUM">0.35</field></shadow></value>
+        <value name="MULTIPLIER"><shadow type="math_number"><field name="NUM">2</field></shadow></value>
+        <value name="MAX_STEPS"><shadow type="math_number"><field name="NUM">6</field></shadow></value>
+        <value name="TP_AMOUNT"><shadow type="math_number"><field name="NUM">20</field></shadow></value>
+        <value name="SL_AMOUNT"><shadow type="math_number"><field name="NUM">150</field></shadow></value>
+        <value name="CYCLE_TARGET"><shadow type="math_number"><field name="NUM">999</field></shadow></value>
+        <value name="OVER_BARRIER"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <value name="UNDER_BARRIER"><shadow type="math_number"><field name="NUM">8</field></shadow></value>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_outer_zone">
+        <mutation has_first_barrier="true" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <value name="AMOUNT"><block type="variables_get"><field name="VAR" id="outer_base_stake">outer_base_stake</field></block></value>
+        <value name="PREDICTION"><block type="variables_get"><field name="VAR" id="outer_over_barrier">outer_over_barrier</field></block></value>
+        <field name="AMOUNT_LIMITS"></field>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_outer_zone" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="sell_when_available_outer_zone">
+        <value name="IF0"><block type="check_sell"></block></value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_outer_zone" x="0" y="760">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase_outer_zone_over_under_recovery_strategy" id="purchase_outer_zone_strategy">
+        <field name="FORCE_SWITCH" id="outer_force_switch">outer_force_switch</field>
+        <value name="UNDER_BARRIER"><block type="variables_get"><field name="VAR" id="outer_under_barrier">outer_under_barrier</field></block></value>
+        <value name="UNDER_STAKE"><block type="variables_get"><field name="VAR" id="outer_under_stake">outer_under_stake</field></block></value>
+        <value name="OVER_BARRIER"><block type="variables_get"><field name="VAR" id="outer_over_barrier">outer_over_barrier</field></block></value>
+        <value name="OVER_STAKE"><block type="variables_get"><field name="VAR" id="outer_over_stake">outer_over_stake</field></block></value>
+        <value name="GROUP"><shadow type="advanced_market_group"><field name="GROUP">digit_supported_indices</field></shadow></value>
+        <value name="MAX_MARKETS"><shadow type="math_number"><field name="NUM">64</field></shadow></value>
+        <value name="HISTORY_COUNT"><shadow type="math_number"><field name="NUM">1000</field></shadow></value>
+        <value name="RANK_COUNT"><shadow type="math_number"><field name="NUM">3</field></shadow></value>
+        <value name="BATCH_SIZE"><shadow type="math_number"><field name="NUM">64</field></shadow></value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_outer_zone" x="760" y="320">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="outer_zone_over_under_recovery_accounting" id="accounting_outer_zone" />
+    </statement>
+  </block>
+</xml>

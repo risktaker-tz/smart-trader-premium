@@ -1,0 +1,110 @@
+﻿<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable id="smart_stake_mode">Smart Traders: Stake Mode</variable>
+    <variable id="smart_base_stake">Smart Traders: Base Stake</variable>
+    <variable id="smart_balance_percent">Smart Traders: Balance Percentage</variable>
+    <variable id="smart_current_stake">Smart Traders: Current Stake</variable>
+    <variable id="smart_mm_system">Smart Traders: Money Management</variable>
+    <variable id="smart_mm_trigger">Smart Traders: MM Trigger</variable>
+    <variable id="smart_mm_trigger_count">Smart Traders: MM Trigger Count</variable>
+    <variable id="smart_mm_parameter">Smart Traders: MM Parameter</variable>
+    <variable id="smart_hedge_leg_a_stake">Smart Traders: Hedge Leg A Stake</variable>
+    <variable id="smart_hedge_leg_b_stake">Smart Traders: Hedge Leg B Stake</variable>
+    <variable id="smart_hedge_leg_a_mm">Smart Traders: Hedge Leg A Money Management</variable>
+    <variable id="smart_hedge_leg_b_mm">Smart Traders: Hedge Leg B Money Management</variable>
+  </variables>
+  <block type="trade_definition" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" deletable="false" movable="false">
+        <field name="MARKET_LIST"></field>
+        <field name="SUBMARKET_LIST"></field>
+        <field name="SYMBOL_LIST"></field>
+        <next>
+          <block type="trade_definition_tradetype" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">callput</field>
+            <field name="TRADETYPE_LIST">risefall</field>
+            <next>
+              <block type="trade_definition_contracttype" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="trade_definition_stake">
+        <field name="MODE">fixed</field>
+        <field name="VALUE">1</field>
+        <next>
+          <block type="money_management_config">
+            <field name="SYSTEM">none</field>
+            <field name="TRIGGER_COUNT">1</field>
+            <field name="TRIGGER">loss</field>
+            <field name="PARAMETER">2</field>
+            <field name="RECOVERY_MODE">martingale</field>
+            <field name="RECOVERY_PARAMETER">2</field>
+            <next>
+              <block type="trade_definition_entry_trigger">
+                <field name="MODE">none</field>
+                <field name="CHECK_EACH_TRADE">TRUE</field>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="false" prediction_mode="normal" hedge_mode="standard"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <block type="money_current_stake"></block>
+        </value>
+        <field name="AMOUNT_LIMITS"></field>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" x="720" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if">
+        <value name="IF0">
+          <block type="check_sell"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" x="720" y="248">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="trade_again"></block>
+    </statement>
+  </block>
+  <block type="before_purchase" x="0" y="576">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase">
+        <field name="PURCHASE_LIST">CALL</field>
+      </block>
+    </statement>
+  </block>
+</xml>

@@ -1,0 +1,86 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <block type="trade_definition" id="least_digit_definition" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_rotation" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">1HZ10V</field>
+        <field name="MARKET_CYCLING_ENABLED">TRUE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_rotation" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">matchesdiffers</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_rotation" deletable="false" movable="false">
+                <field name="TYPE_LIST">DIGITDIFF</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval_rotation" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_rotation" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_rotation" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">FALSE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="money_set_base_stake">
+        <value name="AMOUNT"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <next>
+          <block type="take_profit_level">
+            <value name="TAKE_PROFIT_AMOUNT"><shadow type="math_number"><field name="NUM">10</field></shadow></value>
+            <next>
+              <block type="stop_loss_level">
+                <value name="STOP_LOSS_AMOUNT"><shadow type="math_number"><field name="NUM">100</field></shadow></value>
+                <next>
+                  <block type="least_digit_settings">
+                    <field name="TICKS">1000</field>
+                    <field name="OVER">2</field>
+                    <field name="UNDER">7</field>
+                    <next>
+                      <block type="money_management_config">
+                        <field name="SYSTEM">martingale</field>
+                        <field name="TRIGGER">loss</field>
+                        <field name="TRIGGER_COUNT">1</field>
+                        <field name="PARAMETER">2</field>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="least_digit_options">
+        <mutation volatility_rotation_prediction="true" has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <value name="AMOUNT"><block type="money_current_stake" /></value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="least_digit_before" x="0" y="660">
+    <statement name="BEFOREPURCHASE_STACK"><block type="least_digit_purchase" /></statement>
+  </block>
+  <block type="during_purchase" id="least_digit_during" x="530" y="0" />
+  <block type="after_purchase" id="least_digit_after" x="530" y="250">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="least_digit_settlement" />
+    </statement>
+  </block>
+</xml>

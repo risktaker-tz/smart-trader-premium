@@ -1,0 +1,109 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <block type="trade_definition" id="volatility_rotation_definition" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_rotation" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">1HZ10V</field>
+        <field name="MARKET_CYCLING_ENABLED">TRUE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_rotation" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_rotation" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval_rotation" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_rotation" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_rotation" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">FALSE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="money_set_base_stake">
+        <value name="AMOUNT"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <next>
+          <block type="take_profit_level">
+            <value name="TAKE_PROFIT_AMOUNT"><shadow type="math_number"><field name="NUM">5</field></shadow></value>
+            <next>
+              <block type="stop_loss_level">
+                <value name="STOP_LOSS_AMOUNT"><shadow type="math_number"><field name="NUM">5</field></shadow></value>
+                <next>
+                  <block type="volatility_rotation_over_entry_prediction">
+                    <field name="BARRIER">2</field>
+                    <next>
+                      <block type="volatility_rotation_over_recovery_prediction">
+                        <field name="BARRIER">3</field>
+                        <next>
+                          <block type="volatility_rotation_over_final_prediction">
+                            <field name="BARRIER">5</field>
+                            <next>
+                              <block type="volatility_rotation_under_entry_prediction">
+                                <field name="BARRIER">7</field>
+                                <next>
+                                  <block type="volatility_rotation_under_recovery_prediction">
+                                    <field name="BARRIER">6</field>
+                                    <next>
+                                      <block type="volatility_rotation_under_final_prediction">
+                                        <field name="BARRIER">4</field>
+                                        <next>
+                                          <block type="money_management_config">
+                                                              <field name="SYSTEM">martingale</field>
+                                                              <field name="TRIGGER">loss</field>
+                                                              <field name="TRIGGER_COUNT">1</field>
+                                                              <field name="PARAMETER">2</field>
+                                                            </block>
+                                        </next>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="volatility_rotation_options">
+        <mutation volatility_rotation_prediction="true" has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION"><shadow type="math_number"><field name="NUM">1</field></shadow></value>
+        <value name="AMOUNT"><block type="money_current_stake" /></value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="volatility_rotation_before" x="0" y="660">
+    <statement name="BEFOREPURCHASE_STACK"><block type="volatility_rotation_entry" /></statement>
+  </block>
+  <block type="during_purchase" id="volatility_rotation_during" x="530" y="0" />
+  <block type="after_purchase" id="volatility_rotation_after" x="530" y="250">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="volatility_rotation_settlement" />
+    </statement>
+  </block>
+</xml>

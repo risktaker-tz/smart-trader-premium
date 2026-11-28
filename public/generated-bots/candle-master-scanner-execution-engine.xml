@@ -1,0 +1,181 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable id="cm_base_stake">Base Stake</variable>
+    <variable id="cm_current_stake">Current Stake</variable>
+    <variable id="cm_martingale_factor">Martingale Factor</variable>
+    <variable id="cm_profit_cycle_target">Profit Cycle Target</variable>
+    <variable id="cm_market_count">Market Count</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_candle_master_basic" deletable="false" x="40" y="80">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_candle_master_basic" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">FALSE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_candle_master_basic" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">updown</field>
+            <field name="TRADETYPE_LIST">rise_fall</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_type_candle_master_basic" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_interval_candle_master_basic" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">900</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_candle_master_basic" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_candle_master_basic" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set_candle_master_base_stake">
+        <field name="VAR" id="cm_base_stake">Base Stake</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="default_candle_master_base_stake">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="set_candle_master_current_stake">
+            <field name="VAR" id="cm_current_stake">Current Stake</field>
+            <value name="VALUE">
+              <shadow type="math_number" id="default_candle_master_current_stake">
+                <field name="NUM">1</field>
+              </shadow>
+            </value>
+            <next>
+              <block type="variables_set" id="set_candle_master_martingale_factor">
+                <field name="VAR" id="cm_martingale_factor">Martingale Factor</field>
+                <value name="VALUE">
+                  <shadow type="math_number" id="default_candle_master_martingale_factor">
+                    <field name="NUM">2</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="variables_set" id="set_candle_master_profit_cycle_target">
+                    <field name="VAR" id="cm_profit_cycle_target">Profit Cycle Target</field>
+                    <value name="VALUE">
+                      <shadow type="math_number" id="default_candle_master_profit_cycle_target">
+                        <field name="NUM">1</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="set_candle_master_market_count">
+                        <field name="VAR" id="cm_market_count">Market Count</field>
+                        <value name="VALUE">
+                          <shadow type="math_number" id="default_candle_master_market_count">
+                            <field name="NUM">2</field>
+                          </shadow>
+                        </value>
+                        <next>
+                          <block type="money_set_base_stake" id="sync_candle_master_managed_base_stake">
+                            <value name="AMOUNT">
+                              <block type="variables_get" id="get_candle_master_base_stake_sync">
+                                <field name="VAR" id="cm_base_stake">Base Stake</field>
+                              </block>
+                            </value>
+                            <next>
+                              <block type="advanced_scanner_locked_execution" id="scanner_locked_execution_candle_master">
+                                <field name="ENABLED">TRUE</field>
+                                <field name="SOURCE_KEY">smart-traders-candle-master-scanner</field>
+                                <value name="MARKET_COUNT">
+                                  <block type="variables_get" id="get_candle_master_market_count_scanner_lock">
+                                    <field name="VAR" id="cm_market_count">Market Count</field>
+                                  </block>
+                                </value>
+                                <next>
+                                  <block type="advanced_independent_position_recovery" id="independent_position_recovery_candle_master">
+                                    <field name="ENABLED">TRUE</field>
+                                    <value name="BASE_STAKE">
+                                      <block type="variables_get" id="get_candle_master_current_stake_recovery_base">
+                                        <field name="VAR" id="cm_current_stake">Current Stake</field>
+                                      </block>
+                                    </value>
+                                    <value name="FACTOR">
+                                      <block type="variables_get" id="get_candle_master_martingale_factor_recovery">
+                                        <field name="VAR" id="cm_martingale_factor">Martingale Factor</field>
+                                      </block>
+                                    </value>
+                                    <value name="CYCLE_TARGET">
+                                      <block type="variables_get" id="get_candle_master_profit_cycle_target_recovery">
+                                        <field name="VAR" id="cm_profit_cycle_target">Profit Cycle Target</field>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_stable_tradeoptions" id="trade_options_candle_master_basic">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">m</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive" id="duration_candle_master_basic">
+            <field name="NUM">14</field>
+          </shadow>
+        </value>
+        <value name="AMOUNT">
+          <block type="variables_get" id="get_candle_master_current_stake_amount">
+            <field name="VAR" id="cm_current_stake">Current Stake</field>
+          </block>
+        </value>
+        <field name="AMOUNT_LIMITS"></field>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_candle_master_basic" x="820" y="80">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="sell_check_candle_master_basic">
+        <value name="IF0">
+          <block type="check_sell" id="check_sell_candle_master_basic"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_candle_master_basic" x="820" y="340">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="advanced_stable_restart" id="stable_restart_candle_master_basic"></block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_candle_master_basic" deletable="false" x="40" y="620">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase_persistent_candle_open_rise_fall" id="purchase_persistent_candle_open_candle_master_basic">
+        <field name="DIRECTION">CALL</field>
+        <field name="TIMEFRAME_MODE">900</field>
+        <value name="CUSTOM_INTERVAL">
+          <shadow type="math_number_positive" id="custom_interval_candle_master_basic">
+            <field name="NUM">900</field>
+          </shadow>
+        </value>
+      </block>
+    </statement>
+  </block>
+</xml>

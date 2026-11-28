@@ -1,0 +1,752 @@
+<xml xmlns="https://developers.google.com/blockly/xml" is_dbot="true" collection="false">
+  <variables>
+    <variable id="acc_base_stake">ACC Base Stake</variable>
+    <variable id="acc_current_stake">ACC Current Stake</variable>
+    <variable id="acc_martingale_factor">ACC Martingale Factor</variable>
+    <variable id="acc_target_ticks">ACC Target Ticks</variable>
+    <variable id="acc_history_count">ACC History Chain Count</variable>
+    <variable id="acc_recovery_debt">ACC Recovery Debt</variable>
+    <variable id="acc_phase">ACC Phase</variable>
+    <variable id="acc_previous_phase">ACC Previous Phase</variable>
+    <variable id="acc_session_pl">ACC Session P/L</variable>
+  </variables>
+  <block type="trade_definition" id="acc_trade_definition" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="acc_market" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">1HZ10V</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">FALSE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="acc_trade_type" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">accumulator</field>
+            <field name="TRADETYPE_LIST">accumulator</field>
+            <next>
+              <block type="trade_definition_contracttype" id="acc_contract_type" deletable="false" movable="false">
+                <field name="TYPE_LIST">ACCU</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="acc_candle" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="acc_restart_buy_sell" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="acc_restart_error" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set_acc_base_stake">
+        <field name="VAR" id="acc_base_stake">ACC Base Stake</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="base_stake_shadow">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="set_acc_current_stake">
+            <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+            <value name="VALUE">
+              <block type="variables_get" id="get_base_for_current">
+                <field name="VAR" id="acc_base_stake">ACC Base Stake</field>
+              </block>
+            </value>
+            <next>
+              <block type="variables_set" id="set_acc_martingale">
+                <field name="VAR" id="acc_martingale_factor">ACC Martingale Factor</field>
+                <value name="VALUE">
+                  <shadow type="math_number" id="martingale_shadow">
+                    <field name="NUM">2</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="variables_set" id="set_acc_target_ticks">
+                    <field name="VAR" id="acc_target_ticks">ACC Target Ticks</field>
+                    <value name="VALUE">
+                      <shadow type="math_number" id="target_ticks_shadow">
+                        <field name="NUM">20</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="set_acc_history_count">
+                        <field name="VAR" id="acc_history_count">ACC History Chain Count</field>
+                        <value name="VALUE">
+                          <shadow type="math_number" id="history_count_shadow">
+                            <field name="NUM">10</field>
+                          </shadow>
+                        </value>
+                        <next>
+                          <block type="variables_set" id="set_acc_recovery_debt">
+                            <field name="VAR" id="acc_recovery_debt">ACC Recovery Debt</field>
+                            <value name="VALUE">
+                              <shadow type="math_number" id="recovery_debt_shadow">
+                                <field name="NUM">0</field>
+                              </shadow>
+                            </value>
+                            <next>
+                              <block type="variables_set" id="set_acc_session_pl">
+                                <field name="VAR" id="acc_session_pl">ACC Session P/L</field>
+                                <value name="VALUE">
+                                  <shadow type="math_number" id="session_pl_shadow">
+                                    <field name="NUM">0</field>
+                                  </shadow>
+                                </value>
+                                <next>
+                                  <block type="variables_set" id="set_acc_phase">
+                                    <field name="VAR" id="acc_phase">ACC Phase</field>
+                                    <value name="VALUE">
+                                      <shadow type="text" id="phase_analysis_text">
+                                        <field name="TEXT">analysis</field>
+                                      </shadow>
+                                    </value>
+                                    <next>
+                                      <block type="notify" id="notify_start_ready">
+                                        <field name="NOTIFICATION_TYPE">info</field>
+                                        <field name="NOTIFICATION_SOUND">silent</field>
+                                        <value name="MESSAGE">
+                                          <shadow type="text" id="notify_start_text">
+                                            <field name="TEXT">Accumulator 0-breakout recovery bot started. Scanning for latest tick-count 0.</field>
+                                          </shadow>
+                                        </value>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_accumulator" id="acc_trade_options">
+        <field name="GROWTHRATE_LIST">0.05</field>
+        <value name="AMOUNT">
+          <shadow type="math_number_positive" id="amount_shadow">
+            <field name="NUM">1</field>
+          </shadow>
+          <block type="variables_get" id="get_current_stake_trade">
+            <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+          </block>
+        </value>
+        <statement name="ACCUMULATOR_PARAMS">
+          <block type="accumulator_take_profit" id="acc_native_take_profit_disabled" disabled="true">
+            <value name="AMOUNT">
+              <shadow type="math_number_positive" id="native_tp_zero">
+                <field name="NUM">0</field>
+              </shadow>
+            </value>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="acc_before_purchase" x="0" y="820">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="accumulator_prepare_live_range" id="acc_prepare_live_range_5pct">
+        <value name="GROWTH_RATE">
+          <block type="accumulator_growth_rate" id="acc_prepare_growth_5">
+            <field name="GROWTH_RATE">5</field>
+          </block>
+        </value>
+        <value name="STAKE">
+          <block type="variables_get" id="get_current_stake_for_prepare">
+            <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+          </block>
+        </value>
+        <next>
+          <block type="accumulator_notify_tick_history_chain" id="acc_scan_chain">
+            <value name="TITLE">
+              <shadow type="text" id="scan_title">
+                <field name="TEXT">Accumulator scan: latest tick-count history</field>
+              </shadow>
+            </value>
+            <value name="COUNT">
+              <block type="variables_get" id="get_history_for_notify">
+                <field name="VAR" id="acc_history_count">ACC History Chain Count</field>
+              </block>
+            </value>
+            <next>
+              <block type="controls_if" id="if_base_reentry_buy">
+            <value name="IF0">
+              <block type="logic_compare" id="cmp_phase_base_reentry">
+                <field name="OP">EQ</field>
+                <value name="A">
+                  <block type="variables_get" id="get_phase_base_reentry">
+                    <field name="VAR" id="acc_phase">ACC Phase</field>
+                  </block>
+                </value>
+                <value name="B">
+                  <shadow type="text" id="base_reentry_text">
+                    <field name="TEXT">base_reentry</field>
+                  </shadow>
+                </value>
+              </block>
+            </value>
+            <statement name="DO0">
+              <block type="notify" id="notify_base_reentry_buy">
+                <field name="NOTIFICATION_TYPE">info</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE">
+                  <shadow type="text" id="base_reentry_buy_text">
+                    <field name="TEXT">Recovery captured. Re-entering with base stake for half-stake profit.</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="purchase" id="purchase_base_reentry_accu">
+                    <field name="PURCHASE_LIST">ACCU</field>
+                    <field name="BULK_ENABLED">FALSE</field>
+                    <value name="BULK_COUNT">
+                      <shadow type="math_number_positive" id="bulk_base_shadow">
+                        <field name="NUM">1</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </next>
+              </block>
+            </statement>
+            <next>
+              <block type="controls_if" id="if_zero_breakout_buy">
+                <value name="IF0">
+                  <block type="logic_operation" id="logic_not_base_and_zero">
+                    <field name="OP">AND</field>
+                    <value name="A">
+                      <block type="logic_compare" id="cmp_not_base_reentry">
+                        <field name="OP">NEQ</field>
+                        <value name="A">
+                          <block type="variables_get" id="get_phase_not_base">
+                            <field name="VAR" id="acc_phase">ACC Phase</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <shadow type="text" id="not_base_text">
+                            <field name="TEXT">base_reentry</field>
+                          </shadow>
+                        </value>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <block type="accumulator_last_market_stat_is" id="latest_stat_is_zero">
+                        <value name="COUNT_VALUE">
+                          <shadow type="math_number" id="zero_count_shadow">
+                            <field name="NUM">0</field>
+                          </shadow>
+                        </value>
+                        <value name="HISTORY_COUNT">
+                          <block type="variables_get" id="get_history_for_zero_check">
+                            <field name="VAR" id="acc_history_count">ACC History Chain Count</field>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="notify" id="notify_zero_breakout_entry">
+                    <field name="NOTIFICATION_TYPE">success</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text" id="zero_breakout_text">
+                        <field name="TEXT">Accumulator zero breakout detected. Buying ACCU.</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="purchase" id="purchase_zero_accu">
+                        <field name="PURCHASE_LIST">ACCU</field>
+                        <field name="BULK_ENABLED">FALSE</field>
+                        <value name="BULK_COUNT">
+                          <shadow type="math_number_positive" id="bulk_zero_shadow">
+                            <field name="NUM">1</field>
+                          </shadow>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </next>
+  </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="acc_during_purchase" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="accumulator_notify_tick_history_chain" id="acc_live_chain">
+        <value name="TITLE">
+          <shadow type="text" id="live_chain_title">
+            <field name="TEXT">Accumulator trade live tick-count chain</field>
+          </shadow>
+        </value>
+        <value name="COUNT">
+          <block type="variables_get" id="get_history_for_live_notify">
+            <field name="VAR" id="acc_history_count">ACC History Chain Count</field>
+          </block>
+        </value>
+        <next>
+          <block type="controls_if" id="if_recovery_profit_sell">
+            <value name="IF0">
+              <block type="logic_compare" id="cmp_phase_recovery">
+                <field name="OP">EQ</field>
+                <value name="A">
+                  <block type="variables_get" id="get_phase_recovery">
+                    <field name="VAR" id="acc_phase">ACC Phase</field>
+                  </block>
+                </value>
+                <value name="B">
+                  <shadow type="text" id="recovery_text">
+                    <field name="TEXT">recovery</field>
+                  </shadow>
+                </value>
+              </block>
+            </value>
+            <statement name="DO0">
+              <block type="accumulator_sell_at_profit" id="sell_recovery_at_debt">
+                <value name="TARGET_PROFIT">
+                  <block type="variables_get" id="get_recovery_debt_for_sell">
+                    <field name="VAR" id="acc_recovery_debt">ACC Recovery Debt</field>
+                  </block>
+                </value>
+              </block>
+            </statement>
+            <next>
+              <block type="controls_if" id="if_base_reentry_profit_sell">
+                <value name="IF0">
+                  <block type="logic_compare" id="cmp_phase_base_reentry_during">
+                    <field name="OP">EQ</field>
+                    <value name="A">
+                      <block type="variables_get" id="get_phase_base_reentry_during">
+                        <field name="VAR" id="acc_phase">ACC Phase</field>
+                      </block>
+                    </value>
+                    <value name="B">
+                      <shadow type="text" id="base_reentry_text_during">
+                        <field name="TEXT">base_reentry</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="accumulator_sell_at_profit" id="sell_base_reentry_half_stake">
+                    <value name="TARGET_PROFIT">
+                      <block type="math_arithmetic" id="base_half_profit">
+                        <field name="OP">DIVIDE</field>
+                        <value name="A">
+                          <block type="variables_get" id="get_base_for_half">
+                            <field name="VAR" id="acc_base_stake">ACC Base Stake</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <shadow type="math_number" id="half_divisor">
+                            <field name="NUM">2</field>
+                          </shadow>
+                        </value>
+                      </block>
+                    </value>
+                  </block>
+                </statement>
+                <next>
+                  <block type="controls_if" id="if_analysis_sell_ticks">
+                    <value name="IF0">
+                      <block type="logic_compare" id="cmp_phase_analysis_during">
+                        <field name="OP">EQ</field>
+                        <value name="A">
+                          <block type="variables_get" id="get_phase_analysis_during">
+                            <field name="VAR" id="acc_phase">ACC Phase</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <shadow type="text" id="analysis_text_during">
+                            <field name="TEXT">analysis</field>
+                          </shadow>
+                        </value>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="accumulator_sell_at_ticks" id="sell_analysis_at_ticks">
+                        <value name="COUNT">
+                          <block type="variables_get" id="get_target_ticks_analysis">
+                            <field name="VAR" id="acc_target_ticks">ACC Target Ticks</field>
+                          </block>
+                        </value>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="controls_if" id="if_martingale_ticks_sell_ticks">
+                        <value name="IF0">
+                          <block type="logic_compare" id="cmp_phase_martingale_ticks_during">
+                            <field name="OP">EQ</field>
+                            <value name="A">
+                              <block type="variables_get" id="get_phase_martingale_ticks_during">
+                                <field name="VAR" id="acc_phase">ACC Phase</field>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <shadow type="text" id="martingale_ticks_text_during">
+                                <field name="TEXT">martingale_ticks</field>
+                              </shadow>
+                            </value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="accumulator_sell_at_ticks" id="sell_martingale_at_ticks">
+                            <value name="COUNT">
+                              <block type="variables_get" id="get_target_ticks_martingale">
+                                <field name="VAR" id="acc_target_ticks">ACC Target Ticks</field>
+                              </block>
+                            </value>
+                          </block>
+                        </statement>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="acc_after_purchase" x="760" y="760">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="variables_set" id="set_previous_phase_after">
+        <field name="VAR" id="acc_previous_phase">ACC Previous Phase</field>
+        <value name="VALUE">
+          <block type="variables_get" id="get_phase_for_previous">
+            <field name="VAR" id="acc_phase">ACC Phase</field>
+          </block>
+        </value>
+        <next>
+          <block type="variables_set" id="update_session_pl">
+            <field name="VAR" id="acc_session_pl">ACC Session P/L</field>
+            <value name="VALUE">
+              <block type="math_arithmetic" id="session_plus_last_profit">
+                <field name="OP">ADD</field>
+                <value name="A">
+                  <block type="variables_get" id="get_session_pl_before_add">
+                    <field name="VAR" id="acc_session_pl">ACC Session P/L</field>
+                  </block>
+                </value>
+                <value name="B">
+                  <block type="accumulator_last_profit" id="last_profit_for_pl"></block>
+                </value>
+              </block>
+            </value>
+            <next>
+              <block type="controls_if" id="if_acc_loss">
+                <value name="IF0">
+                  <block type="accumulator_closed_result_is" id="acc_result_loss">
+                    <field name="RESULT">loss</field>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="variables_set" id="add_recovery_debt_loss">
+                    <field name="VAR" id="acc_recovery_debt">ACC Recovery Debt</field>
+                    <value name="VALUE">
+                      <block type="math_arithmetic" id="debt_plus_abs_loss">
+                        <field name="OP">ADD</field>
+                        <value name="A">
+                          <block type="variables_get" id="get_debt_before_loss">
+                            <field name="VAR" id="acc_recovery_debt">ACC Recovery Debt</field>
+                          </block>
+                        </value>
+                        <value name="B">
+                          <block type="math_arithmetic" id="zero_minus_last_profit">
+                            <field name="OP">MINUS</field>
+                            <value name="A">
+                              <shadow type="math_number" id="zero_for_loss_abs">
+                                <field name="NUM">0</field>
+                              </shadow>
+                            </value>
+                            <value name="B">
+                              <block type="accumulator_last_profit" id="last_profit_for_loss_abs"></block>
+                            </value>
+                          </block>
+                        </value>
+                      </block>
+                    </value>
+                    <next>
+                      <block type="controls_if" id="if_base_reentry_loss">
+                        <value name="IF0">
+                          <block type="logic_compare" id="cmp_previous_base_reentry_loss">
+                            <field name="OP">EQ</field>
+                            <value name="A">
+                              <block type="variables_get" id="get_previous_phase_loss_base">
+                                <field name="VAR" id="acc_previous_phase">ACC Previous Phase</field>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <shadow type="text" id="previous_base_reentry_text">
+                                <field name="TEXT">base_reentry</field>
+                              </shadow>
+                            </value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="variables_set" id="set_martingale_ticks_stake">
+                            <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+                            <value name="VALUE">
+                              <block type="math_arithmetic" id="base_times_martingale">
+                                <field name="OP">MULTIPLY</field>
+                                <value name="A">
+                                  <block type="variables_get" id="get_base_for_martingale_ticks">
+                                    <field name="VAR" id="acc_base_stake">ACC Base Stake</field>
+                                  </block>
+                                </value>
+                                <value name="B">
+                                  <block type="variables_get" id="get_martingale_for_martingale_ticks">
+                                    <field name="VAR" id="acc_martingale_factor">ACC Martingale Factor</field>
+                                  </block>
+                                </value>
+                              </block>
+                            </value>
+                            <next>
+                              <block type="variables_set" id="set_phase_martingale_ticks">
+                                <field name="VAR" id="acc_phase">ACC Phase</field>
+                                <value name="VALUE">
+                                  <shadow type="text" id="martingale_ticks_text_after">
+                                    <field name="TEXT">martingale_ticks</field>
+                                  </shadow>
+                                </value>
+                                <next>
+                                  <block type="notify" id="notify_base_reentry_loss">
+                                    <field name="NOTIFICATION_TYPE">warn</field>
+                                    <field name="NOTIFICATION_SOUND">silent</field>
+                                    <value name="MESSAGE">
+                                      <shadow type="text" id="base_reentry_loss_message">
+                                        <field name="TEXT">Base re-entry lost. Waiting for fresh zero breakout with martingale, then holding to tick target.</field>
+                                      </shadow>
+                                    </value>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                        <next>
+                          <block type="controls_if" id="if_not_base_reentry_loss">
+                            <value name="IF0">
+                              <block type="logic_compare" id="cmp_previous_not_base_reentry_loss">
+                                <field name="OP">NEQ</field>
+                                <value name="A">
+                                  <block type="variables_get" id="get_previous_phase_loss_not_base">
+                                    <field name="VAR" id="acc_previous_phase">ACC Previous Phase</field>
+                                  </block>
+                                </value>
+                                <value name="B">
+                                  <shadow type="text" id="previous_not_base_reentry_text">
+                                    <field name="TEXT">base_reentry</field>
+                                  </shadow>
+                                </value>
+                              </block>
+                            </value>
+                            <statement name="DO0">
+                              <block type="variables_set" id="multiply_stake_loss">
+                                <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+                                <value name="VALUE">
+                                  <block type="math_arithmetic" id="current_times_martingale_loss">
+                                    <field name="OP">MULTIPLY</field>
+                                    <value name="A">
+                                      <block type="variables_get" id="get_current_stake_before_multiply">
+                                        <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+                                      </block>
+                                    </value>
+                                    <value name="B">
+                                      <block type="variables_get" id="get_martingale_factor_loss">
+                                        <field name="VAR" id="acc_martingale_factor">ACC Martingale Factor</field>
+                                      </block>
+                                    </value>
+                                  </block>
+                                </value>
+                                <next>
+                                  <block type="variables_set" id="set_phase_recovery_loss">
+                                    <field name="VAR" id="acc_phase">ACC Phase</field>
+                                    <value name="VALUE">
+                                      <shadow type="text" id="recovery_phase_text_loss">
+                                        <field name="TEXT">recovery</field>
+                                      </shadow>
+                                    </value>
+                                    <next>
+                                      <block type="notify" id="notify_loss_recovery">
+                                        <field name="NOTIFICATION_TYPE">warn</field>
+                                        <field name="NOTIFICATION_SOUND">silent</field>
+                                        <value name="MESSAGE">
+                                          <shadow type="text" id="loss_recovery_message">
+                                            <field name="TEXT">Accumulator loss recorded. Martingale applied and recovery will close at break-even debt.</field>
+                                          </shadow>
+                                        </value>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </statement>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+                <next>
+                  <block type="controls_if" id="if_acc_profit">
+                    <value name="IF0">
+                      <block type="accumulator_closed_result_is" id="acc_result_profit">
+                        <field name="RESULT">profit</field>
+                      </block>
+                    </value>
+                    <statement name="DO0">
+                      <block type="controls_if" id="if_profit_from_recovery">
+                        <value name="IF0">
+                          <block type="logic_compare" id="cmp_previous_recovery_profit">
+                            <field name="OP">EQ</field>
+                            <value name="A">
+                              <block type="variables_get" id="get_previous_phase_profit_recovery">
+                                <field name="VAR" id="acc_previous_phase">ACC Previous Phase</field>
+                              </block>
+                            </value>
+                            <value name="B">
+                              <shadow type="text" id="previous_recovery_text">
+                                <field name="TEXT">recovery</field>
+                              </shadow>
+                            </value>
+                          </block>
+                        </value>
+                        <statement name="DO0">
+                          <block type="variables_set" id="clear_debt_recovery_profit">
+                            <field name="VAR" id="acc_recovery_debt">ACC Recovery Debt</field>
+                            <value name="VALUE">
+                              <shadow type="math_number" id="clear_debt_zero">
+                                <field name="NUM">0</field>
+                              </shadow>
+                            </value>
+                            <next>
+                              <block type="variables_set" id="reset_stake_recovery_profit">
+                                <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+                                <value name="VALUE">
+                                  <block type="variables_get" id="get_base_after_recovery_profit">
+                                    <field name="VAR" id="acc_base_stake">ACC Base Stake</field>
+                                  </block>
+                                </value>
+                                <next>
+                                  <block type="variables_set" id="phase_base_reentry_after_recovery">
+                                    <field name="VAR" id="acc_phase">ACC Phase</field>
+                                    <value name="VALUE">
+                                      <shadow type="text" id="phase_base_reentry_after_recovery_text">
+                                        <field name="TEXT">base_reentry</field>
+                                      </shadow>
+                                    </value>
+                                    <next>
+                                      <block type="notify" id="notify_recovery_profit">
+                                        <field name="NOTIFICATION_TYPE">success</field>
+                                        <field name="NOTIFICATION_SOUND">silent</field>
+                                        <value name="MESSAGE">
+                                          <shadow type="text" id="recovery_profit_message">
+                                            <field name="TEXT">Recovery target reached. Preparing immediate base stake half-profit phase.</field>
+                                          </shadow>
+                                        </value>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </statement>
+                        <next>
+                          <block type="controls_if" id="if_profit_not_recovery">
+                            <value name="IF0">
+                              <block type="logic_compare" id="cmp_previous_not_recovery_profit">
+                                <field name="OP">NEQ</field>
+                                <value name="A">
+                                  <block type="variables_get" id="get_previous_phase_profit_not_recovery">
+                                    <field name="VAR" id="acc_previous_phase">ACC Previous Phase</field>
+                                  </block>
+                                </value>
+                                <value name="B">
+                                  <shadow type="text" id="previous_not_recovery_text">
+                                    <field name="TEXT">recovery</field>
+                                  </shadow>
+                                </value>
+                              </block>
+                            </value>
+                            <statement name="DO0">
+                              <block type="variables_set" id="clear_debt_normal_profit">
+                                <field name="VAR" id="acc_recovery_debt">ACC Recovery Debt</field>
+                                <value name="VALUE">
+                                  <shadow type="math_number" id="clear_debt_normal_zero">
+                                    <field name="NUM">0</field>
+                                  </shadow>
+                                </value>
+                                <next>
+                                  <block type="variables_set" id="reset_stake_normal_profit">
+                                    <field name="VAR" id="acc_current_stake">ACC Current Stake</field>
+                                    <value name="VALUE">
+                                      <block type="variables_get" id="get_base_after_normal_profit">
+                                        <field name="VAR" id="acc_base_stake">ACC Base Stake</field>
+                                      </block>
+                                    </value>
+                                    <next>
+                                      <block type="variables_set" id="phase_analysis_after_profit">
+                                        <field name="VAR" id="acc_phase">ACC Phase</field>
+                                        <value name="VALUE">
+                                          <shadow type="text" id="phase_analysis_after_profit_text">
+                                            <field name="TEXT">analysis</field>
+                                          </shadow>
+                                        </value>
+                                        <next>
+                                          <block type="notify" id="notify_profit_reset">
+                                            <field name="NOTIFICATION_TYPE">success</field>
+                                            <field name="NOTIFICATION_SOUND">silent</field>
+                                            <value name="MESSAGE">
+                                              <shadow type="text" id="profit_reset_message">
+                                                <field name="TEXT">Accumulator cycle closed in profit. Returning to zero-breakout analysis.</field>
+                                              </shadow>
+                                            </value>
+                                          </block>
+                                        </next>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </next>
+                              </block>
+                            </statement>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="trade_again" id="acc_trade_again"></block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>
+

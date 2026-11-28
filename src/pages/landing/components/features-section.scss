@@ -1,0 +1,120 @@
+@use 'components/shared/styles/devices' as devices;
+
+.features-section {
+    padding: 6rem 2rem;
+    opacity: 0;
+    transform: translateY(20px); // Reduced from 30px for smoother transition
+    transition: opacity 0.6s ease-out, transform 0.6s ease-out; // Faster transition
+
+    &--visible {
+        opacity: 1;
+        transform: translateY(0);
+    }
+
+    @include devices.mobile-screen {
+        padding: 4rem 1.5rem;
+    }
+
+    &__container {
+        max-width: 1400px;
+        margin: 0 auto;
+    }
+
+    &__title {
+        font-size: 3rem;
+        font-weight: 700;
+        color: #ffffff;
+        text-align: center;
+        margin: 0 0 4rem 0;
+        font-family: 'IBM Plex Sans', sans-serif;
+
+        @include devices.mobile-screen {
+            font-size: 2rem;
+            margin-bottom: 3rem;
+        }
+    }
+
+    &__grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+        gap: 2rem;
+
+        @include devices.mobile-screen {
+            grid-template-columns: 1fr;
+            gap: 1.5rem;
+        }
+    }
+
+    &__card {
+        background: rgba(0, 0, 0, 0.5);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        border-radius: 1.2rem;
+        border: 1px solid rgba(59, 130, 246, 0.2);
+        padding: 2.5rem;
+        transition: all 0.3s ease;
+        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4),
+                    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        position: relative;
+
+        // Subtle geometric grid overlay
+        &::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            border-radius: 1.2rem;
+            background-image: 
+                linear-gradient(rgba(59, 130, 246, 0.02) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(59, 130, 246, 0.02) 1px, transparent 1px);
+            background-size: 30px 30px;
+            pointer-events: none;
+            opacity: 0.3;
+        }
+
+        &:hover {
+            transform: translateY(-4px);
+            border-color: rgba(59, 130, 246, 0.35);
+            box-shadow: 0 8px 30px rgba(59, 130, 246, 0.25),
+                        inset 0 1px 0 rgba(255, 255, 255, 0.08);
+        }
+
+        @include devices.mobile-screen {
+            padding: 2rem;
+        }
+    }
+
+    &__icon {
+        margin-bottom: 1.5rem;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    &__card-title {
+        font-size: 1.5rem;
+        font-weight: 600;
+        color: #ffffff;
+        margin: 0 0 1rem 0;
+        font-family: 'IBM Plex Sans', sans-serif;
+
+        @include devices.mobile-screen {
+            font-size: 1.3rem;
+        }
+    }
+
+    &__card-description {
+        font-size: 1rem;
+        color: rgba(255, 255, 255, 0.7);
+        line-height: 1.7;
+        margin: 0;
+        font-family: 'IBM Plex Sans', sans-serif;
+
+        @include devices.mobile-screen {
+            font-size: 0.95rem;
+        }
+    }
+}
+

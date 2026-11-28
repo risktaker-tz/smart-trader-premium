@@ -1,0 +1,295 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable type="" id="mm_base_stake" islocal="false" iscloud="false">MM: Base Stake</variable>
+    <variable type="" id="mm_current_stake" islocal="false" iscloud="false">MM: Current Stake</variable>
+    <variable type="" id="mm_martingale_factor" islocal="false" iscloud="false">MM: Martingale Factor</variable>
+    <variable type="" id="mm_take_profit" islocal="false" iscloud="false">MM: Take Profit</variable>
+    <variable type="" id="mm_stop_loss" islocal="false" iscloud="false">MM: Stop Loss</variable>
+    <variable type="" id="mm_session_pl" islocal="false" iscloud="false">MM: Session P/L</variable>
+    <variable type="" id="recovery_mode" islocal="false" iscloud="false">V3: Recovery Market Scan</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_v3" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_v3" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">TRUE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_v3" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_v3" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_v3" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_v3" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_on_error_v3" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set_base_v3">
+        <field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field>
+        <value name="VALUE"><shadow type="math_number" id="base_default_v3"><field name="NUM">0.70</field></shadow></value>
+        <next>
+          <block type="money_set_stake_variable" id="sync_current_stake_start_v3">
+            <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+            <value name="AMOUNT"><block type="variables_get" id="get_base_start_v3"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field></block></value>
+            <next>
+          <block type="variables_set" id="set_factor_v3">
+                <field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field>
+                <value name="VALUE"><shadow type="math_number" id="factor_default_v3"><field name="NUM">2</field></shadow></value>
+                <next>
+                  <block type="variables_set" id="set_tp_v3">
+                    <field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field>
+                    <value name="VALUE"><shadow type="math_number" id="tp_default_v3"><field name="NUM">10</field></shadow></value>
+                    <next>
+                      <block type="variables_set" id="set_sl_v3">
+                        <field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field>
+                        <value name="VALUE"><shadow type="math_number" id="sl_default_v3"><field name="NUM">10</field></shadow></value>
+                        <next>
+                          <block type="variables_set" id="set_pl_v3">
+                            <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+                            <value name="VALUE"><shadow type="math_number" id="pl_zero_v3"><field name="NUM">0</field></shadow></value>
+                            <next>
+                              <block type="variables_set" id="set_recovery_false_v3">
+                                <field name="VAR" id="recovery_mode" variabletype="">V3: Recovery Market Scan</field>
+                                <value name="VALUE"><block type="logic_boolean" id="recovery_false_v3"><field name="BOOL">FALSE</field></block></value>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_v3">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION" strategy_value="duration"><shadow type="math_number_positive" id="duration_v3"><field name="NUM">1</field></shadow></value>
+        <value name="AMOUNT"><shadow type="math_number_positive" id="amount_v3"><field name="NUM">0.70</field></shadow></value>
+        <value name="PREDICTION"><shadow type="math_number" id="prediction_v3"><field name="NUM">5</field></shadow></value>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_v3" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="if_sell_available_v3">
+        <value name="IF0"><block type="check_sell" id="check_sell_v3"></block></value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_v3" deletable="false" x="0" y="600">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="controls_if" id="if_recovery_mode_v3">
+        <mutation else="1"></mutation>
+        <value name="IF0"><block type="variables_get" id="get_recovery_mode_v3"><field name="VAR" id="recovery_mode" variabletype="">V3: Recovery Market Scan</field></block></value>
+        <statement name="DO0">
+          <block type="advanced_scan_digit_zone_hedge_markets" id="scan_recovery_markets_v3">
+            <value name="GROUP"><block type="advanced_market_group" id="group_continuous_v3"><field name="GROUP">continuous_indices</field></block></value>
+            <value name="MAX_MARKETS"><shadow type="math_number" id="max_markets_v3"><field name="NUM">64</field></shadow></value>
+            <value name="HISTORY_COUNT"><shadow type="math_number" id="history_v3"><field name="NUM">1000</field></shadow></value>
+            <value name="BATCH_SIZE"><shadow type="math_number" id="batch_v3"><field name="NUM">4</field></shadow></value>
+            <value name="COUNT"><shadow type="math_number" id="repeat_v3"><field name="NUM">2</field></shadow></value>
+            <value name="WATCHED_DIGITS"><block type="hedge_digit_list" id="watched_45_v3"><mutation items="2"></mutation><value name="DIGIT0"><shadow type="math_number" id="digit4_v3"><field name="NUM">4</field></shadow></value><value name="DIGIT1"><shadow type="math_number" id="digit5_v3"><field name="NUM">5</field></shadow></value></block></value>
+            <field name="BREAKOUT_MODE">any</field>
+            <value name="BREAKOUT_DIGITS"><block type="hedge_digit_list" id="breakout_placeholder_v3"><mutation items="2"></mutation><value name="DIGIT0"><shadow type="math_number" id="breakout3_v3"><field name="NUM">3</field></shadow></value><value name="DIGIT1"><shadow type="math_number" id="breakout6_v3"><field name="NUM">6</field></shadow></value></block></value>
+            <value name="RANK_COUNT"><shadow type="math_number" id="rank_v3"><field name="NUM">3</field></shadow></value>
+            <next>
+              <block type="notify" id="notify_scan_v3">
+                <field name="NOTIFICATION_TYPE">info</field>
+                <field name="NOTIFICATION_SOUND">silent</field>
+                <value name="MESSAGE"><block type="advanced_quality_scan_details" id="scan_details_v3"></block></value>
+                <next>
+                  <block type="controls_if" id="if_best_market_v3">
+                    <mutation else="1"></mutation>
+                    <value name="IF0"><block type="advanced_best_market_found" id="best_found_v3"></block></value>
+                    <statement name="DO0">
+                      <block type="advanced_switch_to_best_market" id="switch_best_v3">
+                        <next>
+                          <block type="variables_set" id="clear_recovery_v3">
+                            <field name="VAR" id="recovery_mode" variabletype="">V3: Recovery Market Scan</field>
+                            <value name="VALUE"><block type="logic_boolean" id="false_after_switch_v3"><field name="BOOL">FALSE</field></block></value>
+                            <next>
+                              <block type="notify" id="notify_recovery_locked_v3">
+                                <field name="NOTIFICATION_TYPE">success</field>
+                                <field name="NOTIFICATION_SOUND">silent</field>
+                                <value name="MESSAGE"><block type="hedge_digit_zone_event_details" id="recovery_details_v3"></block></value>
+                                <next>
+                                  <block type="purchase_over_under_hedge" id="purchase_recovery_v3">
+                                    <value name="UNDER_BARRIER"><shadow type="math_number" id="under_recovery_v3"><field name="NUM">4</field></shadow></value>
+                                    <value name="OVER_BARRIER"><shadow type="math_number" id="over_recovery_v3"><field name="NUM">5</field></shadow></value>
+                                    <value name="TOTAL_STAKE"><block type="money_stake_variable_value" id="get_recovery_stake_v3"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value>
+                                    <statement name="ON_REQUEST"><block type="notify" id="notify_recovery_request_v3"><field name="NOTIFICATION_TYPE">info</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_recovery_request_v3"><field name="TEXT">V3 recovery market locked. Sending UNDER 4 + OVER 5 hedge.</field></shadow></value></block></statement>
+                                    <statement name="ON_SUCCESS"><block type="notify" id="notify_recovery_success_v3"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="recovery_success_details_v3"></block></value></block></statement>
+                                    <statement name="ON_PARTIAL"><block type="notify" id="notify_recovery_partial_v3"><field name="NOTIFICATION_TYPE">warn</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="recovery_partial_details_v3"></block></value></block></statement>
+                                    <statement name="ON_ERROR"><block type="notify" id="notify_recovery_error_v3"><field name="NOTIFICATION_TYPE">error</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="recovery_error_details_v3"></block></value></block></statement>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                    <statement name="ELSE">
+                      <block type="variables_set" id="clear_recovery_fallback_v3">
+                        <field name="VAR" id="recovery_mode" variabletype="">V3: Recovery Market Scan</field>
+                        <value name="VALUE"><block type="logic_boolean" id="false_fallback_v3"><field name="BOOL">FALSE</field></block></value>
+                        <next>
+                          <block type="notify" id="notify_recovery_fallback_v3">
+                            <field name="NOTIFICATION_TYPE">warn</field>
+                            <field name="NOTIFICATION_SOUND">silent</field>
+                            <value name="MESSAGE"><shadow type="text" id="txt_recovery_fallback_v3"><field name="TEXT">V3 recovery scan found no better market. Sending martingale hedge on current market.</field></shadow></value>
+                            <next>
+                              <block type="purchase_over_under_hedge" id="purchase_recovery_fallback_v3">
+                                <value name="UNDER_BARRIER"><shadow type="math_number" id="under_recovery_fallback_v3"><field name="NUM">4</field></shadow></value>
+                                <value name="OVER_BARRIER"><shadow type="math_number" id="over_recovery_fallback_v3"><field name="NUM">5</field></shadow></value>
+                                <value name="TOTAL_STAKE"><block type="money_stake_variable_value" id="get_recovery_fallback_stake_v3"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value>
+                                <statement name="ON_REQUEST"><block type="notify" id="notify_recovery_fallback_request_v3"><field name="NOTIFICATION_TYPE">info</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_recovery_fallback_request_v3"><field name="TEXT">V3 recovery fallback. Sending UNDER 4 + OVER 5 hedge.</field></shadow></value></block></statement>
+                                <statement name="ON_SUCCESS"><block type="notify" id="notify_recovery_fallback_success_v3"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="recovery_fallback_success_details_v3"></block></value></block></statement>
+                                <statement name="ON_PARTIAL"><block type="notify" id="notify_recovery_fallback_partial_v3"><field name="NOTIFICATION_TYPE">warn</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="recovery_fallback_partial_details_v3"></block></value></block></statement>
+                                <statement name="ON_ERROR"><block type="notify" id="notify_recovery_fallback_error_v3"><field name="NOTIFICATION_TYPE">error</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="recovery_fallback_error_details_v3"></block></value></block></statement>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </statement>
+        <statement name="ELSE">
+          <block type="purchase_over_under_hedge" id="purchase_back_to_back_v3">
+            <value name="UNDER_BARRIER"><shadow type="math_number" id="under_normal_v3"><field name="NUM">4</field></shadow></value>
+            <value name="OVER_BARRIER"><shadow type="math_number" id="over_normal_v3"><field name="NUM">5</field></shadow></value>
+            <value name="TOTAL_STAKE"><block type="money_stake_variable_value" id="get_normal_stake_v3"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value>
+            <statement name="ON_REQUEST"><block type="notify" id="notify_normal_request_v3"><field name="NOTIFICATION_TYPE">info</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_normal_request_v3"><field name="TEXT">V3 back-to-back hedge. Sending UNDER 4 + OVER 5 on current market.</field></shadow></value></block></statement>
+            <statement name="ON_SUCCESS"><block type="notify" id="notify_normal_success_v3"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="normal_success_details_v3"></block></value></block></statement>
+            <statement name="ON_PARTIAL"><block type="notify" id="notify_normal_partial_v3"><field name="NOTIFICATION_TYPE">warn</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="normal_partial_details_v3"></block></value></block></statement>
+            <statement name="ON_ERROR"><block type="notify" id="notify_normal_error_v3"><field name="NOTIFICATION_TYPE">error</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><block type="hedge_pair_event_details" id="normal_error_details_v3"></block></value></block></statement>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_v3" x="760" y="260">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="controls_if" id="if_hedge_completed_v3">
+        <value name="IF0"><block type="hedge_completed" id="hedge_completed_v3"></block></value>
+        <statement name="DO0">
+          <block type="variables_set" id="update_pl_v3">
+            <field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field>
+            <value name="VALUE"><block type="math_arithmetic" id="pl_add_v3"><field name="OP">ADD</field><value name="A"><block type="variables_get" id="get_pl_v3"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="hedge_profit_loss" id="hedge_pl_v3"></block></value></block></value>
+            <next>
+              <block type="controls_if" id="if_win_v3">
+                <value name="IF0"><block type="hedge_result_is" id="win_result_v3"><field name="HEDGE_RESULT">win</field></block></value>
+                <statement name="DO0">
+                  <block type="money_reset_stake_variable_to_base" id="reset_managed_stake_win_v3">
+                    <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                    <next>
+                      <block type="variables_set" id="reset_stake_win_v3">
+                        <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                        <value name="VALUE"><block type="money_stake_variable_value" id="get_base_win_v3"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value>
+                        <next>
+                          <block type="variables_set" id="clear_recovery_win_v3">
+                            <field name="VAR" id="recovery_mode" variabletype="">V3: Recovery Market Scan</field>
+                            <value name="VALUE"><block type="logic_boolean" id="false_win_v3"><field name="BOOL">FALSE</field></block></value>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+                <next>
+                  <block type="controls_if" id="if_loss_v3">
+                    <value name="IF0"><block type="hedge_result_is" id="loss_result_v3"><field name="HEDGE_RESULT">loss</field></block></value>
+                    <statement name="DO0">
+                      <block type="money_multiply_stake_variable" id="martingale_loss_v3">
+                        <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                        <value name="FACTOR"><block type="variables_get" id="get_factor_loss_v3"><field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field></block></value>
+                        <next>
+                          <block type="variables_set" id="sync_stake_loss_v3">
+                            <field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field>
+                            <value name="VALUE"><block type="money_stake_variable_value" id="get_stake_loss_v3"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value>
+                            <next>
+                              <block type="variables_set" id="enable_recovery_loss_v3">
+                                <field name="VAR" id="recovery_mode" variabletype="">V3: Recovery Market Scan</field>
+                                <value name="VALUE"><block type="logic_boolean" id="true_loss_v3"><field name="BOOL">TRUE</field></block></value>
+                                <next>
+                                  <block type="notify" id="notify_loss_scan_v3">
+                                    <field name="NOTIFICATION_TYPE">warn</field>
+                                    <field name="NOTIFICATION_SOUND">silent</field>
+                                    <value name="MESSAGE"><shadow type="text" id="txt_loss_scan_v3"><field name="TEXT">V3 loss detected. Next cycle will scan for a fresh 4/5 breakout recovery market.</field></shadow></value>
+                                  </block>
+                                </next>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="controls_if" id="if_tp_v3">
+                        <value name="IF0"><block type="logic_compare" id="cmp_tp_v3"><field name="OP">GTE</field><value name="A"><block type="variables_get" id="get_pl_tp_v3"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="variables_get" id="get_tp_v3"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field></block></value></block></value>
+                        <statement name="DO0"><block type="notify" id="notify_tp_v3"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_tp_v3"><field name="TEXT">V3 take profit reached. Bot stopped.</field></shadow></value></block></statement>
+                        <next>
+                          <block type="controls_if" id="if_sl_v3">
+                            <value name="IF0"><block type="logic_compare" id="cmp_sl_v3"><field name="OP">LTE</field><value name="A"><block type="variables_get" id="get_pl_sl_v3"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="math_arithmetic" id="negative_sl_v3"><field name="OP">MINUS</field><value name="A"><shadow type="math_number" id="zero_sl_v3"><field name="NUM">0</field></shadow></value><value name="B"><block type="variables_get" id="get_sl_v3"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field></block></value></block></value></block></value>
+                            <statement name="DO0"><block type="notify" id="notify_sl_v3"><field name="NOTIFICATION_TYPE">error</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_sl_v3"><field name="TEXT">V3 stop loss reached. Bot stopped.</field></shadow></value></block></statement>
+                            <next>
+                              <block type="controls_if" id="if_limits_ok_v3">
+                                <value name="IF0"><block type="logic_operation" id="limits_ok_v3"><field name="OP">AND</field><value name="A"><block type="logic_compare" id="pl_below_tp_v3"><field name="OP">LT</field><value name="A"><block type="variables_get" id="get_pl_lt_v3"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="variables_get" id="get_tp_lt_v3"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field></block></value></block></value><value name="B"><block type="logic_compare" id="pl_above_sl_v3"><field name="OP">GT</field><value name="A"><block type="variables_get" id="get_pl_gt_v3"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="math_arithmetic" id="negative_sl_limit_v3"><field name="OP">MINUS</field><value name="A"><shadow type="math_number" id="zero_limit_v3"><field name="NUM">0</field></shadow></value><value name="B"><block type="variables_get" id="get_sl_limit_v3"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field></block></value></block></value></block></value></block></value>
+                                <statement name="DO0">
+                                  <block type="hedge_reset_result" id="reset_hedge_v3">
+                                    <next>
+                                      <block type="hedge_reset_digit_breakout" id="reset_digit_v3">
+                                        <next><block type="trade_again" id="trade_again_v3"></block></next>
+                                      </block>
+                                    </next>
+                                  </block>
+                                </statement>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+</xml>

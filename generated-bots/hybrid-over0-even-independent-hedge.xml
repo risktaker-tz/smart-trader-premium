@@ -1,0 +1,218 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable type="" id="hy_base_stake" islocal="false" iscloud="false">Hybrid Base Stake</variable>
+    <variable type="" id="hy_over_martingale_factor" islocal="false" iscloud="false">Over Martingale Factor</variable>
+    <variable type="" id="hy_even_martingale_factor" islocal="false" iscloud="false">Even Martingale Factor</variable>
+    <variable type="" id="hy_duration" islocal="false" iscloud="false">Hybrid Duration</variable>
+    <variable type="" id="hy_profit_cycles" islocal="false" iscloud="false">Hybrid Profit Cycles</variable>
+  </variables>
+  <block type="trade_definition" id="trade_definition_hybrid_over_even" deletable="false" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" id="market_hybrid_over_even" deletable="false" movable="false">
+        <field name="MARKET_LIST">synthetic_index</field>
+        <field name="SUBMARKET_LIST">random_index</field>
+        <field name="SYMBOL_LIST">R_100</field>
+        <field name="MARKET_CYCLING_ENABLED">FALSE</field>
+        <field name="FAST_TICK_EXECUTION_ENABLED">TRUE</field>
+        <next>
+          <block type="trade_definition_tradetype" id="tradetype_hybrid_over_even" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">digits</field>
+            <field name="TRADETYPE_LIST">overunder</field>
+            <next>
+              <block type="trade_definition_contracttype" id="contract_hybrid_over_even" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" id="candle_hybrid_over_even" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" id="restart_buy_sell_hybrid_over_even" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" id="restart_error_hybrid_over_even" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION">
+      <block type="variables_set" id="set_hybrid_base_stake">
+        <field name="VAR" id="hy_base_stake" variabletype="">Hybrid Base Stake</field>
+        <value name="VALUE">
+          <shadow type="math_number" id="default_hybrid_base_stake">
+            <field name="NUM">0.35</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="variables_set" id="set_hybrid_over_martingale_factor">
+            <field name="VAR" id="hy_over_martingale_factor" variabletype="">Over Martingale Factor</field>
+            <value name="VALUE">
+              <shadow type="math_number" id="default_hybrid_over_martingale_factor">
+                <field name="NUM">3</field>
+              </shadow>
+            </value>
+            <next>
+              <block type="variables_set" id="set_hybrid_even_martingale_factor">
+                <field name="VAR" id="hy_even_martingale_factor" variabletype="">Even Martingale Factor</field>
+                <value name="VALUE">
+                  <shadow type="math_number" id="default_hybrid_even_martingale_factor">
+                    <field name="NUM">2</field>
+                  </shadow>
+                </value>
+                <next>
+                  <block type="variables_set" id="set_hybrid_duration">
+                    <field name="VAR" id="hy_duration" variabletype="">Hybrid Duration</field>
+                    <value name="VALUE">
+                      <shadow type="math_number" id="default_hybrid_duration">
+                        <field name="NUM">1</field>
+                      </shadow>
+                    </value>
+                    <next>
+                      <block type="variables_set" id="set_hybrid_profit_cycles">
+                        <field name="VAR" id="hy_profit_cycles" variabletype="">Hybrid Profit Cycles</field>
+                        <value name="VALUE">
+                          <shadow type="math_number" id="default_hybrid_profit_cycles">
+                            <field name="NUM">999</field>
+                          </shadow>
+                        </value>
+                        <next>
+                          <block type="advanced_independent_position_recovery" id="configure_hybrid_independent_recovery">
+                            <field name="ENABLED">TRUE</field>
+                            <value name="BASE_STAKE">
+                              <block type="variables_get" id="get_hybrid_base_for_recovery">
+                                <field name="VAR" id="hy_base_stake" variabletype="">Hybrid Base Stake</field>
+                              </block>
+                            </value>
+                            <value name="FACTOR">
+                              <block type="variables_get" id="get_hybrid_over_factor_for_recovery">
+                                <field name="VAR" id="hy_over_martingale_factor" variabletype="">Over Martingale Factor</field>
+                              </block>
+                            </value>
+                            <value name="CYCLE_TARGET">
+                              <block type="variables_get" id="get_hybrid_cycles_for_recovery">
+                                <field name="VAR" id="hy_profit_cycles" variabletype="">Hybrid Profit Cycles</field>
+                              </block>
+                            </value>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions" id="trade_options_hybrid_over_even">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="true"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION" strategy_value="duration">
+          <block type="variables_get" id="get_hybrid_duration_trade_options">
+            <field name="VAR" id="hy_duration" variabletype="">Hybrid Duration</field>
+          </block>
+        </value>
+        <value name="AMOUNT">
+          <block type="variables_get" id="get_hybrid_base_trade_amount">
+            <field name="VAR" id="hy_base_stake" variabletype="">Hybrid Base Stake</field>
+          </block>
+        </value>
+        <value name="PREDICTION">
+          <shadow type="math_number" id="prediction_hybrid_zero">
+            <field name="NUM">0</field>
+          </shadow>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="during_purchase" id="during_purchase_hybrid_over_even" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if" id="if_sell_available_hybrid_over_even">
+        <value name="IF0">
+          <block type="check_sell" id="check_sell_hybrid_over_even"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="before_purchase" id="before_purchase_hybrid_over_even" deletable="false" x="0" y="610">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="purchase_independent_over_even_hedge" id="purchase_hybrid_over_even_pair">
+        <field name="BARRIER_CONTRACT_TYPE">DIGITOVER</field>
+        <field name="PARITY_CONTRACT_TYPE">DIGITEVEN</field>
+        <value name="OVER_BARRIER">
+          <shadow type="math_number" id="hybrid_over_barrier_zero">
+            <field name="NUM">0</field>
+          </shadow>
+        </value>
+        <value name="DURATION">
+          <block type="variables_get" id="get_hybrid_duration_purchase">
+            <field name="VAR" id="hy_duration" variabletype="">Hybrid Duration</field>
+          </block>
+        </value>
+        <value name="OVER_FACTOR">
+          <block type="variables_get" id="get_hybrid_over_factor_purchase">
+            <field name="VAR" id="hy_over_martingale_factor" variabletype="">Over Martingale Factor</field>
+          </block>
+        </value>
+        <value name="EVEN_FACTOR">
+          <block type="variables_get" id="get_hybrid_even_factor_purchase">
+            <field name="VAR" id="hy_even_martingale_factor" variabletype="">Even Martingale Factor</field>
+          </block>
+        </value>
+        <statement name="ON_REQUEST">
+          <block type="notify" id="notify_hybrid_request">
+            <field name="NOTIFICATION_TYPE">info</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <shadow type="text" id="txt_hybrid_request">
+                <field name="TEXT">Hybrid hedge: sending OVER 0 + EVEN together.</field>
+              </shadow>
+            </value>
+          </block>
+        </statement>
+        <statement name="ON_SUCCESS">
+          <block type="notify" id="notify_hybrid_success">
+            <field name="NOTIFICATION_TYPE">success</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <block type="hedge_pair_event_details" id="hybrid_success_details"></block>
+            </value>
+          </block>
+        </statement>
+        <statement name="ON_PARTIAL">
+          <block type="notify" id="notify_hybrid_partial">
+            <field name="NOTIFICATION_TYPE">warn</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <block type="hedge_pair_event_details" id="hybrid_partial_details"></block>
+            </value>
+          </block>
+        </statement>
+        <statement name="ON_ERROR">
+          <block type="notify" id="notify_hybrid_error">
+            <field name="NOTIFICATION_TYPE">error</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <block type="hedge_pair_event_details" id="hybrid_error_details"></block>
+            </value>
+          </block>
+        </statement>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" id="after_purchase_hybrid_over_even" deletable="false" x="760" y="210">
+    <statement name="AFTERPURCHASE_STACK">
+      <block type="trade_again" id="trade_again_hybrid_over_even"></block>
+    </statement>
+  </block>
+</xml>

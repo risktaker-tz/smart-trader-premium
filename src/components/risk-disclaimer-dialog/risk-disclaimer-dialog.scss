@@ -1,0 +1,31 @@
+@use 'components/shared/styles/mixins' as *;
+
+.risk-disclaimer-dialog {
+    .dc-dialog__content {
+        &__header {
+            margin-bottom: 1.6rem;
+        }
+
+        &__description {
+            line-height: 1.5;
+        }
+    }
+
+    // Custom button styling - rounded with aero-400 color
+    .dc-dialog__footer {
+        .dc-btn--primary {
+            background: var(--brand-aero-400);
+            border-radius: 24px;
+            padding: 0.8rem 2.4rem;
+
+            &:hover:not([disabled]) {
+                background: var(--brand-aero-500);
+            }
+
+            &:active:not([disabled]) {
+                background: var(--brand-aero-600);
+            }
+        }
+    }
+}
+

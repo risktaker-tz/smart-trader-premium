@@ -1,0 +1,276 @@
+<xml xmlns="http://www.w3.org/1999/xhtml" collection="false" is_dbot="true">
+  <variables>
+    <variable id="bollinger_signal">bollinger_signal</variable>
+    <variable id="bollinger_message">bollinger_message</variable>
+  <variable type="" id="mm_base_stake" islocal="false" iscloud="false">MM: Base Stake</variable><variable type="" id="mm_current_stake" islocal="false" iscloud="false">MM: Current Stake</variable><variable type="" id="mm_martingale_factor" islocal="false" iscloud="false">MM: Martingale Factor</variable><variable type="" id="mm_take_profit" islocal="false" iscloud="false">MM: Take Profit</variable><variable type="" id="mm_stop_loss" islocal="false" iscloud="false">MM: Stop Loss</variable><variable type="" id="mm_session_pl" islocal="false" iscloud="false">MM: Session P/L</variable></variables>
+  <block type="trade_definition" x="0" y="0">
+    <statement name="TRADE_OPTIONS">
+      <block type="trade_definition_market" deletable="false" movable="false">
+        <field name="MARKET_LIST"></field>
+        <field name="SUBMARKET_LIST"></field>
+        <field name="SYMBOL_LIST"></field>
+        <next>
+          <block type="trade_definition_tradetype" deletable="false" movable="false">
+            <field name="TRADETYPECAT_LIST">updown</field>
+            <field name="TRADETYPE_LIST">rise_fall</field>
+            <next>
+              <block type="trade_definition_contracttype" deletable="false" movable="false">
+                <field name="TYPE_LIST">both</field>
+                <next>
+                  <block type="trade_definition_candleinterval" deletable="false" movable="false">
+                    <field name="CANDLEINTERVAL_LIST">60</field>
+                    <next>
+                      <block type="trade_definition_restartbuysell" deletable="false" movable="false">
+                        <field name="TIME_MACHINE_ENABLED">FALSE</field>
+                        <next>
+                          <block type="trade_definition_restartonerror" deletable="false" movable="false">
+                            <field name="RESTARTONERROR">TRUE</field>
+                          </block>
+                        </next>
+                      </block>
+                    </next>
+                  </block>
+                </next>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+    <statement name="INITIALIZATION"><block type="variables_set" id="set_3"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field><value name="VALUE"><shadow type="math_number" id="default_mm_base_stake"><field name="NUM">0.35</field></shadow></value><next><block type="variables_set" id="set_5"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field><value name="VALUE"><block type="variables_get" id="get_4"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field></block></value><next><block type="variables_set" id="set_8"><field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field><value name="VALUE"><shadow type="math_number" id="default_mm_martingale_factor"><field name="NUM">2</field></shadow></value><next><block type="variables_set" id="set_11"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field><value name="VALUE"><shadow type="math_number" id="default_mm_take_profit"><field name="NUM">10</field></shadow></value><next><block type="variables_set" id="set_14"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field><value name="VALUE"><shadow type="math_number" id="default_mm_stop_loss"><field name="NUM">10</field></shadow></value><next><block type="variables_set" id="set_16"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field><value name="VALUE"><shadow type="math_number" id="num_15"><field name="NUM">0</field></shadow></value></block></next></block></next></block></next></block></next></block></next></block></statement><statement name="SUBMARKET">
+      <block type="trade_definition_tradeoptions">
+        <mutation has_first_barrier="false" has_second_barrier="false" has_prediction="false"></mutation>
+        <field name="DURATIONTYPE_LIST">t</field>
+        <field name="CURRENCY_LIST">USD</field>
+        <value name="DURATION">
+          <shadow type="math_number_positive">
+            <field name="NUM">1</field>
+          </shadow>
+        </value>
+        
+        <field name="AMOUNT_LIMITS"></field>
+      <value name="AMOUNT"><block type="variables_get" id="get_17"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value></block>
+    </statement>
+  </block>
+  <block type="during_purchase" x="760" y="0">
+    <statement name="DURING_PURCHASE_STACK">
+      <block type="controls_if">
+        <value name="IF0">
+          <block type="check_sell"></block>
+        </value>
+      </block>
+    </statement>
+  </block>
+  <block type="after_purchase" x="760" y="248">
+    
+  <statement name="AFTERPURCHASE_STACK"><block type="variables_set" id="set_21"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field><value name="VALUE"><block type="math_arithmetic" id="math_20"><field name="OP">ADD</field><value name="A"><block type="variables_get" id="get_18"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="read_details" id="read_19"><field name="DETAIL_INDEX">4</field></block></value></block></value><next><block type="controls_if" id="if_25"><value name="IF0"><block type="contract_check_result" id="cr_22"><field name="CHECK_RESULT">win</field></block></value><statement name="DO0"><block type="variables_set" id="set_24"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field><value name="VALUE"><block type="variables_get" id="get_23"><field name="VAR" id="mm_base_stake" variabletype="">MM: Base Stake</field></block></value></block></statement><next><block type="controls_if" id="if_31"><value name="IF0"><block type="contract_check_result" id="cr_26"><field name="CHECK_RESULT">loss</field></block></value><statement name="DO0"><block type="variables_set" id="set_30"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field><value name="VALUE"><block type="math_arithmetic" id="math_29"><field name="OP">MULTIPLY</field><value name="A"><block type="variables_get" id="get_27"><field name="VAR" id="mm_current_stake" variabletype="">MM: Current Stake</field></block></value><value name="B"><block type="variables_get" id="get_28"><field name="VAR" id="mm_martingale_factor" variabletype="">MM: Martingale Factor</field></block></value></block></value></block></statement><next><block type="controls_if" id="if_37"><value name="IF0"><block type="logic_compare" id="cmp_34"><field name="OP">GTE</field><value name="A"><block type="variables_get" id="get_32"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="variables_get" id="get_33"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field></block></value></block></value><statement name="DO0"><block type="notify" id="notify_35"><field name="NOTIFICATION_TYPE">success</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_36"><field name="TEXT">Take profit reached. Bot stopped.</field></shadow></value></block></statement><next><block type="controls_if" id="if_45"><value name="IF0"><block type="logic_compare" id="cmp_42"><field name="OP">LTE</field><value name="A"><block type="variables_get" id="get_38"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="math_arithmetic" id="math_41"><field name="OP">MINUS</field><value name="A"><shadow type="math_number" id="num_39"><field name="NUM">0</field></shadow></value><value name="B"><block type="variables_get" id="get_40"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field></block></value></block></value></block></value><statement name="DO0"><block type="notify" id="notify_43"><field name="NOTIFICATION_TYPE">error</field><field name="NOTIFICATION_SOUND">silent</field><value name="MESSAGE"><shadow type="text" id="txt_44"><field name="TEXT">Stop loss reached. Bot stopped.</field></shadow></value></block></statement><next><block type="controls_if" id="if_56"><value name="IF0"><block type="logic_operation" id="logic_54"><field name="OP">AND</field><value name="A"><block type="logic_compare" id="cmp_48"><field name="OP">LT</field><value name="A"><block type="variables_get" id="get_46"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="variables_get" id="get_47"><field name="VAR" id="mm_take_profit" variabletype="">MM: Take Profit</field></block></value></block></value><value name="B"><block type="logic_compare" id="cmp_53"><field name="OP">GT</field><value name="A"><block type="variables_get" id="get_49"><field name="VAR" id="mm_session_pl" variabletype="">MM: Session P/L</field></block></value><value name="B"><block type="math_arithmetic" id="math_52"><field name="OP">MINUS</field><value name="A"><shadow type="math_number" id="num_50"><field name="NUM">0</field></shadow></value><value name="B"><block type="variables_get" id="get_51"><field name="VAR" id="mm_stop_loss" variabletype="">MM: Stop Loss</field></block></value></block></value></block></value></block></value><statement name="DO0"><block type="trade_again" id="again_55"></block></statement></block></next></block></next></block></next></block></next></block></next></block></statement></block>
+  <block type="before_purchase" x="0" y="576">
+    <statement name="BEFOREPURCHASE_STACK">
+      <block type="advanced_scan_market_group_quality">
+        <field name="QUALITY">bollinger_rise_breakout</field>
+        <field name="TIMEFRAME">default</field>
+        <value name="GROUP">
+          <block type="advanced_market_group">
+            <field name="GROUP">continuous_indices</field>
+          </block>
+        </value>
+        <value name="MAX_MARKETS">
+          <shadow type="math_number">
+            <field name="NUM">64</field>
+          </shadow>
+        </value>
+        <value name="HISTORY_COUNT">
+          <shadow type="math_number">
+            <field name="NUM">1000</field>
+          </shadow>
+        </value>
+        <value name="BATCH_SIZE">
+          <shadow type="math_number">
+            <field name="NUM">4</field>
+          </shadow>
+        </value>
+        <value name="PERIOD">
+          <shadow type="math_number">
+            <field name="NUM">10</field>
+          </shadow>
+        </value>
+        <value name="DEVIATION">
+          <shadow type="math_number">
+            <field name="NUM">0.9</field>
+          </shadow>
+        </value>
+        <value name="SHIFT">
+          <shadow type="math_number">
+            <field name="NUM">0</field>
+          </shadow>
+        </value>
+        <next>
+          <block type="notify">
+            <field name="NOTIFICATION_TYPE">info</field>
+            <field name="NOTIFICATION_SOUND">silent</field>
+            <value name="MESSAGE">
+              <block type="advanced_quality_scan_details"></block>
+            </value>
+            <next>
+              <block type="controls_if">
+                <value name="IF0">
+                  <block type="logic_compare">
+                    <field name="OP">NEQ</field>
+                    <value name="A">
+                      <block type="advanced_best_market_symbol"></block>
+                    </value>
+                    <value name="B">
+                      <shadow type="text">
+                        <field name="TEXT"></field>
+                      </shadow>
+                    </value>
+                  </block>
+                </value>
+                <statement name="DO0">
+                  <block type="advanced_switch_to_best_market">
+                    <next>
+<block type="custom_bollinger_breakout_statement">
+                <field name="VARIABLE" id="bollinger_signal">bollinger_signal</field>
+                <field name="DIRECTION">rise</field>
+                <field name="BREAKOUT_RULE">above_upper</field>
+                <field name="CONDITION_MODE">none</field>
+                <field name="EXTRA_BREAKOUT_RULE">above_middle</field>
+                <field name="TIMEFRAME">default</field>
+                <field name="APPLY_TO">close</field>
+                <value name="PERIOD">
+                  <shadow type="math_number_positive">
+                    <field name="NUM">10</field>
+                  </shadow>
+                </value>
+                <value name="DEVIATION">
+                  <shadow type="math_number">
+                    <field name="NUM">0.9</field>
+                  </shadow>
+                </value>
+                <value name="SHIFT">
+                  <shadow type="math_number">
+                    <field name="NUM">0</field>
+                  </shadow>
+                </value>
+                <value name="PULLBACK_TICKS">
+                  <shadow type="math_number_positive">
+                    <field name="NUM">3</field>
+                  </shadow>
+                </value>
+                <field name="ENTRY_DIRECTION">rise</field>
+                <value name="RECOVERY_TRADES">
+                  <shadow type="math_number_positive">
+                    <field name="NUM">1</field>
+                  </shadow>
+                </value>
+                <value name="MAX_WINS_THRESHOLD">
+                  <shadow type="math_number_positive">
+                    <field name="NUM">3</field>
+                  </shadow>
+                </value>
+                <statement name="ON_ANALYSIS">
+                  <block type="notify">
+                    <field name="NOTIFICATION_TYPE">info</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text">
+                        <field name="TEXT">Bollinger: analysing candle breakout conditions</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </statement>
+                <statement name="ON_BREAKOUT">
+                  <block type="text_join">
+                    <field name="VARIABLE" id="bollinger_message">bollinger_message</field>
+                    <statement name="STACK">
+                      <block type="text_statement">
+                        <value name="TEXT">
+                          <block type="custom_bollinger_event_title"></block>
+                        </value>
+                        <next>
+                          <block type="text_statement">
+                            <value name="TEXT">
+                              <shadow type="text">
+                                <field name="TEXT">Latest ticks:</field>
+                              </shadow>
+                            </value>
+                            <next>
+                              <block type="text_statement">
+                                <value name="TEXT">
+                                  <block type="custom_bollinger_latest_ticks"></block>
+                                </value>
+                              </block>
+                            </next>
+                          </block>
+                        </next>
+                      </block>
+                    </statement>
+                    <next>
+                      <block type="notify">
+                        <field name="NOTIFICATION_TYPE">info</field>
+                        <field name="NOTIFICATION_SOUND">silent</field>
+                        <value name="MESSAGE">
+                          <block type="variables_get">
+                            <field name="VAR" id="bollinger_message">bollinger_message</field>
+                          </block>
+                        </value>
+                      </block>
+                    </next>
+                  </block>
+                </statement>
+                <statement name="ON_ENTRY">
+                  <block type="notify">
+                    <field name="NOTIFICATION_TYPE">success</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text">
+                        <field name="TEXT">Bollinger: Rise entry signal confirmed</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </statement>
+                <statement name="ON_RECOVERY">
+                  <block type="notify">
+                    <field name="NOTIFICATION_TYPE">warn</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text">
+                        <field name="TEXT">Bollinger: loss detected, recovery trade active</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </statement>
+                <statement name="ON_RESET">
+                  <block type="notify">
+                    <field name="NOTIFICATION_TYPE">info</field>
+                    <field name="NOTIFICATION_SOUND">silent</field>
+                    <value name="MESSAGE">
+                      <shadow type="text">
+                        <field name="TEXT">Bollinger: cycle complete, back to analysis</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </statement>
+                <statement name="DO">
+                  <block type="purchase">
+                    <field name="PURCHASE_LIST">CALL</field>
+                    <field name="BULK_ENABLED">FALSE</field>
+                    <value name="BULK_COUNT">
+                      <shadow type="math_number_positive">
+                        <field name="NUM">5</field>
+                      </shadow>
+                    </value>
+                  </block>
+                </statement>
+              </block>
+                    </next>
+                  </block>
+                </statement>
+              </block>
+            </next>
+          </block>
+        </next>
+      </block>
+    </statement>
+  </block>
+</xml>
