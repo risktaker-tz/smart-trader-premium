@@ -29,21 +29,18 @@ afterEach(() => {
 });
 
 describe('Hybrid Automation registration (blueprint §10.1)', () => {
-    it('keeps its exact position in the 26-tool order: directly before Digit Trading Automation, Digit Trading Automation V2 and Strategy Builder', () => {
+    it('keeps the approved six-tool registry (excluded source tools removed)', () => {
         const labels = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value);
-        // The exact 26-tool order places Hybrid Automation directly before
-        // Digit Trading Automation, which sits directly before the new
-        // Digit Trading Automation V2 (V2 master spec §3), which sits
-        // directly before Strategy Builder; every entry keeps its identity.
-        expect(labels.length).toBe(26);
-        expect(labels[labels.length - 4]).toBe('hybrid_automation');
-        expect(labels[labels.length - 3]).toBe('digit_trading_automation');
-        expect(labels[labels.length - 2]).toBe('digit_trading_automation_v2');
-        expect(labels[labels.length - 1]).toBe('strategy_builder');
-        // The anchors of the new order are exactly where they belong.
-        expect(labels[0]).toBe('over_under');
-        expect(labels[1]).toBe('advanced_over_under_pro');
-        expect(labels[11]).toBe('only_ups_downs');
+        // The approved exclusions trimmed the source's 26 tools to exactly six;
+        // Digit Trading Automation V2 retains its identity at the end.
+        expect(labels).toEqual([
+            'over_under',
+            'even_odd',
+            'rise_fall',
+            'rise_fall_boom_crash',
+            'high_low_tick',
+            'digit_trading_automation_v2',
+        ]);
     });
 
     it('registers the five-card layout with the Live Monitor directly below Market Category', () => {

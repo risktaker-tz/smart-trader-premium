@@ -28,6 +28,14 @@ const MarketingLayout = () => {
         setMenuOpen(false);
     }, [pathname]);
 
+    // The global shell locks body scroll for the member workspace; the
+    // marketing branch opts into the established landing-page pattern so
+    // Layer 1 scrolls like the Smart Traders login page.
+    useEffect(() => {
+        document.body.classList.add('landing-page-active');
+        return () => document.body.classList.remove('landing-page-active');
+    }, []);
+
     return (
         <div className='mkt'>
             <nav className='mkt-nav' aria-label='Primary'>
