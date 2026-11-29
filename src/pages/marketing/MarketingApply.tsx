@@ -1,7 +1,8 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { createClient } from '@supabase/supabase-js';
 import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
 
-import { supabase } from '@/utils/supabase/client';
+import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '@/utils/supabase/client';
 import {
     fetchPremiumMe,
     redeemAccessCode,
@@ -12,7 +13,7 @@ import {
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
-type TMode = 'signup' | 'signin';
+type TMode = 'signup' | 'signin' | 'request_reset' | 'reset';
 
 /**
  * Apply / Member Login — email-first membership signup, verification,
@@ -27,6 +28,8 @@ const MarketingApply = () => {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
+    const recoveryClient = useRef<typeof supabase | null>(null);
+    const initialized = useRef(false);
 
     const [me, setMe] = useState<TPremiumMe | null>(null);
     const [checking, setChecking] = useState(true);
@@ -52,8 +55,56 @@ const MarketingApply = () => {
     };
 
     useEffect(() => {
-        refresh();
+        if (initialized.current) return;
+        initialized.current = true;
+
+        const params = new URLSearchParams(window.location.hash.slice(1));
+        if (params.get('type') !== 'recovery' && !params.has('error_code')) {
+            void refresh();
+            return;
+        }
+
+        window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+        const access_token = params.get('access_token');
+        const refresh_token = params.get('refresh_token');
+        if (!access_token || !refresh_token || params.get('type') !== 'recovery') {
+            setMode('request_reset');
+            setError('This link is invalid or expired. You can request a new password reset email.');
+            setChecking(false);
+            return;
+        }
+
+        // Keep the recovery credentials in memory and leave the regular member session intact.
+        const client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+            auth: {
+                storageKey: 'premium-password-recovery',
+                persistSession: false,
+                autoRefreshToken: false,
+                detectSessionInUrl: false,
+            },
+        });
+        void (async () => {
+            try {
+                const { data, error } = await client.auth.setSession({ access_token, refresh_token });
+                if (error || !data.session) throw new Error('Invalid recovery session');
+                recoveryClient.current = client;
+                setMode('reset');
+            } catch {
+                setMode('request_reset');
+                setError('This link is invalid or expired. You can request a new password reset email.');
+            } finally {
+                setChecking(false);
+            }
+        })();
     }, []);
+
+    const selectMode = (nextMode: TMode) => {
+        setMode(nextMode);
+        setError('');
+        setNotice('');
+        setPassword('');
+        setConfirmPassword('');
+    };
 
     const submit = async (event: FormEvent) => {
         event.preventDefault();
@@ -61,12 +112,33 @@ const MarketingApply = () => {
         setNotice('');
         setBusy(true);
         try {
-            if (mode === 'signup') {
+            if (mode === 'request_reset') {
+                const { error: recoveryError } = await supabase.auth.resetPasswordForEmail(email);
+                if (recoveryError) throw new Error('Unable to send a reset link right now. Please try again shortly.');
+                setNotice('If this email has a Premium account, you will receive a password reset link.');
+                return;
+            }
+            if (mode === 'signup' || mode === 'reset') {
                 if (password !== confirmPassword) throw new Error('Passwords do not match');
                 if (password.length < 8) throw new Error('Password must be at least 8 characters');
+            }
+            if (mode === 'reset') {
+                const client = recoveryClient.current;
+                if (!client) throw new Error('This reset session has expired. Request a new password reset link.');
+                const { error: updateError } = await client.auth.updateUser({ password });
+                if (updateError) throw updateError;
+                recoveryClient.current = null;
+                await client.auth.signOut({ scope: 'local' }).catch(() => undefined);
+                selectMode('signin');
+                setNotice('Password updated. Sign in with your new Premium password.');
+                return;
+            }
+            if (mode === 'signup') {
                 const { error: signUpError } = await supabase.auth.signUp({ email, password });
                 if (signUpError) throw signUpError;
                 setNotice('Account created. Check your inbox for the verification link, then sign in below.');
+                setPassword('');
+                setConfirmPassword('');
                 setMode('signin');
             } else {
                 const { error: signInError } = await supabase.auth.signInWithPassword({ email, password });
@@ -116,6 +188,14 @@ const MarketingApply = () => {
         }
     };
 
+    const isPasswordReset = mode === 'request_reset' || mode === 'reset';
+    const submitLabel = {
+        signup: 'Create account',
+        signin: 'Sign in',
+        request_reset: 'Send reset link',
+        reset: 'Update password',
+    }[mode];
+
     const approved = me?.access === 'granted';
     const status = me?.profile?.status;
     const openClaim = (me?.payment_claims || []).find(claim => claim.status === 'submitted');
@@ -131,51 +211,59 @@ const MarketingApply = () => {
     return (
                     <main className='mkt-page' data-reveal>
                 <p className='mkt-eyebrow'>Apply / Member Login</p>
-                <h1 className='mkt-title'>Start your Premium membership application.</h1>
-                <p className='mkt-lede'>
-                    Register with your email, verify it, and follow the guided steps below. Broker
-                    authorization happens only after the administrator approves your membership.
-                </p>
+                <h1 className='mkt-title'>{isPasswordReset ? 'Reset your Premium password' : 'Start your Premium membership application.'}</h1>
+                {!isPasswordReset && (
+                    <p className='mkt-lede'>
+                        Register with your email, verify it, and follow the guided steps below. Broker
+                        authorization happens only after the administrator approves your membership.
+                    </p>
+                )}
 
                 {checking && <p className='mkt-muted' style={{ marginTop: 20 }} role='status'>Checking your session…</p>}
 
                 {!checking && !me && (
                     <div className='mkt-form-card'>
-                        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-                            <button
-                                type='button'
-                                className={`mkt-btn ${mode === 'signup' ? 'mkt-btn--primary' : 'mkt-btn--ghost'}`}
-                                style={{ minHeight: 42 }}
-                                onClick={() => { setMode('signup'); setError(''); }}
-                            >
-                                Create account
-                            </button>
-                            <button
-                                type='button'
-                                className={`mkt-btn ${mode === 'signin' ? 'mkt-btn--primary' : 'mkt-btn--ghost'}`}
-                                style={{ minHeight: 42 }}
-                                onClick={() => { setMode('signin'); setError(''); }}
-                            >
-                                Member login
-                            </button>
-                        </div>
+                        {!isPasswordReset && (
+                            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+                                <button
+                                    type='button'
+                                    className={`mkt-btn ${mode === 'signup' ? 'mkt-btn--primary' : 'mkt-btn--ghost'}`}
+                                    style={{ minHeight: 42 }}
+                                    onClick={() => selectMode('signup')}
+                                >
+                                    Create account
+                                </button>
+                                <button
+                                    type='button'
+                                    className={`mkt-btn ${mode === 'signin' ? 'mkt-btn--primary' : 'mkt-btn--ghost'}`}
+                                    style={{ minHeight: 42 }}
+                                    onClick={() => selectMode('signin')}
+                                >
+                                    Member login
+                                </button>
+                            </div>
+                        )}
                         <form onSubmit={submit}>
-                            <label className='mkt-field'>
-                                Email
-                                <input type='email' required autoComplete='email' value={email} onChange={e => setEmail(e.target.value)} />
-                            </label>
-                            <label className='mkt-field'>
-                                Password
-                                <input
-                                    type='password'
-                                    required
-                                    minLength={8}
-                                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                                    value={password}
-                                    onChange={e => setPassword(e.target.value)}
-                                />
-                            </label>
-                            {mode === 'signup' && (
+                            {mode !== 'reset' && (
+                                <label className='mkt-field'>
+                                    Email
+                                    <input type='email' required autoComplete='email' value={email} onChange={e => setEmail(e.target.value)} />
+                                </label>
+                            )}
+                            {mode !== 'request_reset' && (
+                                <label className='mkt-field'>
+                                    {mode === 'reset' ? 'New Premium password' : 'Password'}
+                                    <input
+                                        type='password'
+                                        required
+                                        minLength={8}
+                                        autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+                                        value={password}
+                                        onChange={e => setPassword(e.target.value)}
+                                    />
+                                </label>
+                            )}
+                            {(mode === 'signup' || mode === 'reset') && (
                                 <label className='mkt-field'>
                                     Confirm password
                                     <input
@@ -191,13 +279,25 @@ const MarketingApply = () => {
                             {error && <div className='mkt-alert mkt-alert--error' role='alert'><AlertCircle size={14} /> {error}</div>}
                             {notice && <div className='mkt-alert mkt-alert--info' role='status'><Mail size={14} /> {notice}</div>}
                             <button className='mkt-btn mkt-btn--primary' type='submit' disabled={busy} style={{ width: '100%' }}>
-                                {busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}
+                                {busy ? 'Please wait…' : submitLabel}
                             </button>
                         </form>
-                        <p style={{ color: 'var(--mkt-muted)', fontSize: '0.82rem', lineHeight: 1.6, marginTop: 12 }}>
-                            Your membership account is separate from your Deriv trading account. After approval,
-                            the workspace asks you to authorize Deriv through the official flow.
-                        </p>
+                        {mode === 'signin' && (
+                            <button type='button' className='mkt-btn mkt-btn--ghost' disabled={busy} onClick={() => selectMode('request_reset')}>
+                                Forgot password
+                            </button>
+                        )}
+                        {mode === 'request_reset' && (
+                            <button type='button' className='mkt-btn mkt-btn--ghost' disabled={busy} onClick={() => selectMode('signin')}>
+                                Back to member login
+                            </button>
+                        )}
+                        {!isPasswordReset && (
+                            <p style={{ color: 'var(--mkt-muted)', fontSize: '0.82rem', lineHeight: 1.6, marginTop: 12 }}>
+                                Your membership account is separate from your Deriv trading account. After approval,
+                                the workspace asks you to authorize Deriv through the official flow.
+                            </p>
+                        )}
                     </div>
                 )}
 
