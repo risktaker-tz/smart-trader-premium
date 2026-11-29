@@ -53,7 +53,23 @@ const openDerivSocket = async websocketUrl => {
         clearTimeout(timeout);
     }
     if (response.status !== 101 || !response.webSocket) {
-        throw Object.assign(new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})`), { statusCode: 502 });
+        let retryMessage = '';
+        if (response.status === 429) {
+            const retryAfter = response.headers.get('retry-after')?.trim();
+            const ray = response.headers.get('cf-ray')?.trim();
+            const retrySeconds = /^\d{1,9}$/.test(retryAfter || '') ? Number(retryAfter) : null;
+            // Only allowlisted header formats are logged. The URL contains a single-use credential.
+            console.warn('Deriv WebSocket upgrade rate limited', {
+                retryAfterSeconds: retrySeconds,
+                upstreamRequestId: /^[a-f0-9]{16,32}-[a-z]{3}$/i.test(ray || '') ? ray : null,
+            });
+            retryMessage = retrySeconds === null ? '' : `. Retry after ${retrySeconds} seconds.`;
+        }
+        await response.body?.cancel().catch(() => {});
+        throw Object.assign(
+            new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})${retryMessage}`),
+            { statusCode: 502 },
+        );
     }
     response.webSocket.accept();
     return response.webSocket;
