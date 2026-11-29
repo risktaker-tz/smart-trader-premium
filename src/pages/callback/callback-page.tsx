@@ -13,6 +13,9 @@ import { Localize } from '@deriv-com/translations';
 import { Button } from '@deriv-com/ui';
 
 const AUTH_REQUEST_TIMEOUT_MS = 15000;
+const PREMIUM_BASE_PATH = process.env.PREMIUM_BASE_PATH || '/premium';
+const CALLBACK_PATH = `${PREMIUM_BASE_PATH}/callback`;
+const HOME_PATH = `${PREMIUM_BASE_PATH}/home`;
 
 const fetchWithTimeout = async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const controller = new AbortController();
@@ -179,7 +182,7 @@ const CallbackPage = () => {
         };
 
         const redirectAfterLogin = (currency = 'USD') => {
-            const fallbackPath = `/home?account=${encodeURIComponent(currency)}`;
+            const fallbackPath = `${HOME_PATH}?account=${encodeURIComponent(currency)}`;
             const returnPath = consumeStoredOauthReturnPath(fallbackPath);
             // A deposit/withdraw reconnect lands on the payments area — the
             // pre-elevation session snapshot stays so the user can shed the
@@ -204,7 +207,7 @@ const CallbackPage = () => {
                 throw new Error('OAuth login session expired. Please try logging in again.');
             }
 
-            const response = await fetchWithTimeout('/api/deriv-token', {
+            const response = await fetchWithTimeout(`${PREMIUM_BASE_PATH}/api/deriv-token`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -221,7 +224,7 @@ const CallbackPage = () => {
             }
 
             clearStoredOauthState();
-            window.history.replaceState({}, document.title, '/callback');
+            window.history.replaceState({}, document.title, CALLBACK_PATH);
 
             // Remember what Deriv actually granted so the deposit/withdraw
             // area can tell an elevated session from a trade-only one (an
@@ -277,7 +280,7 @@ const CallbackPage = () => {
 
                 const oauthError = urlParams.get('error_description') || urlParams.get('error');
                 if (oauthError) {
-                    window.history.replaceState({}, document.title, '/callback');
+                    window.history.replaceState({}, document.title, CALLBACK_PATH);
                     throw new Error(oauthError);
                 }
 
@@ -335,7 +338,7 @@ const CallbackPage = () => {
                     <Button
                         onClick={() => {
                             clearAuthData();
-                            window.location.href = '/home';
+                            window.location.href = HOME_PATH;
                         }}
                     >
                         <Localize i18n_default_text='Return to Bot' />
