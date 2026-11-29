@@ -113,7 +113,8 @@ const MarketingApply = () => {
         setBusy(true);
         try {
             if (mode === 'request_reset') {
-                const { error: recoveryError } = await supabase.auth.resetPasswordForEmail(email);
+                const redirectTo = new URL(`${BASE}/apply`, window.location.origin).href;
+                const { error: recoveryError } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
                 if (recoveryError) throw new Error('Unable to send a reset link right now. Please try again shortly.');
                 setNotice('If this email has a Premium account, you will receive a password reset link.');
                 return;
