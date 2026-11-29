@@ -613,7 +613,9 @@ const AppWrapper = observer(() => {
                                         <ChunkLoader message={localize('Please wait, loading range trader...')} />
                                     }
                                 >
-                                    <RangeTraderPage />
+                                    <div className='range-trader-scroll'>
+                                        <RangeTraderPage />
+                                    </div>
                                 </Suspense>
                             </div>
                             <div

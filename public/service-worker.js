@@ -1,5 +1,7 @@
 // Service Worker for The smart Traders PWA
-const CACHE_NAME = 'dsmart-traders-secure-v15';
+const CACHE_PREFIX = 'dsmart-traders-premium-';
+const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const SCOPE = new URL(self.registration.scope);
 const urlsToCache = [
   '/manifest.json',
   '/admin-manifest.json',
@@ -7,8 +9,9 @@ const urlsToCache = [
   '/admin-install.js',
   '/front-channel.js',
   '/custom-logos/192X192-TST.png',
-  '/custom-logos/512X512-TST.png'
-];
+  '/custom-logos/512X512-TST.png',
+  '/custom-logos/header-logo-original.png',
+].map(path => new URL(path.slice(1), SCOPE).href);
 
 // Install event - cache resources
 self.addEventListener('install', (event) => {
@@ -28,18 +31,17 @@ self.addEventListener('activate', (event) => {
     caches.keys().then((cacheNames) => {
       return Promise.all(
         cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
+          if (cacheName.startsWith(CACHE_PREFIX) && cacheName !== CACHE_NAME) {
             return caches.delete(cacheName);
           }
         })
       );
-    })
+    }).then(() => self.clients.claim())
   );
-  return self.clients.claim();
 });
 
 const notifyClients = async (payload) => {
-  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const clients = await self.clients.matchAll({ type: 'window' });
   clients.forEach((client) => client.postMessage(payload));
 };
 
@@ -47,7 +49,7 @@ const notifyClients = async (payload) => {
 self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
 
-  if (requestUrl.origin !== self.location.origin) {
+  if (requestUrl.origin !== SCOPE.origin || !requestUrl.pathname.startsWith(SCOPE.pathname)) {
     return;
   }
 
@@ -59,7 +61,7 @@ self.addEventListener('fetch', (event) => {
           return response;
         })
         .catch(() => {
-          return caches.match('/offline.html').then((response) => response || Response.error());
+          return caches.open(CACHE_NAME).then(cache => cache.match(new URL('offline.html', SCOPE).href)).then((response) => response || Response.error());
         })
     );
   } else if (['script', 'style', 'worker'].includes(event.request.destination)) {
@@ -75,7 +77,7 @@ self.addEventListener('fetch', (event) => {
   } else {
     // Other requests (Assets) - Cache First
     event.respondWith(
-      caches.match(event.request)
+      caches.open(CACHE_NAME).then(cache => cache.match(event.request))
         .then((response) => {
           return response || fetch(event.request);
         })

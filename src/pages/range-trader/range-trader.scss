@@ -1,11 +1,20 @@
 /* Use the workspace theme tokens and card proportions shared with Trading Lab. */
 
+.range-trader-scroll {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    height: var(--tab-content-height, calc(100svh - 16.6rem));
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding-bottom: 20px;
+}
+
 .range-trader {
     box-sizing: border-box;
     width: calc(100% - 32px);
     max-width: 900px;
     min-width: 0;
-    padding: 0 0 20px;
     margin: 0 auto;
     color: var(--text-general);
     display: flex;
@@ -46,6 +55,7 @@
     border-radius: 10px;
     min-width: 0;
     overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 
 .range-card__head {
@@ -53,7 +63,28 @@
     align-items: center;
     gap: 10px;
     padding: 12px 18px;
-    flex-wrap: wrap;
+    width: 100%;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.range-card__head:focus-visible {
+    outline: 2px solid var(--button-primary-default);
+    outline-offset: -2px;
+}
+
+.range-card__chevron {
+    flex: none;
+    margin-inline-start: auto;
+    transition: transform 150ms ease;
+}
+
+.range-card__head[aria-expanded='true'] .range-card__chevron {
+    transform: rotate(180deg);
 }
 
 .range-card__icon {
@@ -66,7 +97,6 @@
     font-size: 15px;
     font-weight: 600;
     margin: 0;
-    flex: 1 1 230px;
 }
 
 .range-card__body {
@@ -75,6 +105,10 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+}
+
+.range-card__body[hidden] {
+    display: none;
 }
 
 .range-grid {

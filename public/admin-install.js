@@ -12,7 +12,7 @@ const showInstalled = () => {
 };
 
 if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/service-worker.js', { scope: '/' }).catch(() => {
+    navigator.serviceWorker.register('./service-worker.js', { scope: './' }).catch(() => {
         status.textContent = 'Installation service is temporarily unavailable.';
     });
 }

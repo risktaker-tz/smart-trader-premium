@@ -1,3 +1,4 @@
+import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
@@ -6,7 +7,6 @@ import './marketing.scss';
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 // Derived Premium asset: rounded-corner version of the authentic red ds mark
 // (source file preserved; see docs/design/FIRST_ACCESS_UI_UX_GUIDELINES.md).
-const LOGO_SRC = `${BASE}/custom-logos/ds-mark-rounded.png`;
 
 const NAV_LINKS = [
     { to: BASE, label: 'Home', match: (exact: string) => exact === BASE || exact === `${BASE}/` },
@@ -66,7 +66,7 @@ const MarketingLayout = () => {
             <nav className='mkt-nav' aria-label='Primary'>
                 <div className='mkt-nav__inner'>
                     <a className='mkt-nav__brand' href={BASE} aria-label='Smart Traders Premium home'>
-                        <img src={LOGO_SRC} alt='' />
+                        <img src={SMART_TRADERS_MARK_SRC} alt='' />
                         <span className='mkt-brand' aria-hidden='false'>
                             <span className='mkt-brand__name'>Smart Traders</span>
                             <span className='mkt-brand__tier'>Premium</span>

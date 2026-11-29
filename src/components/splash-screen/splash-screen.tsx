@@ -30,7 +30,7 @@ const SplashScreen = ({ loadingMessage, isVisible = true }: TSplashScreenProps =
                 <div className="splash-screen__content">
                     <div className="splash-screen__logo-container">
                         <img 
-                            src="/custom-logos/128X128-TST.png" 
+                            src={`${process.env.PREMIUM_BASE_PATH || '/premium'}/custom-logos/128X128-TST.png`}
                             alt="The smart Traders logo" 
                             className="splash-screen__logo"
                         />

@@ -8,6 +8,7 @@ import { useStore } from '@/hooks/useStore';
 import { fetchAdminGuides, getActiveNotifications, TAdminGuide } from '@/utils/supabase/adminGuides';
 import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
+import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 
 type THomeProps = {
     handleTabChange: (active_number: number) => void;
@@ -171,7 +172,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         <section className='smart-home' aria-label={localize('Smart Traders Premium home')}>
             <div className='smart-home__topbar'>
                 <div className='smart-home__brand-line'>
-                    <span className='smart-home__brand-mark'>ds</span>
+                    <img className='smart-home__brand-mark' src={SMART_TRADERS_MARK_SRC} alt='' />
                     <span className='smart-home__brand-name'>SMART TRADERS PREMIUM</span>
                 </div>
                 <div className='smart-home__account-line'>
@@ -225,7 +226,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
             </div>
 
             <div className='smart-home__content'>
-                <div className='smart-home__logo'>ds</div>
+                <img className='smart-home__logo' src={SMART_TRADERS_MARK_SRC} alt='' />
                 <p className='smart-home__eyebrow'>SMART TRADERS PREMIUM</p>
                 <h1>A Home for Every Smart Trader</h1>
 

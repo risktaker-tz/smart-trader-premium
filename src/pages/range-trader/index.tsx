@@ -11,10 +11,11 @@
  * server) so the client preview and the backend decision agree by
  * construction. No gains or exact-fill promises anywhere in this UI.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ChevronDown, Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useStore } from '@/hooks/useStore';
+import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
 import '../../components/premium/premium.scss';
@@ -24,7 +25,17 @@ import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 
 type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string };
-type TSymbolInfo = { symbol: string; display_name: string; market: string; exchange_is_open: number; is_trading_suspended: number };
+type TWorkspaceSymbol = {
+    underlying_symbol?: string;
+    symbol?: string;
+    underlying_symbol_name?: string;
+    display_name?: string;
+    market?: string;
+    market_display_name?: string;
+    exchange_is_open?: boolean | number;
+    is_trading_suspended?: boolean | number;
+};
+type TMarket = { symbol: string; name: string; category: string; closed: boolean };
 type TFamily = { contract_type: string; duration_ranges: { duration_unit: string; min: number; max: number }[] };
 type TLayer = {
     id: string; session_id: string; seq: number; label: string; status: string; is_bridge: boolean;
@@ -61,23 +72,26 @@ const PRESETS = GRID_PRESETS_SECONDS.map((s) => ({ value: s, label: gridLabel(s)
 /* ------------------------------------------------------------------ */
 /* Card shell                                                          */
 /* ------------------------------------------------------------------ */
-const RangeCard = ({
-    title,
-    icon,
-    children,
-}: {
+const RangeCard = ({ title, icon, children }: {
     title: string;
     icon: React.ReactNode;
     children: React.ReactNode;
-}) => (
-    <section className='range-card' aria-label={title}>
-        <header className='range-card__head'>
-            <span className='range-card__icon'>{icon}</span>
-            <h3 className='range-card__title'>{title}</h3>
-        </header>
-        <div className='range-card__body'>{children}</div>
-    </section>
-);
+}) => {
+    const id = useId();
+    const [expanded, setExpanded] = useState(true);
+    return (
+        <section className='range-card' aria-label={title}>
+            <h3 className='range-card__title'>
+                <button type='button' className='range-card__head' aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(previous => !previous)}>
+                    <span className='range-card__icon' aria-hidden='true'>{icon}</span>
+                    {title}
+                    <ChevronDown className='range-card__chevron' size={16} aria-hidden='true' />
+                </button>
+            </h3>
+            <div id={id} className='range-card__body' hidden={!expanded}>{children}</div>
+        </section>
+    );
+};
 
 const Field = ({ label, children }: { label: string; children: React.ReactNode }) => (
     <label className='range-field'>
@@ -102,7 +116,16 @@ const RangeTraderPage = () => {
     const connectionId = connections.find(connection =>
         connection.loginid === selectedLoginId && connection.is_virtual === isPractice
     )?.id ?? '';
-    const [symbols, setSymbols] = useState<TSymbolInfo[]>([]);
+    const [markets, setMarkets] = useState<TMarket[]>([]);
+    const marketGroups = useMemo(() => {
+        const groups = new Map<string, TMarket[]>();
+        for (const market of markets) {
+            const group = groups.get(market.category) ?? [];
+            group.push(market);
+            groups.set(market.category, group);
+        }
+        return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
+    }, [markets]);
     const [catalog, setCatalog] = useState<{ connectionId: string; symbol: string; families: TFamily[]; error?: string } | null>(null);
     const [symbol, setSymbol] = useState('R_100');
     const currentCatalog = catalog && catalog.connectionId === connectionId && catalog.symbol === symbol ? catalog : null;
@@ -222,17 +245,41 @@ const RangeTraderPage = () => {
 
     useEffect(() => {
         let current = true;
-        if (!connectionId) {
-            setSymbols([]);
-            return;
-        }
         void (async () => {
-            const res = await premiumRequest<{ symbols: TSymbolInfo[]; families: TFamily[] }>('/range', {
+            if (api_base.active_symbols_promise) await api_base.active_symbols_promise.catch(() => undefined);
+            if (!current) return;
+            if (!api_base.active_symbols.length) await api_base.getActiveSymbols();
+            if (!current) return;
+
+            const marketsBySymbol = new Map<string, TMarket>();
+            for (const record of api_base.active_symbols as TWorkspaceSymbol[]) {
+                const code = record.underlying_symbol || record.symbol;
+                if (!code) continue;
+                marketsBySymbol.set(code, {
+                    symbol: code,
+                    name: record.underlying_symbol_name || record.display_name || code,
+                    category: record.market_display_name || record.market || localize('Other markets'),
+                    closed: record.exchange_is_open === 0 || record.exchange_is_open === false || Boolean(record.is_trading_suspended),
+                });
+            }
+            const options = [...marketsBySymbol.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
+            setMarkets(options);
+            if (options.length) {
+                setSymbol(previous => marketsBySymbol.has(previous) ? previous : (options.find(option => !option.closed) ?? options[0]).symbol);
+            }
+        })();
+        return () => { current = false; };
+    }, [selectedLoginId]);
+
+    useEffect(() => {
+        if (!connectionId) return;
+        let current = true;
+        void (async () => {
+            const res = await premiumRequest<{ families: TFamily[] }>('/range', {
                 query: { op: 'catalog', connection_id: connectionId, symbol },
             });
             if (!current) return;
             if (res.ok && res.data) {
-                setSymbols(res.data.symbols || []);
                 const nextFamilies = res.data.families || [];
                 setCatalog({ connectionId, symbol, families: nextFamilies });
                 setFamily(previous => nextFamilies.length && !nextFamilies.some(item => item.contract_type === previous)
@@ -471,12 +518,16 @@ const RangeTraderPage = () => {
             <RangeCard title={localize('Market & Contract Configuration')} icon={<Layers3 size={18} />}>
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Market')}>
-                        <select value={symbol} onChange={(e) => setSymbol(e.target.value)}>
-                            {symbols.length === 0 ? <option value='R_100'>Volatility 100 Index</option> : null}
-                            {symbols.map((s) => (
-                                <option key={s.symbol} value={s.symbol} disabled={s.exchange_is_open !== 1 || s.is_trading_suspended === 1}>
-                                    {s.display_name}{s.exchange_is_open ? '' : ` (${localize('closed')})`}
-                                </option>
+                        <select value={symbol} onChange={(e) => setSymbol(e.target.value)} disabled={!markets.length}>
+                            {!markets.length ? <option value={symbol}>{localize('Loading markets…')}</option> : null}
+                            {marketGroups.map(([category, options]) => (
+                                <optgroup key={category} label={category}>
+                                    {options.map(market => (
+                                        <option key={market.symbol} value={market.symbol} disabled={market.closed}>
+                                            {market.name}{market.closed ? ` (${localize('closed')})` : ''}
+                                        </option>
+                                    ))}
+                                </optgroup>
                             ))}
                         </select>
                     </Field>

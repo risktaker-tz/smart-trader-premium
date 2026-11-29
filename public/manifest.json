@@ -11,19 +11,19 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/custom-logos/512X512-TST.png",
+      "src": "./custom-logos/512X512-TST.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "/custom-logos/512X512-TST.png",
+      "src": "./custom-logos/512X512-TST.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/custom-logos/192X192-TST.png",
+      "src": "./custom-logos/192X192-TST.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"

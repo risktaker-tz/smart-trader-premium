@@ -1,9 +1,9 @@
+import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
-const LOGO_SRC = `${BASE}/custom-logos/ds-mark-rounded.png`;
 
 type TChannel = { id: string; type: string; label: string; href: string; featured: boolean };
 
@@ -125,7 +125,7 @@ const MarketingHome = () => {
                     </div>
                     <div className='mkt-hero__art'>
                         <div className='mkt-hero__panel-head'>
-                            <img src={LOGO_SRC} alt='' aria-hidden='true' />
+                            <img src={SMART_TRADERS_MARK_SRC} alt='' aria-hidden='true' />
                             <div className='mkt-hero__panel-id'>
                                 <strong>Smart Traders Premium</strong>
                                 <span>Members-only trading workspace</span>
