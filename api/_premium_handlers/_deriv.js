@@ -31,15 +31,26 @@ const openDerivSocket = async websocketUrl => {
 
     const upgradeUrl = new URL(websocketUrl);
     upgradeUrl.protocol = 'https:';
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
     let response;
     try {
-        response = await fetch(upgradeUrl, {
+        response = await fetch(upgradeUrl.href, {
             headers: { Upgrade: 'websocket' },
-            redirect: 'error',
-            signal: AbortSignal.timeout(10000),
+            redirect: 'manual',
+            signal: controller.signal,
         });
-    } catch {
-        throw Object.assign(new Error('Deriv WebSocket handshake failed'), { statusCode: 502 });
+    } catch (cause) {
+        // Report only the failure class. The upstream message may contain the OTP URL.
+        const message = String(cause?.message || '');
+        const failure = controller.signal.aborted ? 'timed out'
+            : /dns|resolve/i.test(message) ? 'failed to resolve the broker host'
+            : /certificate|tls/i.test(message) ? 'failed TLS negotiation'
+            : /websocket|upgrade/i.test(message) ? 'failed during the HTTP upgrade'
+            : 'failed before receiving an HTTP response';
+        throw Object.assign(new Error(`Deriv WebSocket handshake ${failure}`), { statusCode: 502 });
+    } finally {
+        clearTimeout(timeout);
     }
     if (response.status !== 101 || !response.webSocket) {
         throw Object.assign(new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})`), { statusCode: 502 });
