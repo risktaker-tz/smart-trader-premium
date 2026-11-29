@@ -26,6 +26,38 @@ const contractDurationRanges = (contract) => {
     });
 };
 
+async function readActiveSymbols(socket) {
+    const response = await deriv.sendDeriv(socket, { active_symbols: 'brief' });
+    const symbols = response.active_symbols || [];
+    return symbols.map((s) => ({
+        symbol: s.underlying_symbol,
+        display_name: s.underlying_symbol_name,
+        market: s.market,
+        submarket: s.submarket,
+        exchange_is_open: s.exchange_is_open,
+        is_trading_suspended: s.is_trading_suspended,
+    }));
+}
+
+async function readContractFamilies(socket, symbol) {
+    const response = await deriv.sendDeriv(socket, { contracts_for: symbol });
+    const available = (response.contracts_for && response.contracts_for.available) || [];
+    const families = new Map();
+    for (const contract of available) {
+        const type = contract.contract_type;
+        if (!type) continue;
+        const family = families.get(type) || { contract_type: type, duration_ranges: [] };
+        for (const range of contractDurationRanges(contract)) {
+            if (!family.duration_ranges.some(item =>
+                item.duration_unit === range.duration_unit && item.min === range.min && item.max === range.max
+            )) family.duration_ranges.push(range);
+        }
+        if (contract.passthrough?.sell_supported) family.sell_supported = true;
+        families.set(type, family);
+    }
+    return [...families.values()];
+}
+
 class DerivBroker {
     /** creds: { token, loginid } — decrypted server-side, never logged. */
     constructor(creds) {
@@ -58,38 +90,18 @@ class DerivBroker {
     }
 
     async listActiveSymbols() {
-        return deriv.withSocket(this.creds, async (socket) => {
-            const response = await deriv.sendDeriv(socket, { active_symbols: 'brief' });
-            const symbols = response.active_symbols || [];
-            return symbols.map((s) => ({
-                symbol: s.underlying_symbol,
-                display_name: s.underlying_symbol_name,
-                market: s.market,
-                submarket: s.submarket,
-                exchange_is_open: s.exchange_is_open,
-                is_trading_suspended: s.is_trading_suspended,
-            }));
-        });
+        return deriv.withSocket(this.creds, readActiveSymbols);
     }
 
     async getContractsFor(symbol) {
+        return deriv.withSocket(this.creds, socket => readContractFamilies(socket, symbol));
+    }
+
+    async getCatalog(symbol) {
         return deriv.withSocket(this.creds, async (socket) => {
-            const response = await deriv.sendDeriv(socket, { contracts_for: symbol });
-            const available = (response.contracts_for && response.contracts_for.available) || [];
-            const families = new Map();
-        for (const contract of available) {
-            const type = contract.contract_type;
-            if (!type) continue;
-            const family = families.get(type) || { contract_type: type, duration_ranges: [] };
-            for (const range of contractDurationRanges(contract)) {
-                if (!family.duration_ranges.some(item =>
-                    item.duration_unit === range.duration_unit && item.min === range.min && item.max === range.max
-                )) family.duration_ranges.push(range);
-            }
-            if (contract.passthrough?.sell_supported) family.sell_supported = true;
-            families.set(type, family);
-        }
-        return [...families.values()];
+            const symbols = await readActiveSymbols(socket);
+            const families = await readContractFamilies(socket, symbol);
+            return { symbols, families };
         });
     }
 

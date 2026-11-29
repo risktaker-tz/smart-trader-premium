@@ -145,11 +145,8 @@ module.exports = async (req, res) => {
                 const conn = await getConnection(supabase, user.id, connId);
                 if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
                 const broker = new DerivBroker(conn.creds);
-                const [symbols, families] = await Promise.all([
-                    broker.listActiveSymbols(),
-                    broker.getContractsFor(sym, conn.row.currency || 'USD').catch(() => []),
-                ]);
-                return sendJson(res, 200, { symbols, families, server_time: new Date().toISOString() });
+                const catalog = await broker.getCatalog(sym);
+                return sendJson(res, 200, { ...catalog, server_time: new Date().toISOString() });
             }
 
             if (op === 'journal') {

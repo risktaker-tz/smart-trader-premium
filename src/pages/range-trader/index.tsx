@@ -176,19 +176,6 @@ const RangeTraderPage = () => {
         }
     };
 
-    const loadCatalog = useCallback(async () => {
-        if (!connectionId) return;
-        const res = await premiumRequest<{ symbols: TSymbolInfo[]; families: TFamily[] }>('/range', {
-            query: { op: 'catalog', connection_id: connectionId, symbol },
-        });
-        if (res.ok && res.data) {
-            setSymbols(res.data.symbols || []);
-            const fams = res.data.families || [];
-            setFamilies(fams);
-            if (fams.length && !fams.some((f) => f.contract_type === family)) setFamily(fams[0].contract_type);
-        } else if (res.error) notify('error', res.error);
-    }, [connectionId, symbol, family]);
-
     const loadSessions = useCallback(async () => {
         const res = await premiumRequest<{ sessions: Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }> }>('/range', {
             query: { op: 'sessions' },
@@ -234,8 +221,29 @@ const RangeTraderPage = () => {
     }, []);
 
     useEffect(() => {
-        loadCatalog();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        let current = true;
+        setFamilies([]);
+        if (!connectionId) {
+            setSymbols([]);
+            return;
+        }
+        void (async () => {
+            const res = await premiumRequest<{ symbols: TSymbolInfo[]; families: TFamily[] }>('/range', {
+                query: { op: 'catalog', connection_id: connectionId, symbol },
+            });
+            if (!current) return;
+            if (res.ok && res.data) {
+                setSymbols(res.data.symbols || []);
+                const nextFamilies = res.data.families || [];
+                setFamilies(nextFamilies);
+                setFamily(previous => nextFamilies.length && !nextFamilies.some(item => item.contract_type === previous)
+                    ? nextFamilies[0].contract_type
+                    : previous);
+            } else if (res.error) {
+                setMessage({ tone: 'error', text: res.error });
+            }
+        })();
+        return () => { current = false; };
     }, [connectionId, symbol]);
 
     /* -------- derived scheduling preview (shared core, client side) -------- */
