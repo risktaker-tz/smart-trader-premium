@@ -513,7 +513,12 @@ const AuthWrapperContent = () => {
             const pathname = window.location.pathname;
             const isAdminPage = pathname.startsWith('/admin_tz') || pathname.startsWith('/adminTZ');
 
-            if (isAdminPage) {
+            const premiumBase = process.env.PREMIUM_BASE_PATH || '/premium';
+            const isMembershipPage = pathname.replace(/\/+$/, '') === `${premiumBase}/apply`;
+
+            // The membership page consumes Supabase recovery data itself.
+            // Deriv's URL cleanup would remove the recovery fragment before it renders.
+            if (isAdminPage || isMembershipPage) {
                 setIsAuthComplete(true);
                 setIsAuthError(false);
                 return;
