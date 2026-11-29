@@ -66,6 +66,12 @@ const getConnection = async (supabase, userId, connectionId) => {
 const liveBlocked = (accountKind) =>
     accountKind === 'live' && process.env.PRODUCTION_TRADING_ENABLED !== 'true';
 
+const resolveDeadline = (seconds, nowMs) => {
+    if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
+    const deadline = new Date(nowMs + seconds * 1000);
+    return Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
+};
+
 const sanitizeStrategy = (raw) => ({
     duration_value: Math.max(1, Math.round(Number(raw && raw.duration_value) || 15)),
     duration_unit: ['s', 'm', 'h', 'd'].includes(raw && raw.duration_unit) ? raw.duration_unit : 'm',
@@ -194,6 +200,11 @@ module.exports = async (req, res) => {
             if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
 
             const strategy = sanitizeStrategy(body.strategy);
+            if (body.deadline_after_seconds != null) {
+                const deadline = resolveDeadline(body.deadline_after_seconds, SYSTEM_CLOCK.nowMs());
+                if (!deadline) return sendJson(res, 400, { error: 'Trade deadline must be a positive, valid duration.' });
+                strategy.trading_deadline_utc = deadline;
+            }
             const layers = Array.isArray(body.layers) ? body.layers.slice(0, 8) : [];
             if (!layers.length) return sendJson(res, 400, { error: 'At least one layer configuration is required' });
 

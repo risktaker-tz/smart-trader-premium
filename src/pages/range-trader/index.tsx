@@ -69,6 +69,7 @@ const localTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(un
 const shortLocal = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour12: false }) : '—');
 
 const PRESETS = GRID_PRESETS_SECONDS.map((s) => ({ value: s, label: gridLabel(s) }));
+const DEADLINE_SECONDS = { minutes: 60, hours: 3600, days: 86400 } as const;
 
 const CONTRACT_GROUPS = [
     { id: 'rise_fall', label: 'Rise/Fall', sides: [
@@ -188,7 +189,13 @@ const RangeTraderPage = () => {
     const [recoveryEnabled, setRecoveryEnabled] = useState(false);
     const [recoveryRounds, setRecoveryRounds] = useState('2');
     const [recoveryMultiplier, setRecoveryMultiplier] = useState('2');
-    const [deadline, setDeadline] = useState('');
+    const [deadlineAmount, setDeadlineAmount] = useState('');
+    const [deadlineUnit, setDeadlineUnit] = useState<keyof typeof DEADLINE_SECONDS>('minutes');
+    const deadlineSeconds = deadlineAmount.trim() ? Number(deadlineAmount) * DEADLINE_SECONDS[deadlineUnit] : null;
+    const deadlineValid = deadlineSeconds === null || (
+        Number.isSafeInteger(Number(deadlineAmount)) && deadlineSeconds > 0 &&
+        Number.isFinite(new Date(nowMs + deadlineSeconds * 1000).getTime())
+    );
 
     /* runtime state */
     const [sessions, setSessions] = useState<Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }>>([]);
@@ -366,7 +373,7 @@ const RangeTraderPage = () => {
     };
 
     const startSession = async () => {
-        if (!connectionId || !tradeSelection || !(await guard())) return;
+        if (!connectionId || !tradeSelection || !deadlineValid || !(await guard())) return;
         try {
             const res = await premiumRequest<{ session: TSession; note?: string }>('/range', {
                 method: 'POST',
@@ -374,6 +381,7 @@ const RangeTraderPage = () => {
                     op: 'start',
                     name: `Range ${gridLabel(gridSeconds)} ${symbol}`,
                     deriv_connection_id: connectionId,
+                    deadline_after_seconds: deadlineSeconds,
                     strategy: {
                         duration_value: Number(durationValue),
                         duration_unit: durationUnit,
@@ -390,7 +398,6 @@ const RangeTraderPage = () => {
                         recovery_multiplier: Number(recoveryMultiplier) || 2,
                         take_profit: takeProfit ? Number(takeProfit) : null,
                         stop_loss: stopLoss ? Number(stopLoss) : null,
-                        trading_deadline_utc: deadline ? new Date(deadline).toISOString() : null,
                         allow_sub_15m_supervised: false,
                     },
                     layers: [tradeSelection],
@@ -587,6 +594,11 @@ const RangeTraderPage = () => {
                         </select>
                     </Field>
                 </div>
+                {barrierType ? (
+                    <Field label={barrierType === 'digit' ? localize('Barrier digit (0–9)') : localize('Price barrier')}>
+                        <input type='text' inputMode={barrierType === 'digit' ? 'numeric' : 'decimal'} value={barrier} onChange={(e) => setBarrier(e.target.value)} aria-invalid={!barrierValid} />
+                    </Field>
+                ) : null}
                 {currentCatalog?.error ? <div className='range-message range-message--error' role='status'>{currentCatalog.error}</div> : null}
                 <p className='range-note'>
                     {localize('Available contracts and durations come from Deriv.')}
@@ -595,11 +607,6 @@ const RangeTraderPage = () => {
 
             {/* ── 2. Timeframe, Duration & Synchronization ───────────────── */}
             <RangeCard title={localize('Timeframe, Duration & Synchronization')} icon={<Clock3 size={18} />}>
-                {barrierType ? (
-                    <Field label={barrierType === 'digit' ? localize('Barrier digit (0–9)') : localize('Price barrier')}>
-                        <input type='text' inputMode={barrierType === 'digit' ? 'numeric' : 'decimal'} value={barrier} onChange={(e) => setBarrier(e.target.value)} aria-invalid={!barrierValid} />
-                    </Field>
-                ) : null}
                 <div className='range-grid range-grid--4'>
                     <Field label={localize('Timeframe grid (entry schedule)')}>
                         <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
@@ -735,7 +742,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !connectionId || !tradeSelection || (!!active && !['stopped', 'completed'].includes(active.session.status))}
+                        disabled={busy || !connectionId || !tradeSelection || !deadlineValid || (!!active && !['stopped', 'completed'].includes(active.session.status))}
                         onClick={startSession}
                     >
                         <Play size={15} /> {localize('Start')}
@@ -757,31 +764,51 @@ const RangeTraderPage = () => {
 
             {/* ── 5. Trade Settings (penultimate) ────────────────────────── */}
             <RangeCard title={localize('Trade Settings')} icon={<SlidersHorizontal size={18} />}>
-                <div className='range-grid range-grid--4'>
-                    <Field label={localize('Base stake')}><input type='number' min={0.35} step={0.35} value={baseStake} onChange={(e) => setBaseStake(e.target.value)} /></Field>
-                    <Field label={localize('Maximum stake')}><input type='number' min={0.35} step={0.35} value={maxStake} onChange={(e) => setMaxStake(e.target.value)} /></Field>
-                    <Field label={localize('Max per-account open exposure')}><input type='number' min={0.7} step={0.35} value={maxExposure} onChange={(e) => setMaxExposure(e.target.value)} /></Field>
-                    <Field label={localize('Layer cap')}><input type='number' min={1} max={8} value={maxLayers} onChange={(e) => setMaxLayers(e.target.value)} /></Field>
-                    <Field label={localize('Take profit (optional)')}><input type='number' min={0} value={takeProfit} onChange={(e) => setTakeProfit(e.target.value)} placeholder={localize('e.g. 25')} /></Field>
-                    <Field label={localize('Stop loss (optional)')}><input type='number' min={0} value={stopLoss} onChange={(e) => setStopLoss(e.target.value)} placeholder={localize('e.g. 15')} /></Field>
-                    <Field label={localize('Max trades per session')}><input type='number' min={1} max={500} value={maxTrades} onChange={(e) => setMaxTrades(e.target.value)} /></Field>
-                    <Field label={localize('Trading deadline (UTC)')}><input type='datetime-local' value={deadline} onChange={(e) => setDeadline(e.target.value)} /></Field>
-                    <Field label={localize('Per-leg recovery')}>
-                        <span className='range-toggle'>
-                            <input type='checkbox' checked={recoveryEnabled} onChange={(e) => setRecoveryEnabled(e.target.checked)} />
-                            <span>{recoveryEnabled ? localize('Enabled — per-leg sequence, capped, never a guaranteed recovery') : localize('Disabled')}</span>
-                        </span>
-                    </Field>
-                    {recoveryEnabled ? (
-                        <>
-                            <Field label={localize('Max recovery rounds')}><input type='number' min={0} max={8} value={recoveryRounds} onChange={(e) => setRecoveryRounds(e.target.value)} /></Field>
-                            <Field label={localize('Recovery multiplier')}><input type='number' min={1} max={5} step={0.1} value={recoveryMultiplier} onChange={(e) => setRecoveryMultiplier(e.target.value)} /></Field>
-                        </>
-                    ) : null}
-                </div>
-                <p className='range-note'>
-                    {localize('Recovery is scoped per leg by default. Aggregate TP/SL, exposure and stake ceilings span every active layer on the account — changes apply to future entries, never to open contracts.')}
-                </p>
+                <fieldset className='range-settings'>
+                    <legend>{localize('Stake and limits')}</legend>
+                    <div className='range-grid range-grid--4'>
+                        <Field label={localize('Base Stake')}><input type='number' min={0.35} step={0.01} value={baseStake} onChange={(e) => setBaseStake(e.target.value)} /></Field>
+                        <Field label={localize('Take Profit')}><input type='number' min={0} value={takeProfit} onChange={(e) => setTakeProfit(e.target.value)} placeholder={localize('Optional')} /></Field>
+                        <Field label={localize('Stop Loss')}><input type='number' min={0} value={stopLoss} onChange={(e) => setStopLoss(e.target.value)} placeholder={localize('Optional')} /></Field>
+                        <Field label={localize('Trade Limit')}><input type='number' min={1} max={500} value={maxTrades} onChange={(e) => setMaxTrades(e.target.value)} /></Field>
+                    </div>
+                    <div className='range-grid range-grid--3'>
+                        <Field label={localize('Maximum Stake')}><input type='number' min={0.35} step={0.01} value={maxStake} onChange={(e) => setMaxStake(e.target.value)} /></Field>
+                        <Field label={localize('Open Exposure Limit')}><input type='number' min={0.7} step={0.01} value={maxExposure} onChange={(e) => setMaxExposure(e.target.value)} /></Field>
+                        <Field label={localize('Layer Limit')}><input type='number' min={1} max={8} value={maxLayers} onChange={(e) => setMaxLayers(e.target.value)} /></Field>
+                    </div>
+                    <div className='range-deadline'>
+                        <Field label={localize('Stop new entries after')}>
+                            <input type='number' min={1} step={1} value={deadlineAmount} onChange={(e) => setDeadlineAmount(e.target.value)} placeholder={localize('No time limit')} aria-invalid={!deadlineValid} />
+                        </Field>
+                        <div className='range-field'>
+                            <select aria-label={localize('Deadline time unit')} value={deadlineUnit} onChange={(e) => setDeadlineUnit(e.target.value as keyof typeof DEADLINE_SECONDS)}>
+                                <option value='minutes'>{localize('Minutes')}</option>
+                                <option value='hours'>{localize('Hours')}</option>
+                                <option value='days'>{localize('Days')}</option>
+                            </select>
+                        </div>
+                    </div>
+                    {!deadlineValid ? <p className='range-note' role='status'>{localize('Enter a positive whole number or leave the deadline blank.')}</p> : null}
+                </fieldset>
+
+                <fieldset className='range-settings'>
+                    <legend>{localize('Money Management')}</legend>
+                    <div className='range-grid range-grid--3'>
+                        <Field label={localize('Recovery')}>
+                            <select value={recoveryEnabled ? 'per_leg' : 'none'} onChange={(e) => setRecoveryEnabled(e.target.value === 'per_leg')}>
+                                <option value='none'>{localize('None')}</option>
+                                <option value='per_leg'>{localize('Per-leg recovery')}</option>
+                            </select>
+                        </Field>
+                        {recoveryEnabled ? (
+                            <>
+                                <Field label={localize('Max Recovery Rounds')}><input type='number' min={0} max={8} value={recoveryRounds} onChange={(e) => setRecoveryRounds(e.target.value)} /></Field>
+                                <Field label={localize('Recovery Multiplier')}><input type='number' min={1} max={5} step={0.1} value={recoveryMultiplier} onChange={(e) => setRecoveryMultiplier(e.target.value)} /></Field>
+                            </>
+                        ) : null}
+                    </div>
+                </fieldset>
             </RangeCard>
 
             {/* ── 6. Premium Range Trader Journal (FINAL card) ───────────── */}
