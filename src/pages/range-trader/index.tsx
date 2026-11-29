@@ -101,23 +101,39 @@ const CONTRACT_GROUPS = [
 /* ------------------------------------------------------------------ */
 /* Card shell                                                          */
 /* ------------------------------------------------------------------ */
-const RangeCard = ({ title, icon, children }: {
+const RangeCard = ({ title, icon, hint, children }: {
     title: string;
     icon: React.ReactNode;
+    hint: string;
     children: React.ReactNode;
 }) => {
-    const id = useId();
+    const bodyId = useId();
+    const hintId = useId();
     const [expanded, setExpanded] = useState(true);
+    const [hintOpen, setHintOpen] = useState(false);
     return (
         <section className='range-card' aria-label={title}>
-            <h3 className='range-card__title'>
-                <button type='button' className='range-card__head' aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(previous => !previous)}>
-                    <span className='range-card__icon' aria-hidden='true'>{icon}</span>
-                    {title}
-                    <ChevronDown className='range-card__chevron' size={16} aria-hidden='true' />
+            <div className='range-card__header'>
+                <h3 className='range-card__title'>
+                    <button type='button' className='range-card__head' aria-expanded={expanded} aria-controls={bodyId} onClick={() => setExpanded(previous => !previous)}>
+                        <span className='range-card__icon' aria-hidden='true'>{icon}</span>
+                        {title}
+                        <ChevronDown className='range-card__chevron' size={16} aria-hidden='true' />
+                    </button>
+                </h3>
+                <button
+                    type='button'
+                    className='range-card__help'
+                    aria-label={localize('Help for {{card}}', { card: title })}
+                    aria-expanded={hintOpen}
+                    aria-controls={hintId}
+                    onClick={() => setHintOpen(previous => !previous)}
+                >
+                    ?
                 </button>
-            </h3>
-            <div id={id} className='range-card__body' hidden={!expanded}>{children}</div>
+            </div>
+            <p id={hintId} className='range-card__hint' hidden={!hintOpen}>{hint}</p>
+            <div id={bodyId} className='range-card__body' hidden={!expanded}>{children}</div>
         </section>
     );
 };
@@ -561,7 +577,11 @@ const RangeTraderPage = () => {
             ) : null}
 
             {/* ── 1. Market & Contract Configuration ─────────────────────── */}
-            <RangeCard title={localize('Market & Contract Configuration')} icon={<Layers3 size={18} />}>
+            <RangeCard
+                title={localize('Market & Contract Configuration')}
+                icon={<Layers3 size={18} />}
+                hint={localize('Choose the market, contract type, and trade direction. A barrier appears when the selected contract needs one.')}
+            >
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Market')}>
                         <select value={symbol} onChange={(e) => setSymbol(e.target.value)} disabled={!markets.length}>
@@ -606,9 +626,13 @@ const RangeTraderPage = () => {
             </RangeCard>
 
             {/* ── 2. Timeframe, Duration & Synchronization ───────────────── */}
-            <RangeCard title={localize('Timeframe, Duration & Synchronization')} icon={<Clock3 size={18} />}>
-                <div className='range-grid range-grid--4'>
-                    <Field label={localize('Timeframe grid (entry schedule)')}>
+            <RangeCard
+                title={localize('Timeframe, Duration & Synchronization')}
+                icon={<Clock3 size={18} />}
+                hint={localize('The entry grid controls when trades can open. Contract duration controls how long each trade runs. Set an optional deadline to stop new entries after Start.')}
+            >
+                <div className='range-grid range-grid--3'>
+                    <Field label={localize('Entry grid')}>
                         <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
                             {PRESETS.map((p) => (
                                 <option key={p.value} value={p.value}>{p.label}</option>
@@ -618,7 +642,7 @@ const RangeTraderPage = () => {
                     <Field label={localize('Contract duration')}>
                         <input type='number' min={1} value={durationValue} onChange={(e) => setDurationValue(Number(e.target.value))} />
                     </Field>
-                    <Field label={localize('Duration unit (broker-supported)')}>
+                    <Field label={localize('Duration unit')}>
                         <select value={durationUnit} onChange={(e) => setDurationUnit(e.target.value)}>
                             {['s', 'm', 'h', 'd'].map((u) => (
                                 <option key={u} value={u}>
@@ -627,16 +651,23 @@ const RangeTraderPage = () => {
                             ))}
                         </select>
                     </Field>
-                    <Field label={localize('Next eligible entry (grid boundary)')}>
-                        <div className='range-clock'>
-                            <strong>{localTime(toUtcIso(boundary))}</strong>
-                            <span>{localize(`in ${Math.max(0, Math.floor(msToBoundary / 60000))}m ${Math.max(0, Math.floor((msToBoundary % 60000) / 1000))}s`)}</span>
-                        </div>
-                    </Field>
                 </div>
+                <div className='range-deadline'>
+                    <Field label={localize('Stop new entries after')}>
+                        <input type='number' min={1} step={1} value={deadlineAmount} onChange={(e) => setDeadlineAmount(e.target.value)} placeholder={localize('No time limit')} aria-invalid={!deadlineValid} />
+                    </Field>
+                    <div className='range-field'>
+                        <select aria-label={localize('Deadline time unit')} value={deadlineUnit} onChange={(e) => setDeadlineUnit(e.target.value as keyof typeof DEADLINE_SECONDS)}>
+                            <option value='minutes'>{localize('Minutes')}</option>
+                            <option value='hours'>{localize('Hours')}</option>
+                            <option value='days'>{localize('Days')}</option>
+                        </select>
+                    </div>
+                </div>
+                {!deadlineValid ? <p className='range-note' role='status'>{localize('Enter a positive whole number or leave the deadline blank.')}</p> : null}
                 <div className='range-syncbox'>
                     <div className='range-syncbox__row'>
-                        <span>{localize('Grid anchor')}: 1970-01-01T00:00:00Z</span>
+                        <span>{localize('Next scheduled entry')}: {localTime(toUtcIso(boundary))} ({localize(`in ${Math.max(0, Math.floor(msToBoundary / 60000))}m ${Math.max(0, Math.floor((msToBoundary % 60000) / 1000))}s`)})</span>
                         <span>{localize('Next expected expiry')}: {localTime(toUtcIso(boundary + (durationSupported ? durationValue * ({ s: 1000, m: 60000, h: 3600000, d: 86400000 } as Record<string, number>)[durationUnit] : gridSeconds * 1000)))}</span>
                     </div>
                     <div className='range-syncbox__row'>
@@ -656,7 +687,11 @@ const RangeTraderPage = () => {
             </RangeCard>
 
             {/* ── 3. Unified Active Trades & Layer Manager ───────────────── */}
-            <RangeCard title={localize('Unified Active Trades & Layer Manager')} icon={<ListChecks size={18} />}>
+            <RangeCard
+                title={localize('Unified Active Trades & Layer Manager')}
+                icon={<ListChecks size={18} />}
+                hint={localize('Review open positions and manage layers here. Each layer follows its own schedule. Deriv decides whether a position can be sold early.')}
+            >
                 <div className='range-table-wrap'>
                     <table className='range-table'>
                         <thead>
@@ -738,7 +773,11 @@ const RangeTraderPage = () => {
             </RangeCard>
 
             {/* ── 4. Start / Stop / Force Sync Controls ──────────────────── */}
-            <RangeCard title={localize('Start / Stop / Force Sync Controls')} icon={<Play size={18} />}>
+            <RangeCard
+                title={localize('Start / Stop / Force Sync Controls')}
+                icon={<Play size={18} />}
+                hint={localize('Start arms the schedule. Stop prevents new entries and leaves open positions to settle. Force Sync tries one shorter trade to align with the next grid boundary.')}
+            >
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
@@ -763,7 +802,11 @@ const RangeTraderPage = () => {
             </RangeCard>
 
             {/* ── 5. Trade Settings (penultimate) ────────────────────────── */}
-            <RangeCard title={localize('Trade Settings')} icon={<SlidersHorizontal size={18} />}>
+            <RangeCard
+                title={localize('Trade Settings')}
+                icon={<SlidersHorizontal size={18} />}
+                hint={localize('Set your stake, profit and loss targets, and exposure limits. Per-leg recovery is optional and follows the limits you set.')}
+            >
                 <fieldset className='range-settings'>
                     <legend>{localize('Stake and limits')}</legend>
                     <div className='range-grid range-grid--4'>
@@ -777,19 +820,6 @@ const RangeTraderPage = () => {
                         <Field label={localize('Open Exposure Limit')}><input type='number' min={0.7} step={0.01} value={maxExposure} onChange={(e) => setMaxExposure(e.target.value)} /></Field>
                         <Field label={localize('Layer Limit')}><input type='number' min={1} max={8} value={maxLayers} onChange={(e) => setMaxLayers(e.target.value)} /></Field>
                     </div>
-                    <div className='range-deadline'>
-                        <Field label={localize('Stop new entries after')}>
-                            <input type='number' min={1} step={1} value={deadlineAmount} onChange={(e) => setDeadlineAmount(e.target.value)} placeholder={localize('No time limit')} aria-invalid={!deadlineValid} />
-                        </Field>
-                        <div className='range-field'>
-                            <select aria-label={localize('Deadline time unit')} value={deadlineUnit} onChange={(e) => setDeadlineUnit(e.target.value as keyof typeof DEADLINE_SECONDS)}>
-                                <option value='minutes'>{localize('Minutes')}</option>
-                                <option value='hours'>{localize('Hours')}</option>
-                                <option value='days'>{localize('Days')}</option>
-                            </select>
-                        </div>
-                    </div>
-                    {!deadlineValid ? <p className='range-note' role='status'>{localize('Enter a positive whole number or leave the deadline blank.')}</p> : null}
                 </fieldset>
 
                 <fieldset className='range-settings'>
@@ -812,7 +842,11 @@ const RangeTraderPage = () => {
             </RangeCard>
 
             {/* ── 6. Premium Range Trader Journal (FINAL card) ───────────── */}
-            <RangeCard title={localize('Premium Range Trader Journal')} icon={<Settings2 size={18} />}>
+            <RangeCard
+                title={localize('Premium Range Trader Journal')}
+                icon={<Settings2 size={18} />}
+                hint={localize('Review entries, settlements, and profit or loss. Export the journal or remove selected display entries.')}
+            >
                 <div className='range-actions'>
                     <button className='range-btn range-btn--ghost' onClick={exportJournal}><Download size={14} /> {localize('Export CSV')}</button>
                     <button className='range-btn range-btn--ghost' disabled={selectedJournal.size === 0} onClick={deleteJournal}>

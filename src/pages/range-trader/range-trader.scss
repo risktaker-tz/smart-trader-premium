@@ -58,6 +58,13 @@
     box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
 }
 
+.range-card__header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-inline-end: 14px;
+}
+
 .range-card__head {
     display: flex;
     align-items: center;
@@ -72,7 +79,8 @@
     cursor: pointer;
 }
 
-.range-card__head:focus-visible {
+.range-card__head:focus-visible,
+.range-card__help:focus-visible {
     outline: 2px solid var(--button-primary-default);
     outline-offset: -2px;
 }
@@ -94,9 +102,41 @@
 }
 
 .range-card__title {
+    flex: 1;
+    min-width: 0;
     font-size: 15px;
     font-weight: 600;
     margin: 0;
+}
+
+.range-card__help {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--border-normal);
+    border-radius: 50%;
+    background: var(--general-main-1);
+    color: var(--text-general);
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.range-card__help[aria-expanded='true'] {
+    border-color: var(--button-primary-default);
+}
+
+.range-card__hint {
+    margin: 0 18px 12px;
+    padding: 8px 10px;
+    border-inline-start: 2px solid var(--button-primary-default);
+    background: var(--general-main-1);
+    border-radius: 6px;
+    color: var(--text-general);
+    font-size: 13px;
+    line-height: 1.5;
 }
 
 .range-card__body {
@@ -176,22 +216,6 @@
 .range-field select:focus {
     outline: 2px solid var(--button-primary-default);
     outline-offset: 1px;
-}
-
-.range-clock {
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    min-height: 40px;
-}
-
-.range-clock strong {
-    font-size: 14px;
-}
-
-.range-clock span {
-    font-size: 11.5px;
-    color: var(--text-general);
 }
 
 .range-syncbox {
