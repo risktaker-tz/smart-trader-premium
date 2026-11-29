@@ -178,7 +178,13 @@ const Layout = observer(() => {
     // - setAppContentReady never called
     // - Splash screen hangs forever waiting for isAppContentReady
     if (state.isAuthComplete && !isLoggedIn && !isCallbackPage && !isAdminPage && !isEndpointPage) {
-        return <LandingPage />;
+        return (
+            <PremiumProvider>
+                <PremiumGate>
+                    <LandingPage />
+                </PremiumGate>
+            </PremiumProvider>
+        );
     }
 
     return (
