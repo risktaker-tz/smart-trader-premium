@@ -111,7 +111,9 @@ class DBot {
         };
 
         return new Promise((resolve, reject) => {
-            __webpack_public_path__ = public_path; // eslint-disable-line no-global-assign
+            const premiumAssetPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/`;
+            // The default Blockly path is origin-relative, while the Premium bundle is served under its base path.
+            __webpack_public_path__ = !public_path || public_path === '/' ? premiumAssetPath : public_path; // eslint-disable-line no-global-assign
             ApiHelpers.setInstance(api_helpers_store);
             DBotStore.setInstance(store);
             const window_width = window.innerWidth;

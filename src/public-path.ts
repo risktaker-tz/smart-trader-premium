@@ -15,4 +15,4 @@ export function setBotPublicPath(path: string) {
 
 export const getImageLocation = (image_name: string) => `assets/images/${image_name}`;
 
-setBotPublicPath(getUrlBase('/'));
+setBotPublicPath(getUrlBase(`${process.env.PREMIUM_BASE_PATH || '/premium'}/`));

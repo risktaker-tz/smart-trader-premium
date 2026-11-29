@@ -9,7 +9,7 @@ export async function upsertUserActivity(isActive: boolean): Promise<void> {
 	if (!token) return;
 
 	try {
-		const response = await fetch('/api/user-activity', {
+		const response = await fetch(`${process.env.PREMIUM_BASE_PATH || '/premium'}/api/user-activity`, {
 			method: 'POST',
 			headers: {
 				Authorization: `Bearer ${token}`,
