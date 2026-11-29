@@ -19,9 +19,9 @@ import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
-import { GRID_PRESETS_SECONDS } from '@/lib/range-trader/types';
+import { GRID_PRESETS_SECONDS, type DurationUnit } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
-import { planBridge } from '@/lib/range-trader/force-sync';
+import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 
 type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string };
 type TSymbolInfo = { symbol: string; display_name: string; market: string; exchange_is_open: number; is_trading_suspended: number };
@@ -242,12 +242,19 @@ const RangeTraderPage = () => {
     const boundary = useMemo(() => nextBoundaryMs(nowMs, gridSeconds), [nowMs, gridSeconds]);
     const msToBoundary = boundary - nowMs;
     const chosenFamily = families.find((f) => f.contract_type === family) ?? null;
-    const capsForUnit = (unit: string) => chosenFamily?.duration_ranges.find((r) => r.duration_unit === unit) ?? null;
-    const durationSupported = !!capsForUnit(durationUnit) && Number(durationValue) >= (capsForUnit(durationUnit)?.min ?? 0) && Number(durationValue) <= (capsForUnit(durationUnit)?.max ?? 0);
+    const caps = useMemo(() => {
+        const result: Partial<Record<DurationUnit, BrokerDurationCaps>> = {};
+        for (const unit of ['s', 'm', 'h', 'd'] as const) {
+            const ranges = chosenFamily?.duration_ranges.filter(range => range.duration_unit === unit) ?? [];
+            if (!ranges.length) continue;
+            result[unit] = { unit, min: Math.min(...ranges.map(range => range.min)), max: Math.max(...ranges.map(range => range.max)), ranges };
+        }
+        return result;
+    }, [chosenFamily]);
+    const capsForUnit = (unit: string) => caps[unit as DurationUnit];
+    const durationSupported = supportsDuration(capsForUnit(durationUnit), Number(durationValue));
 
     const bridgePreview = useMemo(() => {
-        const caps: Record<string, { unit: string; min: number; max: number }> = {};
-        for (const r of chosenFamily?.duration_ranges ?? []) caps[r.duration_unit] = { unit: r.duration_unit, min: r.min, max: r.max };
         return planBridge({
             nowMs,
             boundaryMs: boundary,
@@ -256,7 +263,7 @@ const RangeTraderPage = () => {
             executionLatencyMs: 700,
             alignmentToleranceMs: 5000,
         });
-    }, [nowMs, boundary, chosenFamily]);
+    }, [nowMs, boundary, caps]);
 
     /* -------- commands -------- */
     const guard = async (): Promise<boolean> => {
@@ -514,7 +521,7 @@ const RangeTraderPage = () => {
                         <select value={durationUnit} onChange={(e) => setDurationUnit(e.target.value)}>
                             {['s', 'm', 'h', 'd'].map((u) => (
                                 <option key={u} value={u}>
-                                    {capsForUnit(u) ? `${u} (${capsForUnit(u)!.min}–${capsForUnit(u)!.max})` : `${u} (not offered)`}
+                                    {capsForUnit(u) ? `${u} (${capsForUnit(u)!.ranges!.map(range => `${range.min}–${range.max}`).join(', ')})` : `${u} (not offered)`}
                                 </option>
                             ))}
                         </select>
@@ -632,7 +639,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !connectionId || (!!active && !['stopped', 'completed'].includes(active.session.status))}
+                        disabled={busy || !connectionId || !durationSupported || (!!active && !['stopped', 'completed'].includes(active.session.status))}
                         onClick={startSession}
                     >
                         <Play size={15} /> {localize('Start (waits for the next boundary — or buys now if one is due)')}

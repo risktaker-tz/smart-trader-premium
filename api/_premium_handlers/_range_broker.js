@@ -76,11 +76,20 @@ class DerivBroker {
         return deriv.withSocket(this.creds, async (socket) => {
             const response = await deriv.sendDeriv(socket, { contracts_for: symbol });
             const available = (response.contracts_for && response.contracts_for.available) || [];
-            return available.map((f) => ({
-                contract_type: f.contract_type,
-                duration_ranges: contractDurationRanges(f),
-                sell_supported: (f.passthrough && f.passthrough.sell_supported) || undefined,
-            }));
+            const families = new Map();
+        for (const contract of available) {
+            const type = contract.contract_type;
+            if (!type) continue;
+            const family = families.get(type) || { contract_type: type, duration_ranges: [] };
+            for (const range of contractDurationRanges(contract)) {
+                if (!family.duration_ranges.some(item =>
+                    item.duration_unit === range.duration_unit && item.min === range.min && item.max === range.max
+                )) family.duration_ranges.push(range);
+            }
+            if (contract.passthrough?.sell_supported) family.sell_supported = true;
+            families.set(type, family);
+        }
+        return [...families.values()];
         });
     }
 

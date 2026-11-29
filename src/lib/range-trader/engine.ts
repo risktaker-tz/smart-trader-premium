@@ -33,7 +33,7 @@ import {
     nextBoundaryMs,
     toUtcIso,
 } from './clock';
-import { BrokerDurationCaps, planBridge } from './force-sync';
+import { BrokerDurationCaps, planBridge, supportsDuration } from './force-sync';
 import { Broker } from './broker';
 import { UNIT_MS } from './types';
 import { buildDedupeKey, makeEvent, PREPARE_HORIZON_MS } from './events';
@@ -142,7 +142,13 @@ const capsFromFamilies = (
     const family = families.find(f => f.contract_type === contractType);
     if (!family) return null;
     const out: Record<string, BrokerDurationCaps> = {};
-    for (const r of family.duration_ranges) out[r.duration_unit] = { min: r.min, max: r.max, unit: r.duration_unit };
+    for (const r of family.duration_ranges) {
+        const current = out[r.duration_unit];
+        const range = { min: r.min, max: r.max };
+        out[r.duration_unit] = current
+            ? { unit: r.duration_unit, min: Math.min(current.min, r.min), max: Math.max(current.max, r.max), ranges: [...(current.ranges ?? [current]), range] }
+            : { ...range, unit: r.duration_unit, ranges: [range] };
+    }
     return out;
 };
 
@@ -557,6 +563,15 @@ const attemptPurchase = async (
         }
         durationValue = plan.durationUnits;
         durationUnit = plan.durationUnit;
+    }
+
+    if (!supportsDuration(q.caps[durationUnit], durationValue)) {
+        intent.status = 'aborted';
+        intent.error = 'The broker does not offer the requested contract duration.';
+        intent.updated_at = toUtcIso(now);
+        await deps.store.saveIntent(intent);
+        await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', { detail: { reason: intent.error } });
+        return measured;
     }
 
     // Proposal, then verify the broker's expiry against the target boundary.

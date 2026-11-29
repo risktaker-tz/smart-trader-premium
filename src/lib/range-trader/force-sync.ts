@@ -22,7 +22,11 @@ export interface BrokerDurationCaps {
     /** Maximum whole-unit duration the broker accepts for this family. */
     max: number;
     unit: DurationUnit;
+    ranges?: Array<{ min: number; max: number }>;
 }
+
+export const supportsDuration = (caps: BrokerDurationCaps | undefined, value: number): boolean =>
+    !!caps && (caps.ranges ?? [caps]).some(range => value >= range.min && value <= range.max);
 
 export interface BridgePlanInput {
     /** Broker/server-aligned epoch ms at planning time. */
@@ -99,9 +103,7 @@ export const planBridge = (input: BridgePlanInput): BridgePlan => {
             );
         }
 
-        const belowMin = decomposition.wholeUnits < capsForUnit.min;
-        const aboveMax = decomposition.wholeUnits > capsForUnit.max;
-        if (belowMin || aboveMax) continue;
+        if (!supportsDuration(capsForUnit, decomposition.wholeUnits)) continue;
 
         const exactMultiple = decomposition.remainderMs === 0;
         const waitMs = exactMultiple ? 0 : decomposition.remainderMs;
