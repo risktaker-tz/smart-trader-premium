@@ -19,7 +19,7 @@ export const PremiumGate = ({ children }: { children: ReactNode }) => {
     // hosts the full membership workflow (signup, verification, claim, code,
     // approval status). No duplicate auth surfaces here.
     if (state === 'signed_out' || state === 'restricted') {
-        return <Navigate to={`${process.env.PREMIUM_BASE_PATH || '/premium'}/apply`} replace />;
+        return <Navigate to='/apply' replace />;
     }
     return <>{children}</>;
 };
