@@ -9,7 +9,7 @@
 const DERIV_REST_BASE_URL = process.env.DERIV_REST_BASE_URL || 'https://api.derivws.com';
 const DERIV_APP_ID = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
 
-const openDerivSocket = websocketUrl =>
+const openNodeDerivSocket = websocketUrl =>
     new Promise((resolve, reject) => {
         const socket = new globalThis.WebSocket(websocketUrl);
         const timer = setTimeout(() => {
@@ -25,6 +25,28 @@ const openDerivSocket = websocketUrl =>
             reject(new Error('Deriv connection failed'));
         });
     });
+
+const openDerivSocket = async websocketUrl => {
+    if (typeof globalThis.WebSocketPair !== 'function') return openNodeDerivSocket(websocketUrl);
+
+    const upgradeUrl = new URL(websocketUrl);
+    upgradeUrl.protocol = 'https:';
+    let response;
+    try {
+        response = await fetch(upgradeUrl, {
+            headers: { Upgrade: 'websocket' },
+            redirect: 'error',
+            signal: AbortSignal.timeout(10000),
+        });
+    } catch {
+        throw Object.assign(new Error('Deriv WebSocket handshake failed'), { statusCode: 502 });
+    }
+    if (response.status !== 101 || !response.webSocket) {
+        throw Object.assign(new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})`), { statusCode: 502 });
+    }
+    response.webSocket.accept();
+    return response.webSocket;
+};
 
 const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
     const response = await fetch(
