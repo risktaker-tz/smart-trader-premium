@@ -12,4 +12,4 @@ Checked November 29, 2026, Africa/Dar_es_Salaam. The staging code includes commi
 | Range engine, UTC grid, Force Sync, STOP and restart | 36/36 local cases passed; deployed broker timing pending | Pending |
 | Deriv practice quote, buy, settle, sell and unattended execution | Blocked, database has zero active practice connections | Pending |
 | Real-money execution | No real-money orders placed | Pending release authorization and provider checks |
-| Apex/www routing, certificate, and email forwarding | Registrar baseline captured | Delegation, forwarding and edge tests pending |
+| Apex/www routing, certificate, and email forwarding | Cloudflare Free zone, DNS import, Premium route and Full (Strict) saved; Namecheap shows no active forwarding aliases | Registrar delegation and public edge/TLS checks pending |
