@@ -23,6 +23,7 @@ import './range-trader.scss';
 import { GRID_PRESETS_SECONDS, type DurationUnit } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
+import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
 
 type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string };
 type TWorkspaceSymbol = {
@@ -68,6 +69,33 @@ const localTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(un
 const shortLocal = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour12: false }) : '—');
 
 const PRESETS = GRID_PRESETS_SECONDS.map((s) => ({ value: s, label: gridLabel(s) }));
+
+const CONTRACT_GROUPS = [
+    { id: 'rise_fall', label: 'Rise/Fall', sides: [
+        { code: 'CALL', direction: 'call', label: 'Rise' },
+        { code: 'PUT', direction: 'put', label: 'Fall' },
+    ] },
+    { id: 'rise_fall_equal', label: 'Rise/Fall (Allow Equals)', sides: [
+        { code: 'CALLE', direction: 'call', label: 'Rise or Equal' },
+        { code: 'PUTE', direction: 'put', label: 'Fall or Equal' },
+    ] },
+    { id: 'higher_lower', label: 'Higher/Lower', barrier: 'price', sides: [
+        { code: 'HIGHER', direction: 'higher', label: 'Higher' },
+        { code: 'LOWER', direction: 'lower', label: 'Lower' },
+    ] },
+    { id: 'over_under', label: 'Over/Under', barrier: 'digit', sides: [
+        { code: 'DIGITOVER', direction: 'over', label: 'Over' },
+        { code: 'DIGITUNDER', direction: 'under', label: 'Under' },
+    ] },
+    { id: 'even_odd', label: 'Even/Odd', sides: [
+        { code: 'DIGITEVEN', direction: 'even', label: 'Even' },
+        { code: 'DIGITODD', direction: 'odd', label: 'Odd' },
+    ] },
+    { id: 'match_differs', label: 'Match/Differs', barrier: 'digit', sides: [
+        { code: 'DIGITMATCH', direction: 'match', label: 'Match' },
+        { code: 'DIGITDIFF', direction: 'differs', label: 'Differs' },
+    ] },
+] as const;
 
 /* ------------------------------------------------------------------ */
 /* Card shell                                                          */
@@ -126,12 +154,22 @@ const RangeTraderPage = () => {
         }
         return [...groups.entries()].sort(([left], [right]) => left.localeCompare(right));
     }, [markets]);
-    const [catalog, setCatalog] = useState<{ connectionId: string; symbol: string; families: TFamily[]; error?: string } | null>(null);
+    const [catalog, setCatalog] = useState<{ symbol: string; families: TFamily[]; error?: string } | null>(null);
     const [symbol, setSymbol] = useState('R_100');
-    const currentCatalog = catalog && catalog.connectionId === connectionId && catalog.symbol === symbol ? catalog : null;
-    const families = currentCatalog?.families ?? [];
-    const [family, setFamily] = useState('CALL');
-    const [direction, setDirection] = useState('call');
+    const [contractGroup, setContractGroup] = useState('rise_fall');
+    const [contractCode, setContractCode] = useState('CALL');
+    const [barrier, setBarrier] = useState('');
+    const currentCatalog = catalog?.symbol === symbol ? catalog : null;
+    const contractOptions = CONTRACT_GROUPS.map(group => ({
+        ...group,
+        sides: group.sides.filter(side => currentCatalog?.families.some(
+            family => family.contract_type === side.code && family.duration_ranges.length > 0
+        )),
+    })).filter(group => group.sides.length > 0);
+    const selectedGroup = contractOptions.find(group => group.id === contractGroup);
+    const selectedSide = selectedGroup?.sides.find(side => side.code === contractCode) ?? selectedGroup?.sides[0];
+    const barrierType = selectedGroup && 'barrier' in selectedGroup ? selectedGroup.barrier : null;
+    const barrierValid = !barrierType || (barrierType === 'digit' ? /^\d$/ : /^[+-]?\d+(?:\.\d+)?$/).test(barrier.trim());
 
     /* card 2 — grid + duration */
     const [gridSeconds, setGridSeconds] = useState(900);
@@ -272,30 +310,25 @@ const RangeTraderPage = () => {
     }, [selectedLoginId]);
 
     useEffect(() => {
-        if (!connectionId) return;
+        if (!symbol || !markets.length) return;
         let current = true;
         void (async () => {
-            const res = await premiumRequest<{ families: TFamily[] }>('/range', {
-                query: { op: 'catalog', connection_id: connectionId, symbol },
-            });
-            if (!current) return;
-            if (res.ok && res.data) {
-                const nextFamilies = res.data.families || [];
-                setCatalog({ connectionId, symbol, families: nextFamilies });
-                setFamily(previous => nextFamilies.length && !nextFamilies.some(item => item.contract_type === previous)
-                    ? nextFamilies[0].contract_type
-                    : previous);
-            } else {
-                setCatalog({ connectionId, symbol, families: [], error: res.error || localize('Market data is unavailable.') });
+            try {
+                const response = await api_base.api?.send({ contracts_for: symbol });
+                if (!current) return;
+                if (!response?.contracts_for || response.error?.code) throw new Error(localize('Contract types are unavailable for this market.'));
+                setCatalog({ symbol, families: normalizeContractFamilies(response.contracts_for.available) });
+            } catch {
+                if (current) setCatalog({ symbol, families: [], error: localize('Market contract data is unavailable. Select another market or reopen Range Trader to retry.') });
             }
         })();
         return () => { current = false; };
-    }, [connectionId, symbol]);
+    }, [symbol, markets.length]);
 
     /* -------- derived scheduling preview (shared core, client side) -------- */
     const boundary = useMemo(() => nextBoundaryMs(nowMs, gridSeconds), [nowMs, gridSeconds]);
     const msToBoundary = boundary - nowMs;
-    const chosenFamily = families.find((f) => f.contract_type === family) ?? null;
+    const chosenFamily = currentCatalog?.families.find(family => family.contract_type === selectedSide?.code) ?? null;
     const caps = useMemo(() => {
         const result: Partial<Record<DurationUnit, BrokerDurationCaps>> = {};
         for (const unit of ['s', 'm', 'h', 'd'] as const) {
@@ -307,6 +340,12 @@ const RangeTraderPage = () => {
     }, [chosenFamily]);
     const capsForUnit = (unit: string) => caps[unit as DurationUnit];
     const durationSupported = supportsDuration(capsForUnit(durationUnit), Number(durationValue));
+    const tradeSelection = selectedSide && barrierValid && durationSupported ? {
+        symbol,
+        contract_type: selectedSide.code,
+        direction: selectedSide.direction,
+        barrier: barrierType ? barrier.trim() : null,
+    } : null;
 
     const bridgePreview = useMemo(() => {
         return planBridge({
@@ -327,7 +366,7 @@ const RangeTraderPage = () => {
     };
 
     const startSession = async () => {
-        if (!connectionId || !durationSupported || !(await guard())) return;
+        if (!connectionId || !tradeSelection || !(await guard())) return;
         try {
             const res = await premiumRequest<{ session: TSession; note?: string }>('/range', {
                 method: 'POST',
@@ -354,7 +393,7 @@ const RangeTraderPage = () => {
                         trading_deadline_utc: deadline ? new Date(deadline).toISOString() : null,
                         allow_sub_15m_supervised: false,
                     },
-                    layers: [{ symbol, contract_type: family, direction }],
+                    layers: [tradeSelection],
                 },
             });
             if (res.ok && res.data?.session) {
@@ -406,11 +445,11 @@ const RangeTraderPage = () => {
     };
 
     const addLayer = async () => {
-        if (!active || !canExtendSession || !(await guard())) return;
+        if (!active || !canExtendSession || !tradeSelection || !(await guard())) return;
         try {
             const res = await premiumRequest('/range', {
                 method: 'POST',
-                body: { op: 'add_layer', session_id: active.session.id, layer: { symbol, contract_type: family, direction } },
+                body: { op: 'add_layer', session_id: active.session.id, layer: tradeSelection },
             });
             if (res.ok) notify('info', 'Layer added with its own independent schedule.');
             else notify('error', res.error || 'Could not add layer');
@@ -531,18 +570,20 @@ const RangeTraderPage = () => {
                             ))}
                         </select>
                     </Field>
-                    <Field label={localize('Contract family (broker-qualified)')}>
-                        <select value={family} onChange={(e) => setFamily(e.target.value)}>
-                            {families.length === 0 ? <option value='CALL'>CALL</option> : null}
-                            {families.map((f) => (
-                                <option key={f.contract_type} value={f.contract_type}>{f.contract_type}</option>
-                            ))}
+                    <Field label={localize('Contract Type')}>
+                        <select value={selectedGroup?.id ?? ''} disabled={contractOptions.length === 0} onChange={(e) => {
+                            setContractGroup(e.target.value);
+                            setContractCode('');
+                            setBarrier('');
+                        }}>
+                            <option value='' disabled>{currentCatalog ? localize('Select contract type') : localize('Loading contract types…')}</option>
+                            {contractOptions.map(group => <option key={group.id} value={group.id}>{localize(group.label)}</option>)}
                         </select>
                     </Field>
-                    <Field label={localize('Direction')}>
-                        <select value={direction} onChange={(e) => setDirection(e.target.value)}>
-                            <option value='call'>{localize('Rise / Call')}</option>
-                            <option value='put'>{localize('Fall / Put')}</option>
+                    <Field label={localize('Trade Direction')}>
+                        <select value={selectedSide?.code ?? ''} disabled={!selectedGroup} onChange={(e) => setContractCode(e.target.value)}>
+                            {!selectedSide ? <option value=''>{localize('Select a contract type')}</option> : null}
+                            {selectedGroup?.sides.map(side => <option key={side.code} value={side.code}>{localize(side.label)}</option>)}
                         </select>
                     </Field>
                 </div>
@@ -554,6 +595,11 @@ const RangeTraderPage = () => {
 
             {/* ── 2. Timeframe, Duration & Synchronization ───────────────── */}
             <RangeCard title={localize('Timeframe, Duration & Synchronization')} icon={<Clock3 size={18} />}>
+                {barrierType ? (
+                    <Field label={barrierType === 'digit' ? localize('Barrier digit (0–9)') : localize('Price barrier')}>
+                        <input type='text' inputMode={barrierType === 'digit' ? 'numeric' : 'decimal'} value={barrier} onChange={(e) => setBarrier(e.target.value)} aria-invalid={!barrierValid} />
+                    </Field>
+                ) : null}
                 <div className='range-grid range-grid--4'>
                     <Field label={localize('Timeframe grid (entry schedule)')}>
                         <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
@@ -678,7 +724,7 @@ const RangeTraderPage = () => {
                             <button className='range-btn range-btn--ghost' onClick={() => stopLayer(l.id)}>{localize('Stop layer')}</button>
                         </div>
                     ))}
-                    <button className='range-btn range-btn--ghost' disabled={busy || !canExtendSession || !durationSupported} onClick={addLayer}>
+                    <button className='range-btn range-btn--ghost' disabled={busy || !canExtendSession || !tradeSelection} onClick={addLayer}>
                         {localize(`Add layer on ${symbol} · ${gridLabel(gridSeconds)}`)}
                     </button>
                 </div>
@@ -689,7 +735,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !connectionId || !durationSupported || (!!active && !['stopped', 'completed'].includes(active.session.status))}
+                        disabled={busy || !connectionId || !tradeSelection || (!!active && !['stopped', 'completed'].includes(active.session.status))}
                         onClick={startSession}
                     >
                         <Play size={15} /> {localize('Start')}
