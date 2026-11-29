@@ -13,6 +13,8 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2 } from 'lucide-react';
+import { observer } from 'mobx-react-lite';
+import { useStore } from '@/hooks/useStore';
 import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
 import '../../components/premium/premium.scss';
@@ -98,6 +100,8 @@ const Chip = ({ tone, children }: { tone: string; children: React.ReactNode }) =
 /* Page                                                               */
 /* ================================================================== */
 const RangeTraderPage = () => {
+    const { client } = useStore();
+    const demoLoginId = client.is_virtual ? client.loginid : '';
     /* connections + catalog */
     const [connections, setConnections] = useState<TConnection[]>([]);
     const [connectionId, setConnectionId] = useState('');
@@ -147,6 +151,30 @@ const RangeTraderPage = () => {
         setConnections(list.filter((c) => c.status === 'active'));
         if (!connectionId && list.length) setConnectionId(list.find((c) => c.status === 'active')?.id || '');
     }, [connectionId]);
+
+    const connectDemo = async () => {
+        const token = demoLoginId && client.getToken(demoLoginId);
+        if (!token) {
+            notify('error', localize('Switch to Demo and reconnect to Deriv before linking this account.'));
+            return;
+        }
+        setBusy(true);
+        try {
+            const res = await premiumRequest<{ connection: TConnection }>('/connections', {
+                method: 'POST',
+                body: { api_token: token, loginid: demoLoginId, practice_only: true },
+            });
+            if (!res.ok || !res.data?.connection) {
+                notify('error', res.error || localize('Could not connect the Demo account.'));
+                return;
+            }
+            setConnectionId(res.data.connection.id);
+            await loadConnections();
+            notify('info', localize('Demo account connected.'));
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const loadCatalog = useCallback(async () => {
         if (!connectionId) return;
@@ -461,6 +489,15 @@ const RangeTraderPage = () => {
             </RangeCard>
 
             {/* ── 2. Timeframe, Duration & Synchronization ───────────────── */}
+            {!connections.some(connection => connection.loginid === demoLoginId) && (
+                <div className='range-field'>
+                    <button className='range-btn range-btn--ghost' disabled={busy || !demoLoginId} onClick={connectDemo}>
+                        {localize('Connect Demo account')}
+                    </button>
+                    <span>{localize('This stores the Deriv authorization securely so Range Trader can run with your browser closed.')}</span>
+                </div>
+            )}
+
             <RangeCard index={2} title={localize('Timeframe, Duration & Synchronization')} icon={<Clock3 size={18} />} hint={localize('UTC epoch grid — decisions in UTC, display in your local time')}>
                 <div className='range-grid range-grid--4'>
                     <Field label={localize('Timeframe grid (entry schedule)')}>
@@ -709,4 +746,4 @@ const RangeTraderPage = () => {
     );
 };
 
-export default RangeTraderPage;
+export default observer(RangeTraderPage);

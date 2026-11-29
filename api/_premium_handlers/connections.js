@@ -24,8 +24,12 @@ const listDerivAccounts = async (token, appId) => {
         error.statusCode = response.status === 401 || response.status === 403 ? 401 : 502;
         throw error;
     }
-    const accounts = payload?.data?.accounts || payload?.accounts || [];
-    return accounts;
+    const accounts = Array.isArray(payload?.data) ? payload.data : payload?.data?.accounts || payload?.accounts;
+    return Array.isArray(accounts) ? accounts.map(account => ({
+        ...account,
+        loginid: account.loginid || account.login_id || account.account_id || account.id,
+        currency: account.currency || account.currency_code,
+    })) : [];
 };
 
 module.exports = async (req, res) => {
@@ -68,14 +72,19 @@ module.exports = async (req, res) => {
             if (!Array.isArray(accounts) || accounts.length === 0) {
                 return sendJson(res, 400, { error: 'No Deriv accounts found for this token' });
             }
-            const chosenLoginid = String(body?.loginid || accounts[0]?.loginid || '').trim();
+            const practiceOnly = body?.practice_only === true;
+            const chosenLoginid = String(body?.loginid || (practiceOnly ? '' : accounts[0]?.loginid) || '').trim();
+            if (practiceOnly && !chosenLoginid) {
+                return sendJson(res, 400, { error: 'Choose a Demo account first' });
+            }
             const account = accounts.find(a => String(a.loginid || '').toLowerCase() === chosenLoginid.toLowerCase());
             if (!account) return sendJson(res, 400, { error: 'Account not found under this token' });
 
             const loginid = String(account.loginid || '');
             if (!isDerivLoginid(loginid)) return sendJson(res, 400, { error: 'Invalid account id' });
             const isVirtual = account.is_virtual === 1 || account.is_virtual === true ||
-                String(account.account_type || account.type || '').toLowerCase() === 'demo';
+                String(account.account_type || account.type || account.group || '').toLowerCase() === 'demo';
+            if (practiceOnly && !isVirtual) return sendJson(res, 400, { error: 'Choose a Demo account first' });
 
             const enc = encryptSecret(apiToken);
             const { data, error } = await supabase
@@ -89,7 +98,7 @@ module.exports = async (req, res) => {
                         encrypted_token: enc.encrypted,
                         token_iv: enc.iv,
                         token_tag: enc.tag,
-                        auth_method: 'api_token',
+                        auth_method: practiceOnly ? 'oauth' : 'api_token',
                         status: 'active',
                         revoked_at: null,
                         updated_at: new Date().toISOString(),
