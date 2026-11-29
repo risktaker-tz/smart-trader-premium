@@ -64,7 +64,12 @@ module.exports = async (req, res) => {
             }
             const body = await readJsonBody(req);
             const apiToken = String(body?.api_token || '').trim();
-            if (!/^[A-Za-z0-9_-]{8,128}$/.test(apiToken)) {
+            const practiceOnly = body?.practice_only === true;
+            // OAuth bearer credentials may be JWTs or opaque and longer than a PAT.
+            const validToken = practiceOnly
+                ? apiToken.length >= 8 && apiToken.length <= 4096 && /^[A-Za-z0-9._~+/-]+=*$/.test(apiToken)
+                : /^[A-Za-z0-9_-]{8,128}$/.test(apiToken);
+            if (!validToken) {
                 return sendJson(res, 400, { error: 'Invalid API token format' });
             }
             const appId = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
@@ -72,7 +77,6 @@ module.exports = async (req, res) => {
             if (!Array.isArray(accounts) || accounts.length === 0) {
                 return sendJson(res, 400, { error: 'No Deriv accounts found for this token' });
             }
-            const practiceOnly = body?.practice_only === true;
             const chosenLoginid = String(body?.loginid || (practiceOnly ? '' : accounts[0]?.loginid) || '').trim();
             if (practiceOnly && !chosenLoginid) {
                 return sendJson(res, 400, { error: 'Choose a Demo account first' });
