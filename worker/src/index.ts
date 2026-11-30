@@ -148,8 +148,14 @@ export default {
         }
         if (env.RANGE_COORDINATOR_ENABLED !== 'true') return;
 
+        const now = new Date().toISOString();
+        // Re-arm both overdue alarms and upcoming Demo boundaries so sessions
+        // already armed before deployment can use the preparation window.
+        const horizon = new Date(Date.now() + 345_000).toISOString();
         const params = new URLSearchParams({
-            select: 'session_id', status: 'eq.pending', due_utc: `lte.${new Date().toISOString()}`,
+            select: 'session_id,kind,due_utc,range_sessions!inner(account_kind)',
+            status: 'eq.pending',
+            or: `(due_utc.lte.${now},and(kind.eq.entry_due,due_utc.lte.${horizon}))`,
             order: 'due_utc.asc', limit: '100',
         });
         const res = await fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, {
@@ -159,8 +165,13 @@ export default {
             },
         });
         if (!res.ok) throw new Error('Range event sweep query failed');
-        const events = await res.json() as Array<{ session_id: string }>;
-        for (const sessionId of new Set(events.map(event => event.session_id))) {
+        const events = await res.json() as Array<{
+            session_id: string; due_utc: string; range_sessions: { account_kind: string };
+        }>;
+        const sessionsToWake = events
+            .filter(event => Date.parse(event.due_utc) <= Date.parse(now) || event.range_sessions.account_kind === 'practice')
+            .map(event => event.session_id);
+        for (const sessionId of new Set(sessionsToWake)) {
             try {
                 const response = await wakeRangeCoordinator(env, sessionId);
                 if (!response.ok) console.error('Range event sweep wake rejected', response.status);

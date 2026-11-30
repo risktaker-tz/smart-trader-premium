@@ -42,13 +42,33 @@ class DerivBroker {
             this.batched = false;
             const socket = await this.socketPromise?.catch(() => null);
             this.socketPromise = undefined;
+            this.openSocket = undefined;
             try { socket?.close(); } catch { /* Already closed. */ }
         }
     }
 
     getSocketPromise() {
         if (!this.batched) return undefined;
-        return this.socketPromise ??= deriv.connectAuthenticatedSocket(this.creds);
+        return this.socketPromise ??= deriv.connectAuthenticatedSocket(this.creds).then(socket => {
+            this.openSocket = socket;
+            return socket;
+        });
+    }
+
+    async prepareConnection() {
+        if (!this.batched) throw new Error('Connection preparation requires a broker batch.');
+        return this.getSocketPromise();
+    }
+
+    clearFailedConnection() {
+        if (!this.openSocket) this.socketPromise = undefined;
+    }
+
+    clearClosedConnection() {
+        if (this.openSocket && this.openSocket.readyState !== 1) {
+            this.openSocket = undefined;
+            this.socketPromise = undefined;
+        }
     }
 
     withSocket(callback) {

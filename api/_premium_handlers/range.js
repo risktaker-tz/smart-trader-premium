@@ -17,6 +17,7 @@ const {
     serviceClient,
 } = require('./_prem');
 const { DerivBroker } = require('./_range_broker');
+const { LEAD_MS, warmRangeEntry } = require('./_range_entry_warmup');
 const { SupabaseRangeStore } = require('./_range_store');
 const {
     startSession,
@@ -418,15 +419,28 @@ module.exports = async (req, res) => {
     }
 };
 
-module.exports.nextRangeEvent = async sessionId => {
-    const { data, error } = await serviceClient().from('range_events')
-        .select('due_utc').eq('session_id', sessionId).eq('status', 'pending')
+const nextRangeEvent = async (supabase, sessionId) => {
+    const { data, error } = await supabase.from('range_events')
+        .select('id,kind,due_utc').eq('session_id', sessionId).eq('status', 'pending')
         .order('due_utc', { ascending: true }).limit(1).maybeSingle();
     if (error) throw error;
-    return data?.due_utc ?? null;
+    return data;
 };
 
-module.exports.runRangeEvents = async sessionId => {
+module.exports.nextRangeEvent = async sessionId => {
+    const supabase = serviceClient();
+    const event = await nextRangeEvent(supabase, sessionId);
+    if (!event) return null;
+    if (event.kind === 'entry_due') {
+        const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
+        if (session?.account_kind === 'practice' && session.status === 'waiting_boundary') {
+            return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
+        }
+    }
+    return event.due_utc;
+};
+
+module.exports.runRangeEvents = async (sessionId, signal) => {
     const supabase = serviceClient();
     const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
     if (!session || liveBlocked(session.account_kind)) return false;
@@ -435,6 +449,29 @@ module.exports.runRangeEvents = async sessionId => {
     if (!connection || connection.row.loginid !== session.loginid ||
         connection.row.is_virtual !== (session.account_kind === 'practice')) return false;
     const broker = new DerivBroker(connection.creds);
-    await broker.run(() => processDueEvents(buildDeps(supabase, broker), sessionId));
+    const deps = buildDeps(supabase, broker);
+    await broker.run(async () => {
+        if (signal && session.account_kind === 'practice' && session.status === 'waiting_boundary') {
+            const event = await nextRangeEvent(supabase, sessionId);
+            const dueMs = Date.parse(event?.due_utc || '');
+            const gapMs = dueMs - deps.clock.nowMs();
+            if (event?.kind === 'entry_due' && gapMs > 0 && gapMs <= LEAD_MS) {
+                await warmRangeEntry({
+                    broker, dueMs, signal,
+                    mayContinue: async () => {
+                        const current = await deps.store.loadSession(sessionId);
+                        if (!current || current.status !== 'waiting_boundary' || current.generation !== session.generation) return false;
+                        const entitlement = await deps.store.getEntitlement(current.user_id);
+                        return entitlement.subscription_active && entitlement.trading_enabled &&
+                            entitlement.global_new_buys_enabled && entitlement.autonomous_enabled && entitlement.deriv_token_valid;
+                    },
+                    observe: (state, attempt, retrySeconds) => {
+                        console.info('Range Trader Demo connection preparation', { state, attempt, retrySeconds });
+                    },
+                });
+            }
+        }
+        await processDueEvents(deps, sessionId);
+    });
     return true;
 };

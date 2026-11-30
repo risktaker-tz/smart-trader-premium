@@ -3,6 +3,7 @@ import type { Env } from './index';
 
 export class RangeCoordinator {
     private tail: Promise<unknown> = Promise.resolve();
+    private preparation?: AbortController;
 
     constructor(private readonly state: DurableObjectState, private readonly env: Env) {}
 
@@ -20,7 +21,10 @@ export class RangeCoordinator {
         }
 
         await this.state.storage.put('sessionId', sessionId);
-        await this.state.storage.setAlarm(Math.max(Date.parse(dueAt), Date.now()));
+        const alarmAt = Math.max(Date.parse(dueAt), Date.now());
+        if (await this.state.storage.getAlarm() !== alarmAt) {
+            await this.state.storage.setAlarm(alarmAt);
+        }
     }
 
     async fetch(request: Request): Promise<Response> {
@@ -28,6 +32,7 @@ export class RangeCoordinator {
         if (request.method !== 'POST' || !match) return Response.json({ error: 'Unknown coordinator route' }, { status: 404 });
         if (this.env.RANGE_COORDINATOR_ENABLED !== 'true') return Response.json({ error: 'Range execution is paused' }, { status: 503 });
 
+        this.preparation?.abort();
         await this.enqueue(() => this.arm(match[1]));
         return Response.json({ armed: true });
     }
@@ -37,7 +42,13 @@ export class RangeCoordinator {
             if (this.env.RANGE_COORDINATOR_ENABLED !== 'true') return;
             const sessionId = await this.state.storage.get<string>('sessionId');
             if (!sessionId) return;
-            if (await rangeHandler.runRangeEvents(sessionId)) await this.arm(sessionId);
+            const preparation = new AbortController();
+            this.preparation = preparation;
+            try {
+                if (await rangeHandler.runRangeEvents(sessionId, preparation.signal)) await this.arm(sessionId);
+            } finally {
+                this.preparation = undefined;
+            }
         });
     }
 }
