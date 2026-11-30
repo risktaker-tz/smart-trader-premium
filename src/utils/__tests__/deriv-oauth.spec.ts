@@ -29,6 +29,14 @@ describe('layered Deriv OAuth scopes', () => {
         expect(url.searchParams.get('scope')).toBe('trade payment account_manage');
     });
 
+    it('uses the Premium client and callback even after configuring the root app', async () => {
+        localStorage.setItem('config.app_id', 'root-app-id');
+        localStorage.setItem('config.redirect_url', `${window.location.origin}/callback`);
+        const url = new URL(await generateDerivOAuthUrl());
+        expect(url.searchParams.get('client_id')).toBe(process.env.APP_ID?.trim() || '3558zVCzEQFe4ptsXiUHR');
+        expect(url.searchParams.get('redirect_uri')).toBe(`${window.location.origin}/premium/callback`);
+    });
+
     it('normalizes scopes without ever adding one', () => {
         expect(normalizeDerivOAuthScopes('trade')).toBe('trade');
         expect(normalizeDerivOAuthScopes('trade payment')).toBe('trade payment');
@@ -40,8 +48,8 @@ describe('layered Deriv OAuth scopes', () => {
     });
 
     it('stores the PKCE pair for the callback', async () => {
-        await generateDerivOAuthUrl();
-        expect(sessionStorage.getItem('deriv_oauth_state')).toBeTruthy();
-        expect(sessionStorage.getItem('deriv_oauth_code_verifier')).toBeTruthy();
+        const url = new URL(await generateDerivOAuthUrl());
+        expect(sessionStorage.getItem('premium_deriv_oauth_state')).toBe(url.searchParams.get('state'));
+        expect(sessionStorage.getItem('premium_deriv_oauth_code_verifier')).toBeTruthy();
     });
 });
