@@ -7,7 +7,7 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 const BRAND_MARK_SRC = `${BASE}/custom-logos/128X128-TST.png`;
 
 const panelItems = [
-    'Six approved strategy tools',
+    'Approved strategy tools',
     'Automated trading on your own Deriv account',
     'Journal with broker-confirmed results',
     'Administrator-verified access',
@@ -27,7 +27,7 @@ const HeroSection = () => {
                         Automate every move.
                     </h1>
                     <p className="hero-section__lead">
-                        Your Smart Traders Premium membership brings automated Deriv trading, six
+                        Your Smart Traders Premium membership brings automated Deriv trading,
                         purpose-built strategy tools and a disciplined journal into one workspace —
                         with administrator-verified access and immediate trading eligibility.
                     </p>

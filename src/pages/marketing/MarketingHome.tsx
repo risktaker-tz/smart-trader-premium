@@ -110,7 +110,7 @@ const MarketingHome = () => {
                         <h1 className='mkt-title'>Smart Traders Premium</h1>
                         <p className='mkt-tagline'>A focused trading workspace, run on your rules.</p>
                         <p className='mkt-lede'>
-                            Smart Traders Premium brings automated Deriv trading, six purpose-built strategy
+                            Smart Traders Premium brings automated Deriv trading, purpose-built strategy
                             tools and a disciplined journal into one membership — with administrator-verified
                             access and immediate trading eligibility for active members.
                         </p>
@@ -135,7 +135,7 @@ const MarketingHome = () => {
                         <ul className='mkt-hero__panel-list'>
                             <li>
                                 <CheckIcon />
-                                Six approved strategy tools — Over/Under, Even/Odd, Rise/Fall, Boom &amp; Crash, High/Low Tick, Digits Automation V2
+                                Approved strategy tools — Over/Under, Even/Odd, Rise/Fall, Boom &amp; Crash, High/Low Tick, Digits Automation V2
                             </li>
                             <li>
                                 <CheckIcon />
@@ -164,7 +164,7 @@ const MarketingHome = () => {
                             <span className='mkt-card__icon'><FlaskConical size={20} aria-hidden /></span>
                             <h3>The Trading Lab, scoped to what works</h3>
                             <p>
-                                Six owner-approved tool categories — each with configurable entries, recovery
+                                Owner-approved tool categories — each with configurable entries, recovery
                                 rules and risk ceilings enforced server-side before any purchase.
                             </p>
                             <a href={`${BASE}/services`} style={{ color: 'var(--mkt-accent)', fontWeight: 600 }}>

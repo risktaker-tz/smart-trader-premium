@@ -47,9 +47,9 @@ const MarketingServices = () => (
             </section>
 
             <section className='mkt-section'>
-                <h2>Six approved Trading Lab tools</h2>
+                <h2>Approved Trading Lab tools</h2>
                 <p className='mkt-muted'>
-                    The lab is deliberately scoped: six owner-approved tool categories, each tuned and tested,
+                    Every tool category in the lab is owner-approved, each tuned and tested,
                     with shorter-duration trades staying in the supervised in-browser flow.
                 </p>
                 <div className='mkt-grid'>
