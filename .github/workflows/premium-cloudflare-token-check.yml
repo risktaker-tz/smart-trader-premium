@@ -60,6 +60,17 @@ jobs:
                               'Workers Routes Edit', 'Access: Apps and Policies Write',
                               'Access: Apps and Policies Edit', 'DNS Read', 'DNS Write', 'DNS Edit', 'Zone Read')
                   print('Recognized allow grants: ' + ', '.join(n for n in expected if n in names), flush=True)
+                  known_prefixes = ('Account API Tokens', 'API Tokens', 'DNS', 'Workers', 'Zone', 'Access', 'Zero Trust')
+                  safe_names = sorted(n for n in names if isinstance(n, str) and
+                                      n.startswith(known_prefixes) and re.fullmatch(r'[A-Za-z0-9 :_./()-]{1,110}', n))
+                  print('Relevant Cloudflare grant names: ' + ', '.join(safe_names), flush=True)
+                  for policy in details.get('policies', []):
+                      if policy.get('effect') != 'allow':
+                          continue
+                      resources = policy.get('resources', {})
+                      kinds = sorted({'zone' if '.zone' in k else 'account' if '.account' in k else
+                                      'user' if '.user' in k else 'other' for k in resources})
+                      print('Token policy resource kinds: ' + ', '.join(kinds), flush=True)
           base = '/accounts/' + account
           probe('Staging Worker settings', base + '/workers/scripts/smart-traders-premium-staging/settings')
           probe('Account Access applications', base + '/access/apps?per_page=1')
