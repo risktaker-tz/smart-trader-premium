@@ -1,13 +1,49 @@
 /**
  * Worker-side premium API dispatch.
  *
- * Cloudflare-native phase: the flagship Range Trader + identity are served
- * natively here; actions not yet ported from the Vercel handler modules
+ * Cloudflare-native phase: Range Trader and the public contacts and config endpoints are served
+ * by the Worker; actions not yet ported from the Vercel handler modules
  * return a structured 501 with `ported: false` so the cutover checklist can
  * verify route-by-route (see docs/PORTABILITY_GAP_MATRIX.md). The dispatch
  * contract mirrors api/premium/[action].js.
  */
+import contacts from '../../api/_premium_handlers/contacts.js';
+import config from '../../api/_premium_handlers/config.js';
 import type { Env } from './index';
+
+type PublicRequest = { method: string; headers: Record<string, string | undefined> };
+type PublicResponse = {
+    statusCode: number;
+    setHeader(name: string, value: string): void;
+    end(body?: string): void;
+};
+type PublicHandler = (request: PublicRequest, response: PublicResponse) => Promise<unknown>;
+
+const runPublicHandler = async (handler: PublicHandler, request: Request, url: URL): Promise<Response> => {
+    const headers = new Headers();
+    let response: Response | undefined;
+    const reply: PublicResponse = {
+        statusCode: 200,
+        setHeader(name, value) {
+            headers.set(name, value);
+        },
+        end(body) {
+            response ??= new Response(body ?? null, { status: this.statusCode, headers });
+        },
+    };
+
+    await handler({
+        method: request.method,
+        headers: {
+            origin: request.headers.get('origin') ?? undefined,
+            host: url.host,
+            // Supply the Cloudflare-managed address to the shared rate limiter.
+            'x-forwarded-for': request.headers.get('cf-connecting-ip') ?? undefined,
+        },
+    }, reply);
+
+    return response ?? jsonResponse({ error: 'Premium API handler did not respond' }, 500);
+};
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -21,6 +57,10 @@ export const handlePremiumApi = async (
     action: string,
     url: URL
 ): Promise<Response> => {
+    if (action === 'contacts' || action === 'config') {
+        return runPublicHandler(action === 'contacts' ? contacts : config, request, url);
+    }
+
     if (request.method === 'OPTIONS') {
         return new Response(null, {
             status: 204,
