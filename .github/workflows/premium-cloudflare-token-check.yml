@@ -153,7 +153,8 @@ jobs:
                               if kind == 'MX' else str(item.get('content', '')).rstrip('.').lower()
                               if kind == 'CNAME' else normalize_txt(item.get('content', ''))
                               if kind == 'TXT' else item.get('content') for item in candidates}
-                  print(f'Exact {kind} parity for {name}: {bool(public) and public == imported}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
+                  parity[(name, kind)] = bool(public) and public == imported
+                  print(f'Exact {kind} parity for {name}: {parity[(name, kind)]}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
           def stage_exact_premium_routes():
               if not isinstance(zones, list) or len(zones) != 1 or zones[0].get('name') != domain or zones[0].get('status') != 'pending':
                   raise SystemExit('The exact production zone must still be pending')
