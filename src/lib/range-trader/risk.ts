@@ -118,3 +118,37 @@ export const nextRecoveryStake = (
     if (stake > s.max_layer_stake || stake > s.max_stake) return null;
     return stake;
 };
+
+export const nextManagedStake = (
+    strategy: RangeSession['strategy'],
+    level: number,
+    stake: number,
+    profit: number,
+    won: boolean
+): number | null => {
+    const management = strategy.money_management;
+    if (!management || level > strategy.max_recovery_rounds) return null;
+    let next: number;
+    switch (management.system) {
+        case 'martingale':
+            if (won) return null;
+            next = strategy.base_stake * management.parameter ** level;
+            break;
+        case 'add':
+            if (won) return null;
+            next = strategy.base_stake + management.parameter * level;
+            break;
+        case 'compound_win':
+            if (!won) return null;
+            next = stake + Math.max(0, profit);
+            break;
+        case 'compound_loss':
+            if (won) return null;
+            next = stake + Math.max(0, -profit);
+            break;
+        default:
+            return null;
+    }
+    const rounded = round2(next);
+    return rounded <= Math.min(strategy.max_stake, strategy.max_layer_stake) ? rounded : null;
+};

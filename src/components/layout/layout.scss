@@ -15,3 +15,20 @@
         }
     }
 }
+
+/* Keep the shared account picker and activity drawer above the Range workspace. */
+.layout:has(.range-trader-scroll) {
+    .app-header {
+        position: relative;
+        z-index: 4001;
+    }
+
+    .main {
+        isolation: isolate;
+    }
+
+    .run-panel__container,
+    .run-panel__container--mobile {
+        z-index: 4000;
+    }
+}

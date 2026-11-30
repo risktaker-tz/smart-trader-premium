@@ -11,7 +11,7 @@
  * server) so the client preview and the backend decision agree by
  * construction. No gains or exact-fill promises anywhere in this UI.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { ChevronDown, Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2 } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useStore } from '@/hooks/useStore';
@@ -20,7 +20,7 @@ import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
-import { GRID_PRESETS_SECONDS, type DurationUnit } from '@/lib/range-trader/types';
+import { GRID_PRESETS_SECONDS, TERMINAL_SESSION_STATUSES, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
@@ -49,7 +49,7 @@ type TContract = {
     status: string; profit: number | null;
 };
 type TSession = {
-    id: string; name: string; status: string; account_kind: string; loginid: string; currency: string;
+    id: string; name: string; status: RangeSessionStatus; account_kind: string; loginid: string; currency: string;
     trade_count: number; win_count: number; loss_count: number; cumulative_pl: number;
     strategy: Record<string, unknown>; generation: number; stop_reason: string | null; last_error: string | null;
 };
@@ -69,6 +69,22 @@ const localTime = (iso: string | null) => (iso ? new Date(iso).toLocaleString(un
 const shortLocal = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString(undefined, { hour12: false }) : '—');
 
 const PRESETS = GRID_PRESETS_SECONDS.map((s) => ({ value: s, label: gridLabel(s) }));
+const DURATION_UNITS = [
+    ['m', 'Minutes'],
+    ['s', 'Seconds'],
+    ['h', 'Hours'],
+    ['d', 'Days'],
+] as const;
+
+const MONEY_MANAGEMENT = [
+    ['none', 'None'],
+    ['martingale', 'Martingale'],
+    ['add', 'Add Fixed'],
+    ['percentage', 'Account %'],
+    ['compound_win', 'Compound Win + Stake'],
+    ['compound_loss', 'Compound Loss + Stake'],
+] as const;
+
 const DEADLINE_SECONDS = { minutes: 60, hours: 3600, days: 86400 } as const;
 
 const CONTRACT_GROUPS = [
@@ -191,7 +207,7 @@ const RangeTraderPage = () => {
     /* card 2 — grid + duration */
     const [gridSeconds, setGridSeconds] = useState(900);
     const [durationValue, setDurationValue] = useState(15);
-    const [durationUnit, setDurationUnit] = useState('m');
+    const [durationUnit, setDurationUnit] = useState<DurationUnit>('m');
     const [nowMs, setNowMs] = useState(Date.now());
 
     /* card 5 — settings */
@@ -202,9 +218,20 @@ const RangeTraderPage = () => {
     const [maxTrades, setMaxTrades] = useState('20');
     const [takeProfit, setTakeProfit] = useState('');
     const [stopLoss, setStopLoss] = useState('');
-    const [recoveryEnabled, setRecoveryEnabled] = useState(false);
+    const [management, setManagement] = useState<MoneyManagementSystem>('none');
     const [recoveryRounds, setRecoveryRounds] = useState('2');
-    const [recoveryMultiplier, setRecoveryMultiplier] = useState('2');
+    const [multiplier, setMultiplier] = useState('2');
+    const [fixedAmount, setFixedAmount] = useState('1');
+    const [balancePercent, setBalancePercent] = useState('1');
+    const parameter = management === 'martingale' ? Number(multiplier)
+        : management === 'add' ? Number(fixedAmount)
+        : management === 'percentage' ? Number(balancePercent)
+        : 0;
+    const adjustsAfterSettlement = management !== 'percentage' && management !== 'none';
+    const managementValid = (management !== 'martingale' || (parameter >= 1 && parameter <= 5)) &&
+        (management !== 'add' || (Number.isFinite(parameter) && parameter > 0)) &&
+        (management !== 'percentage' || (parameter > 0 && parameter <= 100)) &&
+        (!adjustsAfterSettlement || (Number.isInteger(Number(recoveryRounds)) && Number(recoveryRounds) >= 1 && Number(recoveryRounds) <= 8));
     const [deadlineAmount, setDeadlineAmount] = useState('');
     const [deadlineUnit, setDeadlineUnit] = useState<keyof typeof DEADLINE_SECONDS>('minutes');
     const deadlineSeconds = deadlineAmount.trim() ? Number(deadlineAmount) * DEADLINE_SECONDS[deadlineUnit] : null;
@@ -221,12 +248,15 @@ const RangeTraderPage = () => {
     const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
-    const pumpTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-    const active = sessions.find((s) => s.session.id === activeSessionId) ?? sessions[0] ?? null;
+    const accountSessions = sessions.filter(({ session }) => session.loginid === selectedLoginId &&
+        session.account_kind === (isPractice ? 'practice' : 'live'));
+    const accountRunning = accountSessions.find(({ session }) =>
+        !TERMINAL_SESSION_STATUSES.has(session.status));
+    const active = accountRunning ?? accountSessions.find(({ session }) => session.id === activeSessionId) ?? accountSessions[0] ?? null;
     const canExtendSession = Boolean(connectionId && active && active.session.loginid === selectedLoginId &&
         active.session.account_kind === (isPractice ? 'practice' : 'live') &&
-        !['stopped', 'completed'].includes(active.session.status));
+        !TERMINAL_SESSION_STATUSES.has(active.session.status) && active.session.status !== 'stop_requested');
 
     const notify = (tone: 'info' | 'error', text: string) => setMessage({ tone, text });
 
@@ -266,10 +296,6 @@ const RangeTraderPage = () => {
         });
         if (res.ok && res.data) {
             setSessions(res.data.sessions || []);
-            const activeOne = (res.data.sessions || []).find((s) =>
-                ['waiting_boundary', 'preparing_entry', 'open', 'reconciling', 'buy_outcome_unknown', 'stop_requested'].includes(s.session.status)
-            );
-            setActiveSessionId((prev) => prev ?? activeOne?.session.id ?? null);
         } else if (res.error) notify('error', res.error);
     }, []);
 
@@ -278,31 +304,20 @@ const RangeTraderPage = () => {
         if (res.ok && res.data) setJournal(res.data.entries || []);
     }, []);
 
-    /* -------- pump heartbeat: drives the durable event pump while open -------- */
-    const pump = useCallback(async () => {
-        const res = await premiumRequest<{ processed: Array<{ session_id: string; events: number }> }>('/range', {
-            method: 'POST',
-            body: { op: 'pump' },
-        });
-        if (res.ok && res.data && (res.data.processed || []).some((p) => p.events > 0)) {
-            await Promise.all([loadSessions(), loadJournal()]);
-        }
+    const refreshActivity = useCallback(async () => {
+        await Promise.all([loadSessions(), loadJournal()]);
     }, [loadSessions, loadJournal]);
 
     useEffect(() => {
-        loadConnections();
-        loadSessions();
-        loadJournal();
+        void loadConnections();
+        void refreshActivity();
         const clock = setInterval(() => setNowMs(Date.now()), 1000);
-        pumpTimer.current = setInterval(() => {
-            pump();
-        }, 30000);
+        const refresh = setInterval(() => void refreshActivity(), 30000);
         return () => {
             clearInterval(clock);
-            if (pumpTimer.current) clearInterval(pumpTimer.current);
+            clearInterval(refresh);
         };
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [loadConnections, refreshActivity]);
 
     useEffect(() => {
         let current = true;
@@ -361,9 +376,9 @@ const RangeTraderPage = () => {
         }
         return result;
     }, [chosenFamily]);
-    const capsForUnit = (unit: string) => caps[unit as DurationUnit];
-    const durationSupported = supportsDuration(capsForUnit(durationUnit), Number(durationValue));
-    const tradeSelection = selectedSide && barrierValid && durationSupported ? {
+    const durationSupported = supportsDuration(caps[durationUnit], durationValue);
+    const durationAllowed = durationSupported && durationValue * ({ s: 1, m: 60, h: 3600, d: 86400 })[durationUnit] >= 900;
+    const tradeSelection = selectedSide && barrierValid && durationAllowed ? {
         symbol,
         contract_type: selectedSide.code,
         direction: selectedSide.direction,
@@ -389,7 +404,7 @@ const RangeTraderPage = () => {
     };
 
     const startSession = async () => {
-        if (!connectionId || !tradeSelection || !deadlineValid || !(await guard())) return;
+        if (!connectionId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || !(await guard())) return;
         try {
             const res = await premiumRequest<{ session: TSession; note?: string }>('/range', {
                 method: 'POST',
@@ -410,8 +425,7 @@ const RangeTraderPage = () => {
                         max_trades_per_session: Number(maxTrades) || 20,
                         max_layers: Number(maxLayers) || 3,
                         max_recovery_rounds: Number(recoveryRounds) || 0,
-                        recovery_enabled: recoveryEnabled,
-                        recovery_multiplier: Number(recoveryMultiplier) || 2,
+                        money_management: { system: management, parameter },
                         take_profit: takeProfit ? Number(takeProfit) : null,
                         stop_loss: stopLoss ? Number(stopLoss) : null,
                         allow_sub_15m_supervised: false,
@@ -643,10 +657,10 @@ const RangeTraderPage = () => {
                         <input type='number' min={1} value={durationValue} onChange={(e) => setDurationValue(Number(e.target.value))} />
                     </Field>
                     <Field label={localize('Duration unit')}>
-                        <select value={durationUnit} onChange={(e) => setDurationUnit(e.target.value)}>
-                            {['s', 'm', 'h', 'd'].map((u) => (
-                                <option key={u} value={u}>
-                                    {capsForUnit(u) ? `${u} (${capsForUnit(u)!.ranges!.map(range => `${range.min}–${range.max}`).join(', ')})` : `${u} (not offered)`}
+                        <select value={durationUnit} onChange={(e) => setDurationUnit(e.target.value as DurationUnit)}>
+                            {DURATION_UNITS.map(([unit, label]) => (
+                                <option key={unit} value={unit} disabled={Boolean(chosenFamily) && !caps[unit]}>
+                                    {localize(label)}
                                 </option>
                             ))}
                         </select>
@@ -679,9 +693,11 @@ const RangeTraderPage = () => {
                         </span>
                     </div>
                 </div>
-                {!durationSupported ? (
+                {chosenFamily && !durationAllowed ? (
                     <div className='range-message range-message--error'>
-                        {localize('This duration is outside what the broker offers for the selected contract — entries will be blocked rather than bought off-grid.')}
+                        {durationSupported
+                            ? localize('Choose a duration of at least 15 minutes for scheduled trading.')
+                            : localize('Choose a duration supported by Deriv for this contract.')}
                     </div>
                 ) : null}
             </RangeCard>
@@ -781,7 +797,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !connectionId || !tradeSelection || !deadlineValid || (!!active && !['stopped', 'completed'].includes(active.session.status))}
+                        disabled={busy || !connectionId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning)}
                         onClick={startSession}
                     >
                         <Play size={15} /> {localize('Start')}
@@ -792,7 +808,7 @@ const RangeTraderPage = () => {
                     <button className='range-btn range-btn--ghost' disabled={busy || !canExtendSession} onClick={forceSync}>
                         <TimerReset size={15} /> {localize('Force Sync')}
                     </button>
-                    <button className='range-btn range-btn--ghost' disabled={busy} onClick={pump}>
+                    <button className='range-btn range-btn--ghost' disabled={busy} onClick={refreshActivity}>
                         {localize('Refresh activity')}
                     </button>
                 </div>
@@ -805,7 +821,7 @@ const RangeTraderPage = () => {
             <RangeCard
                 title={localize('Trade Settings')}
                 icon={<SlidersHorizontal size={18} />}
-                hint={localize('Set your stake, profit and loss targets, and exposure limits. Per-leg recovery is optional and follows the limits you set.')}
+                hint={localize('Set your stake, profit and loss targets, and exposure limits.')}
             >
                 <fieldset className='range-settings'>
                     <legend>{localize('Stake and limits')}</legend>
@@ -825,19 +841,27 @@ const RangeTraderPage = () => {
                 <fieldset className='range-settings'>
                     <legend>{localize('Money Management')}</legend>
                     <div className='range-grid range-grid--3'>
-                        <Field label={localize('Recovery')}>
-                            <select value={recoveryEnabled ? 'per_leg' : 'none'} onChange={(e) => setRecoveryEnabled(e.target.value === 'per_leg')}>
-                                <option value='none'>{localize('None')}</option>
-                                <option value='per_leg'>{localize('Per-leg recovery')}</option>
+                        <Field label={localize('Method')}>
+                            <select value={management} onChange={(e) => setManagement(e.target.value as MoneyManagementSystem)}>
+                                {MONEY_MANAGEMENT.map(([system, label]) => (
+                                    <option key={system} value={system}>{localize(label)}</option>
+                                ))}
                             </select>
                         </Field>
-                        {recoveryEnabled ? (
-                            <>
-                                <Field label={localize('Max Recovery Rounds')}><input type='number' min={0} max={8} value={recoveryRounds} onChange={(e) => setRecoveryRounds(e.target.value)} /></Field>
-                                <Field label={localize('Recovery Multiplier')}><input type='number' min={1} max={5} step={0.1} value={recoveryMultiplier} onChange={(e) => setRecoveryMultiplier(e.target.value)} /></Field>
-                            </>
-                        ) : null}
+                        {management === 'martingale' && (
+                            <Field label={localize('Multiplier')}><input type='number' min={1} max={5} step={0.1} value={multiplier} onChange={(e) => setMultiplier(e.target.value)} /></Field>
+                        )}
+                        {management === 'add' && (
+                            <Field label={localize('Amount to add')}><input type='number' min={0.01} step={0.01} value={fixedAmount} onChange={(e) => setFixedAmount(e.target.value)} /></Field>
+                        )}
+                        {management === 'percentage' && (
+                            <Field label={localize('Balance percentage')}><input type='number' min={0.01} max={100} step={0.01} value={balancePercent} onChange={(e) => setBalancePercent(e.target.value)} /></Field>
+                        )}
+                        {adjustsAfterSettlement && (
+                            <Field label={localize('Max steps')}><input type='number' min={1} max={8} value={recoveryRounds} onChange={(e) => setRecoveryRounds(e.target.value)} /></Field>
+                        )}
                     </div>
+                    {adjustsAfterSettlement && <p className='range-note'>{localize('The stake returns to Base Stake when the next step exceeds Maximum Stake or Max Steps.')}</p>}
                 </fieldset>
             </RangeCard>
 

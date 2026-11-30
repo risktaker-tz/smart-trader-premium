@@ -1,6 +1,7 @@
 /* Use the workspace theme tokens and card proportions shared with Trading Lab. */
 
 .range-trader-scroll {
+    isolation: isolate;
     box-sizing: border-box;
     width: 100%;
     min-width: 0;

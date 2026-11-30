@@ -121,7 +121,10 @@ export const UNIT_MS: Record<DurationUnit, number> = {
     d: 24 * 60 * 60 * 1000,
 };
 
+export type MoneyManagementSystem = 'none' | 'martingale' | 'add' | 'percentage' | 'compound_win' | 'compound_loss';
+
 export interface RangeStrategyConfig {
+    money_management?: { system: MoneyManagementSystem; parameter: number };
     /** Contract duration configured by the user (whole units + unit). */
     duration_value: number;
     duration_unit: DurationUnit;
@@ -147,6 +150,7 @@ export interface RangeStrategyConfig {
 }
 
 export interface RangeLayerConfig {
+    money_management?: { contract_id: string; next_stake: number | null };
     symbol: string;
     contract_type: string;
     /** 'CALL'/'PUT' for rise/fall style families; barrier fields where relevant. */

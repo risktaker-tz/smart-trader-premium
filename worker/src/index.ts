@@ -65,7 +65,12 @@ export default {
         }
 
         if (path === '/premium/healthz' || path === '/healthz') {
-            return jsonResponse({ ok: true, runtime: 'cloudflare-worker', time: new Date().toISOString() });
+            return jsonResponse({
+                ok: true,
+                runtime: 'cloudflare-worker',
+                rangeCoordinatorEnabled: env.RANGE_COORDINATOR_ENABLED === 'true',
+                time: new Date().toISOString(),
+            });
         }
 
         // Range coordinator wake-up (cron sweep / manual) — secret-gated,

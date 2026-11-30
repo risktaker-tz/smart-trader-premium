@@ -17,7 +17,7 @@ const {
     serviceClient,
 } = require('./_prem');
 const { DerivBroker } = require('./_range_broker');
-const { SupabaseRangeStore } = require('./_range_store');
+const { SupabaseRangeStore, rangeBuysEnabled } = require('./_range_store');
 const {
     startSession,
     stopBot,
@@ -70,6 +70,17 @@ const resolveDeadline = (seconds, nowMs) => {
     if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
     const deadline = new Date(nowMs + seconds * 1000);
     return Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
+};
+
+const sanitizeMoneyManagement = (raw) => {
+    if (raw == null) return undefined;
+    const { system } = raw;
+    const parameter = Number(raw.parameter);
+    if (system === 'martingale' && parameter >= 1 && parameter <= 5) return { system, parameter };
+    if (system === 'add' && Number.isFinite(parameter) && parameter > 0) return { system, parameter };
+    if (system === 'percentage' && parameter > 0 && parameter <= 100) return { system, parameter };
+    if (['none', 'compound_win', 'compound_loss'].includes(system)) return { system, parameter: 0 };
+    return null;
 };
 
 const sanitizeStrategy = (raw) => ({
@@ -191,15 +202,21 @@ module.exports = async (req, res) => {
             const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
             if (tradingAllowed !== true)
                 return sendJson(res, 403, { error: 'Trading is disabled for your account. An administrator must enable trading.' });
-            if (settings.premium_global_new_buys_enabled === 'false')
-                return sendJson(res, 503, { error: 'New purchases are globally paused by the administrator' });
             if (settings.premium_autonomous_enabled === 'false')
                 return sendJson(res, 503, { error: 'Autonomous trading is currently disabled' });
 
             const conn = await getConnection(supabase, user.id, String(body.deriv_connection_id || ''));
             if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
 
+            if (!rangeBuysEnabled(settings, conn.row.is_virtual)) {
+                return sendJson(res, 503, { error: 'New Range Trader purchases are paused for this account type' });
+            }
             const strategy = sanitizeStrategy(body.strategy);
+            const management = sanitizeMoneyManagement(body.strategy?.money_management);
+            if (management === null) {
+                return sendJson(res, 400, { error: 'Check the selected Money Management method and amount.' });
+            }
+            if (management) strategy.money_management = management;
             if (body.deadline_after_seconds != null) {
                 const deadline = resolveDeadline(body.deadline_after_seconds, SYSTEM_CLOCK.nowMs());
                 if (!deadline) return sendJson(res, 400, { error: 'Trade deadline must be a positive, valid duration.' });

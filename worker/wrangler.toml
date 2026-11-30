@@ -34,7 +34,7 @@ crons = ["*/5 * * * *"]
 PREMIUM_BASE_PATH = "/premium"
 # Public client ID for the registered Smart Traders Premium OAuth application.
 APP_ID = "3558zVCzEQFe4ptsXiUHR"
-RANGE_COORDINATOR_ENABLED = "false"
+RANGE_COORDINATOR_ENABLED = "true"
 LEGACY_MONITOR_ENABLED = "false"
 SUPABASE_URL = "https://udbvdzrjufeiftyzngea.supabase.co"
 SUPABASE_URL_PUBLIC = "https://udbvdzrjufeiftyzngea.supabase.co"

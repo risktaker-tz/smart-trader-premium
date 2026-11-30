@@ -37,7 +37,7 @@ import { BrokerDurationCaps, planBridge, supportsDuration } from './force-sync';
 import { Broker } from './broker';
 import { UNIT_MS } from './types';
 import { buildDedupeKey, makeEvent, PREPARE_HORIZON_MS } from './events';
-import { evaluateRisk, nextRecoveryStake } from './risk';
+import { evaluateRisk, nextManagedStake, nextRecoveryStake } from './risk';
 import { makeId, RangeStore } from './store';
 
 export interface EngineDeps {
@@ -497,20 +497,25 @@ const attemptPurchase = async (
         return measured;
     }
 
-    // Idempotency: intent persisted BEFORE any broker call; duplicate delivery
-    // of the same boundary event can never double-purchase.
+    // Persist the intent before asking for a quote or submitting an order.
     const key = boundaryId(session.id, layer.id, layer.boundary_seconds, boundaryMs);
     const existing = await deps.store.findIntent(key);
     if (existing && existing.status !== 'rejected' && existing.status !== 'aborted') {
         return measured;
     }
+    const management = fresh.strategy.money_management;
+    const percentage = management?.system === 'percentage' ? management.parameter : null;
+    const balanceSnapshot = percentage === null ? null : await deps.store.getAccount(session.loginid);
+    const stake = percentage !== null && balanceSnapshot
+        ? Math.floor(balanceSnapshot.balance * percentage) / 100
+        : layer.config.money_management?.next_stake ?? fresh.strategy.base_stake;
     const intent: RangeTradeIntent = {
         id: makeId(),
         session_id: session.id,
         layer_id: layer.id,
         boundary_id: key,
         attempt_slot: 0,
-        stake: session.strategy.base_stake,
+        stake,
         is_bridge: opts.isBridge,
         status: 'persisted',
         proposal_id: null,
@@ -527,7 +532,7 @@ const attemptPurchase = async (
 
     // Entitlement + risk gates, server-derived, immediately before dispatch.
     const entitlement = await deps.store.getEntitlement(session.user_id);
-    const account = await deps.store.getAccount(session.loginid);
+    const account = balanceSnapshot ?? await deps.store.getAccount(session.loginid);
     const decision = evaluateRisk(fresh, { stake: intent.stake, is_bridge: opts.isBridge, layer, nowMs: now }, entitlement, account);
     if (!decision.ok) {
         intent.status = 'rejected';
@@ -1176,14 +1181,22 @@ const reconcileEvent = async (
         return { ...base, action: 'deadline_stopped' };
     }
 
-    // Recovery is per-leg by default; the next entry is the NEXT ELIGIBLE
-    // boundary — never a blind immediate buy.
-    const lossRounds = outcome.status === 'lost' ? layer.recovery_level + 1 : 0;
-    layer.recovery_level = lossRounds;
-    await deps.store.saveLayer(layer);
-    const recoveryStake = outcome.status === 'lost' ? nextRecoveryStake(fresh, contract.stake, lossRounds) : null;
-    if (recoveryStake != null) {
-        await journal(deps, fresh.id, layer.id, 'recovery', { amount: recoveryStake, detail: { round: lossRounds } });
+    // Advance once per broker-confirmed settlement, including retries.
+    if (layer.config.money_management?.contract_id !== brokerContractId) {
+        const won = outcome.status === 'won';
+        const lost = outcome.status === 'lost';
+        const system = fresh.strategy.money_management?.system;
+        const advances = system === 'compound_win' ? won : lost;
+        const level = advances ? layer.recovery_level + 1 : 0;
+        const nextStake = system
+            ? (won || lost ? nextManagedStake(fresh.strategy, level, contract.stake, outcome.profit ?? 0, won) : null)
+            : (lost ? nextRecoveryStake(fresh, contract.stake, level) : null);
+        layer.recovery_level = nextStake === null ? 0 : level;
+        layer.config.money_management = { contract_id: brokerContractId, next_stake: nextStake };
+        await deps.store.saveLayer(layer);
+        if (nextStake !== null) {
+            await journal(deps, fresh.id, layer.id, 'recovery', { amount: nextStake, detail: { round: level } });
+        }
     }
 
     await scheduleNextEntry(deps, fresh, layer);

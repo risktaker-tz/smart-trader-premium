@@ -578,3 +578,24 @@ test('a rate-limited qualification skips the boundary and recovers on the next g
     await processDueEvents(h.deps(), session.id);
     expect(h.broker.stats.buys).toBe(1);
 });
+
+test('a confirmed Martingale loss changes the stake on the next scheduled purchase', async () => {
+    const h = harness();
+    const cmd = buildCmd();
+    cmd.strategy.money_management = { system: 'martingale', parameter: 2 };
+    const session = await startSession(h.deps(), cmd);
+    await processDueEvents(h.deps());
+
+    const first = (await h.store.listOpenContracts(session.id))[0];
+    expect(first.stake).toBe(1);
+    h.broker.forceSettle(first.broker_contract_id, 'lost');
+    h.clock.setTo(Date.parse(first.expiry_time_utc!) + 3000);
+    await processDueEvents(h.deps());
+
+    const next = (await h.store.listPendingEvents(session.id)).find(event => event.kind === 'entry_due')!;
+    h.clock.setTo(Date.parse(next.due_utc));
+    await processDueEvents(h.deps());
+    const second = (await h.store.listOpenContracts(session.id))[0];
+    expect(second.stake).toBe(2);
+    expect(h.broker.stats.buys).toBe(2);
+});

@@ -10,6 +10,12 @@ const { makeId } = require('../_range_core/store');
 const nowIso = () => new Date().toISOString();
 const num = (v) => (v == null ? null : Number(v));
 
+const rangeBuysEnabled = (settings, isVirtual) => {
+    const demoSetting = settings.premium_range_demo_new_buys_enabled;
+    if (isVirtual === true && demoSetting != null) return demoSetting === 'true' || demoSetting === true;
+    return settings.premium_global_new_buys_enabled !== 'false' && settings.premium_global_new_buys_enabled !== false;
+};
+
 class SupabaseRangeStore {
     constructor(supabase, broker = null) {
         this.supabase = supabase;
@@ -205,7 +211,7 @@ class SupabaseRangeStore {
         return {
             subscription_active: sub === true,
             trading_enabled: trading === true,
-            global_new_buys_enabled: map.premium_global_new_buys_enabled !== 'false' && map.premium_global_new_buys_enabled !== false,
+            global_new_buys_enabled: rangeBuysEnabled(map, this.broker?.creds.is_virtual),
             autonomous_enabled: map.premium_autonomous_enabled !== 'false' && map.premium_autonomous_enabled !== false,
             min_autonomous_seconds: Number(map.premium_min_autonomous_seconds || 900),
             permission_epoch: num(permission?.revocation_epoch) ?? 0,
@@ -242,4 +248,4 @@ class SupabaseRangeStore {
     }
 }
 
-module.exports = { SupabaseRangeStore };
+module.exports = { SupabaseRangeStore, rangeBuysEnabled };
