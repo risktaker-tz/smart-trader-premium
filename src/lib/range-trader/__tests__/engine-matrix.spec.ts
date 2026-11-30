@@ -327,6 +327,9 @@ describe('verification matrix — engine scenarios', () => {
         const l1 = (await h.store.listLayers(session.id)).find(l => l.seq === 1)!;
         const results = await sellContracts(h.deps(), session.id, 'one', [open.find(c => c.layer_id === l1.id)!.id], 'user:u1');
         expect(results[0].state).toBe('sold');
+        expect(results[0].profit).toBe(Math.round((results[0].sold_for! - 1) * 100) / 100);
+        const sold = await h.store.loadContractByBrokerId(results[0].broker_contract_id, session.loginid);
+        expect(sold?.profit).toBe(results[0].profit);
         const layers = await h.store.listLayers(session.id);
         expect(layers.find(l => l.seq === 1)!.suppress_auto_replace).toBe(true);
         expect(layers.find(l => l.seq === 2)!.suppress_auto_replace).toBe(false);

@@ -1519,15 +1519,18 @@ export const sellContracts = async (
                     results.push(result);
                     continue;
                 }
+                const saleProfit = Math.round((sell.sold_for - contract.stake) * 100) / 100;
                 result.state = 'sold';
                 result.sold_for = sell.sold_for;
+                result.profit = saleProfit;
                 contract.status = 'sold';
+                contract.profit = saleProfit;
                 contract.sold_for = sell.sold_for;
                 contract.sold_utc = toUtcIso(deps.clock.nowMs());
                 await deps.store.saveContract(contract);
                 if (layer) {
                     layer.status = 'manually_sold';
-                    layer.cumulative_pl = Math.round((layer.cumulative_pl + (sell.sold_for - contract.stake)) * 100) / 100;
+                    layer.cumulative_pl = Math.round((layer.cumulative_pl + saleProfit) * 100) / 100;
                     await deps.store.saveLayer(layer);
                 }
                 const duplicate = await deps.store.hasSettlement(contract.broker_contract_id, contract.loginid);
@@ -1540,17 +1543,17 @@ export const sellContracts = async (
                         broker_contract_id: contract.broker_contract_id,
                         loginid: contract.loginid,
                         status: 'sold',
-                        profit: Math.round((sell.sold_for - contract.stake) * 100) / 100,
+                        profit: saleProfit,
                         settled_utc: toUtcIso(deps.clock.nowMs()),
                         is_manual_sale: true,
                         created_at: toUtcIso(deps.clock.nowMs()),
                     });
                 }
-                session.cumulative_pl = Math.round((session.cumulative_pl + (sell.sold_for - contract.stake)) * 100) / 100;
+                session.cumulative_pl = Math.round((session.cumulative_pl + saleProfit) * 100) / 100;
                 await deps.store.saveSession(session);
                 await journal(deps, session.id, contract.layer_id, 'manual_sell', {
                     broker_contract_id: contract.broker_contract_id,
-                    profit: Math.round((sell.sold_for - contract.stake) * 100) / 100,
+                    profit: saleProfit,
                     amount: sell.sold_for,
                 });
             }
