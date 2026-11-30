@@ -131,4 +131,26 @@ jobs:
               nameservers = zones[0].get('name_servers') or []
               clean = [str(n) for n in nameservers if re.fullmatch(r'[a-zA-Z0-9.-]+', str(n))]
               print('Cloudflare assigned nameservers: ' + ', '.join(clean), flush=True)
+          import shlex
+
+          if isinstance(zones, list) and zones and isinstance(records, list):
+              def normalize_txt(value):
+                  value = str(value).strip()
+                  return ''.join(shlex.split(value)) if value.startswith('"') else value
+
+              for name, kind, record_code in ((domain, 'MX', 15), (domain, 'TXT', 16),
+                                               (domain, 'A', 1), ('www.' + domain, 'CNAME', 5)):
+                  reply = dns.get((name, kind))
+                  if not reply or reply[0] != 0:
+                      print(f'Exact {kind} parity for {name}: public lookup unavailable', flush=True)
+                      continue
+                  public = {str(item['data']).rstrip('.').lower() if kind in ('MX','CNAME')
+                            else normalize_txt(item['data']) if kind == 'TXT' else item['data']
+                            for item in reply[1] if item.get('type') == record_code}
+                  candidates = [item for item in records if item.get('name') == name and item.get('type') == kind]
+                  imported = {(str(item.get('priority')) + ' ' + str(item.get('content', '')).rstrip('.').lower())
+                              if kind == 'MX' else str(item.get('content', '')).rstrip('.').lower()
+                              if kind == 'CNAME' else normalize_txt(item.get('content', ''))
+                              if kind == 'TXT' else item.get('content') for item in candidates}
+                  print(f'Exact {kind} parity for {name}: {bool(public) and public == imported}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
           PY
