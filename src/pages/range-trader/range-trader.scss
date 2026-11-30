@@ -433,7 +433,12 @@
     font-size: 1.4rem;
     line-height: 1.45;
 }
-.range-run-summary { padding: 1.6rem; }
+.run-panel-tab__content.range-run-summary {
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    padding: 1.6rem;
+}
 .range-run-summary h3 { font-size: 1.6rem; margin: 0.8rem 0 0.4rem; }
 .range-run-summary p { margin: 0 0 1.2rem; }
 .range-run-transactions .transactions__scrollbar { overflow-y: auto; max-height: calc(100% - 4rem); }
