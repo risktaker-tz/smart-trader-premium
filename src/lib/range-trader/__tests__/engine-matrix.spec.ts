@@ -687,7 +687,7 @@ test('Force Sync waits out a temporary broker connection limit and checks the or
         }
         return {
             symbols: await getSymbols(),
-            families: await h.broker.getContractsFor(symbol),
+            families: await h.broker.getContractsFor(symbol, 'USD'),
         };
     };
     await forceSyncLayer(deps, session.id, layer.id, 'user:u1', { queue: true });

@@ -18,7 +18,7 @@ import { useStore } from '@/hooks/useStore';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
-import { generateDerivOAuthUrl, isDerivOAuthExpired, setStoredOauthReturnPath } from '@/utils/deriv-oauth';
+import { generateDerivOAuthUrl, getDerivOAuthIssuedAt, isDerivOAuthExpired, setStoredOauthReturnPath } from '@/utils/deriv-oauth';
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
 import RangeActivityDrawer from './range-activity-drawer';
@@ -27,7 +27,7 @@ import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
 
-type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string; auth_method?: string };
+type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string; auth_method?: string; updated_at?: string };
 type TWorkspaceSymbol = {
     underlying_symbol?: string;
     symbol?: string;
@@ -178,6 +178,8 @@ const RangeTraderPage = () => {
     const [connections, setConnections] = useState<TConnection[]>([]);
     const connection = connections.find(item => item.loginid === selectedLoginId && item.is_virtual === isPractice);
     const connectionId = connection?.id ?? '';
+    const connectionNeedsRefresh = connection?.auth_method === 'oauth' && Boolean(connection.updated_at) &&
+        getDerivOAuthIssuedAt() > Date.parse(connection.updated_at!);
     const [markets, setMarkets] = useState<TMarket[]>([]);
     const [marketRetry, setMarketRetry] = useState(0);
     const [marketsUnavailable, setMarketsUnavailable] = useState(false);
@@ -449,7 +451,7 @@ const RangeTraderPage = () => {
                 notify('error', localize('Your Deriv sign-in has expired. Reconnect, then press Start again.'));
                 return;
             }
-            const id = connectionId || await linkSelectedAccount();
+            const id = connectionNeedsRefresh ? await linkSelectedAccount() : connectionId || await linkSelectedAccount();
             if (!id || client.loginid !== selectedLoginId) return;
             const start = (id: string) => premiumRequest<{ session?: TSession; note?: string; code?: string }>('/range', {
                 method: 'POST',
@@ -520,7 +522,10 @@ const RangeTraderPage = () => {
         if (!active || !canExtendSession || !(await guard())) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
+        setMessage(null);
         try {
+            if (connectionNeedsRefresh && !await linkSelectedAccount()) return;
+            if (client.loginid !== selectedLoginId) return;
             const layer = active.layers.find((l) => !l.is_bridge && !l.suppress_auto_replace);
             if (!layer) {
                 notify('error', 'No eligible layer for Force Sync.');

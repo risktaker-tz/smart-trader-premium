@@ -872,7 +872,9 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
                     } else {
                         layer.is_bridge = false;
                         layer.bridge_target_boundary_utc = null;
-                        await scheduleNextEntry(deps, session, layer, retryAt === null ? undefined : retryAt - 1);
+                        if ((e as { statusCode?: number })?.statusCode !== 401) {
+                            await scheduleNextEntry(deps, session, layer, retryAt === null ? undefined : retryAt - 1);
+                        }
                         await journal(deps, session.id, layer.id, 'bridge_skipped', {
                             detail: { reason: isBrokerRateLimit(e)
                                 ? 'Deriv cooldown ran past the Force Sync target.'
@@ -895,6 +897,18 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
                 }));
                 await deps.store.markEvent(event.id, 'done');
                 continue;
+            }
+            if ((e as { statusCode?: number })?.statusCode === 401 &&
+                ['entry_due', 'bridge_due'].includes(event.kind)) {
+                const session = await deps.store.loadSession(event.session_id);
+                if (session && session.status !== 'stop_requested' && !TERMINAL_SESSION_STATUSES.has(session.status)) {
+                    session.last_error = 'Deriv authorization expired or was revoked. Reconnect before starting another Range Trader session.';
+                    session.status = 'suspended';
+                    await deps.store.saveSession(session);
+                    await journal(deps, event.session_id, event.layer_id, 'error', {
+                        detail: { reason: session.last_error },
+                    });
+                }
             }
             await deps.store.markEvent(event.id, 'failed', 1);
             results.push({
