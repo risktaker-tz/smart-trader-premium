@@ -87,4 +87,37 @@ jobs:
                       apex_match = {r.get('content') for r in root if r.get('type') == 'A'} == expected_apex
                       www_match = any(r.get('type') == 'CNAME' and r.get('content', '').rstrip('.') == expected_www for r in www)
                       print(f'Documented Vercel origin parity: apex={apex_match}, www={www_match}, proxied={bool(root and www) and all(r.get("proxied") is True for r in root + www)}', flush=True)
+          from concurrent.futures import ThreadPoolExecutor
+          from urllib.parse import urlencode
+
+          def dns_query(item):
+              name, record_type = item
+              url = 'https://dns.google/resolve?' + urlencode({'name': name, 'type': record_type})
+              try:
+                  with urlopen(url, timeout=9) as response:
+                      payload = json.load(response)
+              except (URLError, TimeoutError, ValueError):
+                  return item, None
+              return item, (payload.get('Status'), payload.get('Answer', []))
+
+          domain = 'dsmarttraders.com'
+          items = [(domain, value) for value in ('NS', 'A', 'MX', 'TXT')] + [('www.' + domain, 'CNAME')]
+          with ThreadPoolExecutor(max_workers=5) as pool:
+              dns = dict(pool.map(dns_query, items))
+          for (name, kind), answer in dns.items():
+              if answer is None:
+                  print(f'Public DNS {name} {kind}: lookup unavailable', flush=True)
+                  continue
+              status, values = answer
+              kind_id = {'A': 1, 'NS': 2, 'CNAME': 5, 'MX': 15, 'TXT': 16}[kind]
+              data = sorted({item.get('data','').strip('"').rstrip('.') for item in values
+                             if item.get('type') == kind_id})
+              summary = ', '.join(data) if kind in ('NS', 'A', 'CNAME') else str(len(data)) + ' record(s)'
+              if kind == 'TXT':
+                  summary += f', SPF={any(x.startswith("v=spf1 ") for x in data)}, Deriv verification={any(x.startswith("deriv-site-verification=") for x in data)}'
+              print(f'Public DNS {name} {kind}: status={status}, {summary}', flush=True)
+          if isinstance(zones, list) and zones:
+              nameservers = zones[0].get('name_servers') or []
+              clean = [str(n) for n in nameservers if re.fullmatch(r'[a-zA-Z0-9.-]+', str(n))]
+              print('Cloudflare assigned nameservers: ' + ', '.join(clean), flush=True)
           PY
