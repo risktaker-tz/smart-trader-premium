@@ -1,4 +1,4 @@
-import { consumeStoredOauthReturnPath, setStoredOauthReturnPath } from '../deriv-oauth';
+import { clearStoredOauthReturnPath, consumeStoredOauthReturnPath, setStoredOauthReturnPath } from '../deriv-oauth';
 
 describe('Deriv OAuth return paths', () => {
     beforeEach(() => {
@@ -24,6 +24,14 @@ describe('Deriv OAuth return paths', () => {
         expect(setStoredOauthReturnPath('/premium/payments?x=1#deposit')).toBe(true);
         expect(consumeStoredOauthReturnPath('/home')).toBe('/premium/payments?x=1#deposit');
         expect(setStoredOauthReturnPath('/premium/callback')).toBe(false);
+    });
+
+    it('clears the Premium return path on logout while preserving the root app’s path', () => {
+        localStorage.setItem('deriv_oauth_return_path', '/home#root');
+        setStoredOauthReturnPath('/admin_tz');
+        clearStoredOauthReturnPath();
+        expect(consumeStoredOauthReturnPath('/home')).toBe('/premium/home');
+        expect(localStorage.getItem('deriv_oauth_return_path')).toBe('/home#root');
     });
 
     it('uses local storage when session storage is unavailable', () => {
