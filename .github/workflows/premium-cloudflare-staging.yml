@@ -56,6 +56,51 @@ jobs:
         run: rm -f dist/_redirects
       - name: Bundle the staging Worker
         run: npx --no-install wrangler deploy --config worker/wrangler.staging.toml --dry-run
+      - name: Smoke test the staged build in the local Worker runtime
+        run: |
+          npx --no-install wrangler dev --local --config worker/wrangler.staging.toml --ip 127.0.0.1 --port 8976 > "$RUNNER_TEMP/premium-worker.log" 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import json, re, time
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          base = 'http://127.0.0.1:8976'
+
+          def get(path, navigate=False):
+              headers = {'Sec-Fetch-Mode': 'navigate'} if navigate else {}
+              return urlopen(Request(base + path, headers=headers), timeout=5)
+
+          for attempt in range(30):
+              try:
+                  with get('/premium/healthz') as response:
+                      assert json.load(response)['runtime'] == 'cloudflare-worker'
+                  break
+              except (URLError, TimeoutError):
+                  if attempt == 29:
+                      raise
+                  time.sleep(1)
+
+          with get('/premium', navigate=True) as response:
+              assert response.headers.get_content_type() == 'text/html'
+              html = response.read().decode()
+          script = re.search(r'<script\b[^>]*\bsrc=["\x27](/premium/[^"\x27]+\.js)["\x27]', html)
+          assert script, 'Premium HTML must reference a JavaScript bundle under /premium'
+          with get(script.group(1)) as response:
+              assert response.headers.get_content_type() in ('application/javascript', 'text/javascript')
+          with get('/premium/adminTZ', navigate=True) as response:
+              assert response.headers.get_content_type() == 'text/html'
+          with get('/premium/api/premium/healthz') as response:
+              assert json.load(response)['ok'] is True
+          try:
+              get('/premium/api/healthz/extra', navigate=True)
+          except HTTPError as error:
+              assert error.code == 404 and error.headers.get_content_type() == 'application/json'
+          else:
+              raise AssertionError('Malformed API URL returned a successful response')
+          print('Premium HTML, bundle, deep link, health JSON and malformed API checks passed.')
+          PY
       - name: Deploy the staging Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
