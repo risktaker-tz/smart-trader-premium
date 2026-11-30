@@ -1,141 +1,99 @@
-@use 'components/shared/styles/devices' as devices;
-
 .cta-section {
-    padding: 6rem 2rem;
-    opacity: 0;
-    transform: translateY(30px);
-    transition: opacity 0.8s ease-out, transform 0.8s ease-out;
+    padding: 40px 0 88px;
 
-    &--visible {
-        opacity: 1;
-        transform: translateY(0);
-    }
-
-    @include devices.mobile-screen {
-        padding: 4rem 1.5rem;
-    }
-
-    &__glass-card {
-        max-width: 900px;
+    &__container {
+        max-width: 1120px;
         margin: 0 auto;
-        background: rgba(0, 0, 0, 0.5);
-        backdrop-filter: blur(24px);
-        -webkit-backdrop-filter: blur(24px);
-        border-radius: 1.5rem;
-        border: 1px solid rgba(59, 130, 246, 0.2);
-        box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.6),
-                    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-        padding: 4rem 3rem;
+        padding: 0 24px;
+    }
+
+    &__band {
+        background: linear-gradient(135deg, var(--nb-red) 0%, var(--nb-red-deep) 100%);
+        border-radius: 18px;
+        padding: 64px 40px;
         text-align: center;
-        position: relative;
+        opacity: 0;
+        transform: translateY(16px);
+        transition: opacity 0.6s ease, transform 0.6s ease;
+    }
 
-        // Subtle geometric grid overlay
-        &::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            border-radius: 1.5rem;
-            background-image: 
-                linear-gradient(rgba(59, 130, 246, 0.03) 1px, transparent 1px),
-                linear-gradient(90deg, rgba(59, 130, 246, 0.03) 1px, transparent 1px);
-            background-size: 50px 50px;
-            pointer-events: none;
-            opacity: 0.4;
-        }
-
-        @include devices.mobile-screen {
-            padding: 3rem 2rem;
-            border-radius: 1.2rem;
-        }
+    &--visible .cta-section__band {
+        opacity: 1;
+        transform: none;
     }
 
     &__title {
-        font-size: 2.5rem;
-        font-weight: 700;
-        color: #ffffff;
-        margin: 0 0 1.5rem 0;
-        font-family: 'IBM Plex Sans', sans-serif;
-
-        @include devices.mobile-screen {
-            font-size: 2rem;
-        }
+        font: 700 clamp(28px, 3.4vw, 38px) / 1.15 var(--nb-font);
+        letter-spacing: -0.02em;
+        color: #fff;
+        margin: 0 0 12px;
     }
 
     &__subtitle {
-        font-size: 1.2rem;
-        color: rgba(255, 255, 255, 0.8);
-        line-height: 1.8;
-        margin: 0 0 2.5rem 0;
-        font-family: 'IBM Plex Sans', sans-serif;
-
-        @include devices.mobile-screen {
-            font-size: 1rem;
-            margin-bottom: 2rem;
-        }
+        font: 400 16px/1.6 var(--nb-font);
+        color: rgba(255, 255, 255, 0.85);
+        max-width: 52ch;
+        margin: 0 auto 32px;
     }
 
     &__buttons {
         display: flex;
-        gap: 1rem;
-        align-items: center;
+        flex-wrap: wrap;
         justify-content: center;
-
-        @include devices.mobile-screen {
-            flex-direction: column;
-            width: 100%;
-            gap: 0.75rem;
-        }
+        gap: 12px;
     }
 
     &__button {
-        border: none;
-        padding: 1.2rem 3rem;
-        border-radius: 50px;
-        font-size: 1.2rem;
-        font-weight: 600;
-        font-family: 'IBM Plex Sans', sans-serif;
+        appearance: none;
+        border: 0;
+        border-radius: 10px;
+        padding: 14px 30px;
+        font: 600 15px/1 var(--nb-font);
         cursor: pointer;
-        transition: all 0.3s ease;
-
-        @include devices.mobile-screen {
-            padding: 1rem 2.5rem;
-            font-size: 1.1rem;
-            width: 100%;
-        }
+        transition: background 0.15s ease, border-color 0.15s ease;
 
         &--login {
-            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-            color: white;
-            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);
+            background: #fff;
+            color: #1c0408;
 
             &:hover {
-                transform: translateY(-2px);
-                box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
-                background: linear-gradient(135deg, #4b8ef6 0%, #3b73eb 100%);
-            }
-
-            &:active {
-                transform: translateY(0);
+                background: #ffe9ec;
             }
         }
 
         &--signup {
             background: transparent;
-            color: #3b82f6;
-            border: 2px solid #3b82f6;
-            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.1);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.55);
 
             &:hover {
-                transform: translateY(-2px);
-                background: rgba(59, 130, 246, 0.1);
-                box-shadow: 0 6px 20px rgba(59, 130, 246, 0.2);
+                border-color: #fff;
+                background: rgba(255, 255, 255, 0.1);
             }
+        }
 
-            &:active {
-                transform: translateY(0);
+        &:focus-visible {
+            outline: 2px solid #fff;
+            outline-offset: 2px;
+        }
+    }
+
+    @media (max-width: 640px) {
+        padding: 24px 0 64px;
+
+        &__container {
+            padding: 0 16px;
+        }
+
+        &__band {
+            padding: 44px 20px;
+        }
+
+        &__buttons {
+            flex-direction: column;
+
+            .cta-section__button {
+                width: 100%;
             }
         }
     }

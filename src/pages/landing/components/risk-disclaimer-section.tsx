@@ -14,45 +14,64 @@ const RiskDisclaimerSection = () => {
                     }
                 });
             },
-            { threshold: 0.2 }
+            { threshold: 0.1, rootMargin: '0px 0px -20px 0px' }
         );
 
-        if (sectionRef.current) {
-            observer.observe(sectionRef.current);
+        const element = sectionRef.current;
+        if (!element) {
+            return undefined;
         }
 
+        observer.observe(element);
+
         return () => {
-            if (sectionRef.current) {
-                observer.unobserve(sectionRef.current);
-            }
+            observer.unobserve(element);
         };
     }, []);
 
     return (
-        <section 
+        <section
             ref={sectionRef}
-            className={`risk-disclaimer-section ${isVisible ? 'risk-disclaimer-section--visible' : ''}`} 
+            className={`risk-disclaimer-section ${isVisible ? 'risk-disclaimer-section--visible' : ''}`}
             data-section="risk-disclaimer"
         >
-            <div className="risk-disclaimer-section__glass-card">
-                <h2 className="risk-disclaimer-section__title">Risk Disclaimer</h2>
-                <div className="risk-disclaimer-section__content">
-                    <p className="risk-disclaimer-section__text">
-                        Deriv offers complex derivatives, such as options and contracts for difference ("CFDs"). 
-                        These products may not be suitable for all clients, and trading them puts you at risk. 
-                        Please make sure that you understand the following risks before trading Deriv products:
-                    </p>
-                    <ul className="risk-disclaimer-section__list">
-                        <li className="risk-disclaimer-section__list-item">
-                            You may lose some or all of the money you invest in the trade.
-                        </li>
-                        <li className="risk-disclaimer-section__list-item">
-                            If your trade involves currency conversion, exchange rates will affect your profit and loss.
-                        </li>
-                    </ul>
-                    <p className="risk-disclaimer-section__text">
-                        You should never trade with borrowed money or with money that you cannot afford to lose.
-                    </p>
+            <div className="risk-disclaimer-section__container">
+                <div className="risk-disclaimer-section__panel">
+                    <div className="risk-disclaimer-section__head">
+                        <svg viewBox="0 0 16 16" aria-hidden="true" className="risk-disclaimer-section__head-icon">
+                            <path
+                                d="M8 1.5L15 14H1L8 1.5Z"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.5"
+                                strokeLinejoin="round"
+                            />
+                            <path d="M8 6V9.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+                            <circle cx="8" cy="11.6" r="0.9" fill="currentColor" />
+                        </svg>
+                        <h2 className="risk-disclaimer-section__title">Risk warning</h2>
+                    </div>
+                    <div className="risk-disclaimer-section__content">
+                        <p className="risk-disclaimer-section__text">
+                            Deriv offers complex derivatives, such as options and contracts for
+                            difference (&ldquo;CFDs&rdquo;). These products may not be suitable for
+                            all clients, and trading them puts you at risk. Please make sure that
+                            you understand the following risks before trading Deriv products:
+                        </p>
+                        <ul className="risk-disclaimer-section__list">
+                            <li className="risk-disclaimer-section__list-item">
+                                You may lose some or all of the money you invest in the trade.
+                            </li>
+                            <li className="risk-disclaimer-section__list-item">
+                                If your trade involves currency conversion, exchange rates will
+                                affect your profit and loss.
+                            </li>
+                        </ul>
+                        <p className="risk-disclaimer-section__text">
+                            You should never trade with borrowed money or with money that you
+                            cannot afford to lose.
+                        </p>
+                    </div>
                 </div>
             </div>
         </section>

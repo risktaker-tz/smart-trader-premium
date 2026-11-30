@@ -1,180 +1,223 @@
-@use 'components/shared/styles/devices' as devices;
-
 .hero-section {
-    padding: 6rem 2rem 4rem;
-    min-height: auto; // Changed from 100vh to auto to prevent blank space
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    opacity: 1; // Start visible since we set isVisible to true
-    transform: translateY(0); // Start at final position
-    transition: opacity 0.8s ease-out, transform 0.8s ease-out;
+    padding: 88px 0 72px;
 
-    &--visible {
-        opacity: 1;
-        transform: translateY(0);
-    }
-
-    @include devices.mobile-screen {
-        padding: 4rem 1.5rem 3rem;
-        min-height: auto;
-    }
-
-    &__glass-card {
-        width: 100%;
-        max-width: 1200px;
+    &__inner {
+        max-width: 1120px;
         margin: 0 auto;
-        background: rgba(0, 0, 0, 0.5);
-        backdrop-filter: blur(24px);
-        -webkit-backdrop-filter: blur(24px);
-        border-radius: 1.5rem;
-        border: 1px solid rgba(59, 130, 246, 0.2);
-        box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.6),
-                    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-        padding: 4rem 3rem;
-        position: relative;
-
-        // Subtle geometric grid overlay
-        &::before {
-            content: '';
-            position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            border-radius: 1.5rem;
-            background-image: 
-                linear-gradient(rgba(59, 130, 246, 0.03) 1px, transparent 1px),
-                linear-gradient(90deg, rgba(59, 130, 246, 0.03) 1px, transparent 1px);
-            background-size: 50px 50px;
-            pointer-events: none;
-            opacity: 0.4;
-        }
-
-        @include devices.mobile-screen {
-            padding: 3rem 2rem;
-            border-radius: 1.2rem;
-        }
-    }
-
-    &__content {
-        text-align: center;
-    }
-
-    &__logo-container {
-        display: flex;
+        padding: 0 24px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+        gap: 56px;
         align-items: center;
-        justify-content: center;
-        gap: 2rem;
-        margin-bottom: 2rem;
+    }
+
+    &__eyebrow {
+        display: inline-block;
+        font: 600 12px/1 var(--nb-font);
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--nb-red);
+        border: 1px solid rgba(250, 44, 68, 0.35);
+        background: var(--nb-red-tint);
+        border-radius: 999px;
+        padding: 8px 14px;
+        margin-bottom: 24px;
+    }
+
+    &__title {
+        font: 700 clamp(40px, 5.2vw, 58px) / 1.06 var(--nb-font);
+        letter-spacing: -0.025em;
+        color: var(--nb-text);
+        margin: 0 0 20px;
+    }
+
+    &__lead {
+        font: 400 17px/1.65 var(--nb-font);
+        color: var(--nb-muted);
+        max-width: 52ch;
+        margin: 0 0 32px;
+    }
+
+    &__actions {
+        display: flex;
         flex-wrap: wrap;
-
-        @include devices.mobile-screen {
-            flex-direction: column;
-            gap: 1.5rem;
-        }
+        gap: 12px;
+        margin-bottom: 28px;
     }
 
-    &__logo {
-        font-family: 'IBM Plex Sans', sans-serif;
-        font-size: 4rem;
-        font-weight: 700;
-        margin: 0;
-        line-height: 1;
-        letter-spacing: 0.02em;
-        color: #3b82f6;
-        text-transform: none;
-
-        @include devices.mobile-screen {
-            font-size: 3rem;
-        }
-    }
-
-    &__cta-buttons {
-        display: flex;
-        gap: 1rem;
-        align-items: center;
-
-        @include devices.mobile-screen {
-            flex-direction: column;
-            width: 100%;
-            gap: 0.75rem;
-        }
-    }
-
-    &__cta-button {
-        border: none;
-        padding: 1rem 2.5rem;
-        border-radius: 50px;
-        font-size: 1.1rem;
-        font-weight: 600;
-        font-family: 'IBM Plex Sans', sans-serif;
+    &__button {
+        appearance: none;
+        border: 0;
+        border-radius: 10px;
+        padding: 14px 28px;
+        font: 600 15px/1 var(--nb-font);
         cursor: pointer;
-        transition: all 0.3s ease;
+        transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
 
-        @include devices.mobile-screen {
-            padding: 0.9rem 2rem;
-            font-size: 1rem;
-            width: 100%;
-        }
-
-        &--login {
-            background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
-            color: white;
-            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.3);
+        &--primary {
+            background: var(--nb-red);
+            color: #fff;
 
             &:hover {
-                transform: translateY(-2px);
-                box-shadow: 0 6px 20px rgba(59, 130, 246, 0.4);
-                background: linear-gradient(135deg, #4b8ef6 0%, #3b73eb 100%);
-            }
-
-            &:active {
-                transform: translateY(0);
+                background: var(--nb-red-hover);
             }
         }
 
-        &--signup {
+        &--ghost {
             background: transparent;
-            color: #3b82f6;
-            border: 2px solid #3b82f6;
-            box-shadow: 0 4px 15px rgba(59, 130, 246, 0.1);
+            color: var(--nb-text);
+            border: 1px solid rgba(255, 255, 255, 0.18);
 
             &:hover {
-                transform: translateY(-2px);
-                background: rgba(59, 130, 246, 0.1);
-                box-shadow: 0 6px 20px rgba(59, 130, 246, 0.2);
+                border-color: rgba(255, 255, 255, 0.34);
+                background: rgba(255, 255, 255, 0.04);
             }
+        }
 
-            &:active {
-                transform: translateY(0);
+        &:focus-visible {
+            outline: 2px solid var(--nb-red);
+            outline-offset: 2px;
+        }
+    }
+
+    &__points {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px 24px;
+
+        li {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font: 500 13.5px/1.4 var(--nb-font);
+            color: var(--nb-muted);
+
+            svg {
+                width: 15px;
+                height: 15px;
+                color: var(--nb-red);
+                flex-shrink: 0;
             }
         }
     }
 
-    &__tagline {
-        font-size: 2rem;
-        font-weight: 600;
-        color: #ffffff;
-        margin: 0 0 1.5rem 0;
-        font-family: 'IBM Plex Sans', sans-serif;
+    &__panel {
+        background: var(--nb-surface);
+        border: 1px solid var(--nb-border);
+        border-radius: 16px;
+        padding: 24px;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    }
 
-        @include devices.mobile-screen {
-            font-size: 1.5rem;
+    &__panel-head {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--nb-border);
+    }
+
+    &__panel-mark {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        display: block;
+    }
+
+    &__panel-id {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        flex: 1;
+
+        strong {
+            font: 700 15px/1.2 var(--nb-font);
+            color: var(--nb-text);
+        }
+
+        span {
+            font: 400 12.5px/1.2 var(--nb-font);
+            color: var(--nb-muted);
         }
     }
 
-    &__description {
-        font-size: 1.2rem;
-        color: rgba(255, 255, 255, 0.8);
-        line-height: 1.8;
-        max-width: 800px;
-        margin: 0 auto;
-        font-family: 'IBM Plex Sans', sans-serif;
+    &__panel-chip {
+        font: 600 11px/1 var(--nb-font);
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--nb-red);
+        background: var(--nb-red-tint);
+        border: 1px solid rgba(250, 44, 68, 0.3);
+        padding: 6px 10px;
+        border-radius: 999px;
+    }
 
-        @include devices.mobile-screen {
-            font-size: 1rem;
-            line-height: 1.6;
+    &__panel-list {
+        list-style: none;
+        margin: 0;
+        padding: 6px 0;
+
+        .hero-section__panel-item {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 12px 0;
+            border-bottom: 1px solid var(--nb-border);
+            font: 500 14px/1.4 var(--nb-font);
+            color: var(--nb-text);
+
+            &:last-child {
+                border-bottom: 0;
+            }
+
+            svg {
+                width: 16px;
+                height: 16px;
+                color: var(--nb-red);
+                flex-shrink: 0;
+            }
+        }
+    }
+
+    &__panel-foot {
+        font: 400 12.5px/1.5 var(--nb-font);
+        color: var(--nb-muted);
+        background: rgba(255, 255, 255, 0.03);
+        border: 1px dashed rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
+        padding: 12px 14px;
+    }
+
+    @media (max-width: 900px) {
+        padding: 56px 0 56px;
+
+        &__inner {
+            grid-template-columns: 1fr;
+            gap: 40px;
+        }
+    }
+
+    @media (max-width: 640px) {
+        padding: 40px 0;
+
+        &__inner {
+            padding: 0 16px;
+        }
+
+        &__title {
+            font-size: 34px;
+        }
+
+        &__actions {
+            flex-direction: column;
+
+            .hero-section__button {
+                width: 100%;
+                padding: 15px 28px;
+            }
         }
     }
 }

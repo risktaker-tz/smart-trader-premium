@@ -12,7 +12,7 @@ import { crypto_currencies_display_order, fiat_currencies_display_order } from '
 import Footer from './footer';
 import AppHeader from './header';
 import Body from './main-body';
-import DerivConnectScreen from '@/pages/connect-deriv/deriv-connect-screen';
+import LandingPage from '@/pages/landing/landing-page';
 import BubbleLabOverlay from '@/components/bubble-lab/BubbleLabOverlay';
 import { PremiumProvider } from '@/components/premium/premium-context';
 import PremiumGate from '@/components/premium/premium-gate';
@@ -169,14 +169,11 @@ const Layout = observer(() => {
         }
     }, [isAuthenticating, isInitialAuthCheckComplete]);
 
-    // Show the Deriv connect screen if user is not logged in (except on special
-    // routes). Approved members see the focused "Connect your Deriv account"
-    // screen — a visual continuation of the membership page; signed-out /
-    // pending members are routed to /apply by PremiumGate below.
+    // Show landing page if user is not logged in (except on special routes)
     // CRITICAL: Must wait for initialization to complete first
-    // If we show the connect screen before initialization completes:
+    // If we show landing page before initialization completes:
     // - <Outlet /> never renders
-    // - AppRoot never renders
+    // - AppRoot never renders  
     // - AppContent never renders
     // - setAppContentReady never called
     // - Splash screen hangs forever waiting for isAppContentReady
@@ -184,7 +181,7 @@ const Layout = observer(() => {
         return (
             <PremiumProvider>
                 <PremiumGate>
-                    <DerivConnectScreen />
+                    <LandingPage />
                 </PremiumGate>
             </PremiumProvider>
         );

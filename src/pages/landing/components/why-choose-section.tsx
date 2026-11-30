@@ -3,89 +3,93 @@ import './why-choose-section.scss';
 
 const reasons = [
     {
-        icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <path d="M24 16L28 24H36L29 28L31 36L24 32L17 36L19 28L12 24H20L24 16Z" stroke="#3b82f6" strokeWidth="2" fill="none"/>
-            </svg>
-        ),
         title: '100% Free Access',
-        description: 'All premium features, bots, and strategies are completely free. No hidden fees, no subscription costs—just powerful trading tools at your fingertips.'
-    },
-    {
+        description:
+            'All premium features, bots, and strategies are completely free. No hidden fees, no subscription costs—just powerful trading tools at your fingertips.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <path d="M24 12L32 20V28L24 36L16 28V20L24 12Z" stroke="#3b82f6" strokeWidth="2" fill="none"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="24" cy="24" r="12" stroke="currentColor" strokeWidth="2" />
+                <path d="M19 24L23 28L30 20" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
         ),
+    },
+    {
         title: 'Professional Grade Tools',
-        description: 'Access the same advanced trading tools used by professional traders. Our platform is built with institutional-quality technology.'
-    },
-    {
+        description:
+            'Access the same advanced trading tools used by professional traders. Our platform is built with institutional-quality technology.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <circle cx="24" cy="24" r="8" stroke="#3b82f6" strokeWidth="2" fill="none"/>
-                <path d="M24 16V24L28 28" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M18 30L30 18M22 16H32V26" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                <path d="M14 34L18 30" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
         ),
+    },
+    {
         title: '24/7 Automated Trading',
-        description: 'Never miss a trading opportunity. Our bots work around the clock, monitoring markets and executing trades even while you sleep.'
-    },
-    {
+        description:
+            'Never miss a trading opportunity. Our bots work around the clock, monitoring markets and executing trades even while you sleep.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <path d="M16 20L24 12L32 20M20 24L24 20L28 24M16 28L24 36L32 28" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="24" cy="24" r="12" stroke="currentColor" strokeWidth="2" />
+                <path d="M24 17V24L29 27" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
         ),
+    },
+    {
         title: 'Lightning Fast Execution',
-        description: 'Ultra-low latency execution ensures you get the best prices. Our speedbot technology executes trades in milliseconds.'
-    },
-    {
+        description:
+            'Ultra-low latency execution ensures you get the best prices. Our speedbot technology executes trades in milliseconds.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <path d="M20 16L24 20L28 16M16 24H32M20 32L24 28L28 32" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M26 12L16 26H24L22 36L32 22H24L26 12Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
             </svg>
         ),
+    },
+    {
         title: 'Risk-Free Practice',
-        description: 'Test strategies in our virtual environment before risking real capital. Perfect for beginners and experienced traders alike.'
-    },
-    {
+        description:
+            'Test strategies in our virtual environment before risking real capital. Perfect for beginners and experienced traders alike.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <path d="M24 16V32M16 24H32" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"/>
-                <circle cx="24" cy="24" r="2" fill="#3b82f6"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="24" cy="24" r="12" stroke="currentColor" strokeWidth="2" />
+                <path d="M24 24V16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                <circle cx="24" cy="30" r="1.6" fill="currentColor" />
             </svg>
         ),
+    },
+    {
         title: 'Expert Community Support',
-        description: 'Join thousands of traders sharing strategies and insights. Learn from successful traders and grow your trading knowledge.'
-    },
-    {
+        description:
+            'Join thousands of traders sharing strategies and insights. Learn from successful traders and grow your trading knowledge.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <rect x="16" y="16" width="16" height="16" rx="2" stroke="#3b82f6" strokeWidth="2" fill="none"/>
-                <path d="M20 20H28M20 24H28M20 28H24" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <circle cx="19" cy="20" r="5" stroke="currentColor" strokeWidth="2" />
+                <circle cx="30" cy="22" r="4" stroke="currentColor" strokeWidth="2" />
+                <path d="M12 34C13 30 16 28 19 28C22 28 25 30 26 34" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                <path d="M28 30C31 30.4 33.6 32 34 34" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
         ),
+    },
+    {
         title: 'Comprehensive Analytics',
-        description: 'Track performance with detailed analytics and reporting. Understand what works and optimize your trading strategies.'
-    },
-    {
+        description:
+            'Track performance with detailed analytics and reporting. Understand what works and optimize your trading strategies.',
         icon: (
-            <svg width="48" height="48" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <rect width="48" height="48" rx="8" fill="rgba(59, 130, 246, 0.1)"/>
-                <path d="M24 16L20 24H28L24 32" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
-                <circle cx="24" cy="24" r="2" fill="#3b82f6"/>
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M14 34V24M22 34V14M30 34V28M38 34V19" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
             </svg>
         ),
+    },
+    {
         title: 'Secure & Reliable',
-        description: 'Your data and funds are protected with enterprise-grade security. Trade with confidence knowing your information is safe.'
-    }
+        description:
+            'Your data and funds are protected with enterprise-grade security. Trade with confidence knowing your information is safe.',
+        icon: (
+            <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                <path d="M24 12L34 16V24C34 30 29.6 34.6 24 36C18.4 34.6 14 30 14 24V16L24 12Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+            </svg>
+        ),
+    },
 ];
 
 const WhyChooseSection = () => {
@@ -93,6 +97,11 @@ const WhyChooseSection = () => {
     const sectionRef = useRef<HTMLElement>(null);
 
     useEffect(() => {
+        const element = sectionRef.current;
+        if (!element) {
+            return undefined;
+        }
+
         const observer = new IntersectionObserver(
             (entries) => {
                 entries.forEach((entry) => {
@@ -101,36 +110,46 @@ const WhyChooseSection = () => {
                     }
                 });
             },
-            { threshold: 0.2 }
+            { threshold: 0.1, rootMargin: '0px 0px -20px 0px' }
         );
 
-        if (sectionRef.current) {
-            observer.observe(sectionRef.current);
-        }
+        // Catch-up: a fast jump (End key, programmatic scroll) can move a tall
+        // section fully past the viewport without ever intersecting it.
+        const revealIfPassed = () => {
+            if (element.getBoundingClientRect().bottom <= 0) {
+                setIsVisible(true);
+            }
+        };
+
+        observer.observe(element);
+        revealIfPassed();
+        window.addEventListener('scroll', revealIfPassed, { passive: true });
 
         return () => {
-            if (sectionRef.current) {
-                observer.unobserve(sectionRef.current);
-            }
+            observer.unobserve(element);
+            window.removeEventListener('scroll', revealIfPassed);
         };
     }, []);
 
     return (
-        <section 
+        <section
             ref={sectionRef}
-            className={`why-choose-section ${isVisible ? 'why-choose-section--visible' : ''}`} 
+            className={`why-choose-section ${isVisible ? 'why-choose-section--visible' : ''}`}
             data-section="why-choose"
         >
             <div className="why-choose-section__container">
-                <h2 className="why-choose-section__title">Why Choose The smart Traders?</h2>
+                <span className="why-choose-section__eyebrow">Why Smart Traders</span>
+                <h2 className="why-choose-section__title">Built for serious traders</h2>
+                <p className="why-choose-section__subtitle">
+                    A focused, professional environment for automated trading — without the noise
+                    and without the price tag.
+                </p>
                 <div className="why-choose-section__grid">
                     {reasons.map((reason, index) => (
                         <div key={index} className="why-choose-section__card">
-                            <div className="why-choose-section__icon">
-                                {reason.icon}
-                            </div>
+                            <div className="why-choose-section__icon">{reason.icon}</div>
                             <h3 className="why-choose-section__card-title">{reason.title}</h3>
-                            <p className="why-choose-section__card-description">{reason.description}</p>
+                            <p className="why-choose-section__card-text">{reason.description}</p>
                         </div>
                     ))}
                 </div>
@@ -140,4 +159,3 @@ const WhyChooseSection = () => {
 };
 
 export default WhyChooseSection;
-

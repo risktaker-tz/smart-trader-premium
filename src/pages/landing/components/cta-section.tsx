@@ -16,45 +16,50 @@ const CtaSection = () => {
                     }
                 });
             },
-            { threshold: 0.2 }
+            { threshold: 0.1, rootMargin: '0px 0px -20px 0px' }
         );
 
-        if (sectionRef.current) {
-            observer.observe(sectionRef.current);
+        const element = sectionRef.current;
+        if (!element) {
+            return undefined;
         }
 
+        observer.observe(element);
+
         return () => {
-            if (sectionRef.current) {
-                observer.unobserve(sectionRef.current);
-            }
+            observer.unobserve(element);
         };
     }, []);
 
     return (
-        <section 
+        <section
             ref={sectionRef}
-            className={`cta-section ${isVisible ? 'cta-section--visible' : ''}`} 
+            className={`cta-section ${isVisible ? 'cta-section--visible' : ''}`}
             data-section="cta"
         >
-            <div className="cta-section__glass-card">
-                <h2 className="cta-section__title">Ready to Transform Your Trading Journey?</h2>
-                <p className="cta-section__subtitle">
-                    Join thousands of successful traders and start automating your trades today. 
-                    No credit card required, completely free to get started.
-                </p>
-                <div className="cta-section__buttons">
-                    <button 
-                        className="cta-section__button cta-section__button--login"
-                        onClick={handleLogin}
-                    >
-                        Login
-                    </button>
-                    <button 
-                        className="cta-section__button cta-section__button--signup"
-                        onClick={handleSignUp}
-                    >
-                        Sign Up
-                    </button>
+            <div className="cta-section__container">
+                <div className="cta-section__band">
+                    <h2 className="cta-section__title">Ready to trade smarter?</h2>
+                    <p className="cta-section__subtitle">
+                        Join thousands of traders automating their trades today. Free to get
+                        started — no credit card required.
+                    </p>
+                    <div className="cta-section__buttons">
+                        <button
+                            type="button"
+                            className="cta-section__button cta-section__button--login"
+                            onClick={handleLogin}
+                        >
+                            Log in
+                        </button>
+                        <button
+                            type="button"
+                            className="cta-section__button cta-section__button--signup"
+                            onClick={handleSignUp}
+                        >
+                            Create free account
+                        </button>
+                    </div>
                 </div>
             </div>
         </section>

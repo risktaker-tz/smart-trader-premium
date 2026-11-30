@@ -1,58 +1,129 @@
-import { useEffect, useRef, useState } from 'react';
 import { useAuthActions } from '@/hooks/useAuthActions';
 import './hero-section.scss';
 
+// This app is served under the /premium base; brand assets live at
+// {BASE}/branding/. (Reference look: smart-traderz @ ae62b67.)
+const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
+
+const panelItems = [
+    'Free automated bots',
+    'Copytrading from proven traders',
+    'Real-time analysis tools',
+    'Built-in risk management',
+];
+
 const HeroSection = () => {
     const { handleLogin, handleSignUp } = useAuthActions();
-    // Hero section should be visible immediately since it's at the top
-    const [isVisible, setIsVisible] = useState(true);
-    const sectionRef = useRef<HTMLElement>(null);
-
-    useEffect(() => {
-        // Hero section is always visible - no need for intersection observer
-        // But we can add a small delay for smooth entrance animation
-        const timer = setTimeout(() => {
-            setIsVisible(true);
-        }, 100);
-
-        return () => clearTimeout(timer);
-    }, []);
 
     return (
-        <section 
-            ref={sectionRef}
-            className={`hero-section ${isVisible ? 'hero-section--visible' : ''}`} 
-            data-section="hero"
-        >
-            <div className="hero-section__glass-card">
-                <div className="hero-section__content">
-                    <div className="hero-section__logo-container">
-                        <h1 className="hero-section__logo">
-                            The smart Traders
-                        </h1>
-                        <div className="hero-section__cta-buttons">
-                            <button 
-                                className="hero-section__cta-button hero-section__cta-button--login"
-                                onClick={handleLogin}
-                            >
-                                Login
-                            </button>
-                            <button 
-                                className="hero-section__cta-button hero-section__cta-button--signup"
-                                onClick={handleSignUp}
-                            >
-                                Sign Up
-                            </button>
+        <section className="hero-section" data-section="hero">
+            <div className="hero-section__inner">
+                <div className="hero-section__copy">
+                    <span className="hero-section__eyebrow">Automated Deriv trading</span>
+                    <h1 className="hero-section__title">
+                        Trade smarter.
+                        <br />
+                        Automate every move.
+                    </h1>
+                    <p className="hero-section__lead">
+                        Experience the future of trading with our advanced automated platform.
+                        Access professional-grade bots, real-time analysis tools, and proven
+                        strategies designed to maximize your trading potential — all at no cost.
+                    </p>
+                    <div className="hero-section__actions">
+                        <button
+                            type="button"
+                            className="hero-section__button hero-section__button--primary"
+                            onClick={handleLogin}
+                        >
+                            Log in
+                        </button>
+                        <button
+                            type="button"
+                            className="hero-section__button hero-section__button--ghost"
+                            onClick={handleSignUp}
+                        >
+                            Create free account
+                        </button>
+                    </div>
+                    <ul className="hero-section__points">
+                        <li>
+                            <svg viewBox="0 0 16 16" aria-hidden="true">
+                                <path
+                                    d="M3.5 8.5l3 3 6-6.5"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                />
+                            </svg>
+                            Free to start — no subscription
+                        </li>
+                        <li>
+                            <svg viewBox="0 0 16 16" aria-hidden="true">
+                                <path
+                                    d="M3.5 8.5l3 3 6-6.5"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                />
+                            </svg>
+                            Secure sign-in through Deriv
+                        </li>
+                        <li>
+                            <svg viewBox="0 0 16 16" aria-hidden="true">
+                                <path
+                                    d="M3.5 8.5l3 3 6-6.5"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                />
+                            </svg>
+                            Bots, copytrading and analytics included
+                        </li>
+                    </ul>
+                </div>
+                <div className="hero-section__aside">
+                    <div className="hero-section__panel">
+                        <div className="hero-section__panel-head">
+                            <img
+                                className="hero-section__panel-mark"
+                                src={`${BASE}/branding/smart-traders-icon-128.png`}
+                                alt=""
+                                aria-hidden="true"
+                            />
+                            <div className="hero-section__panel-id">
+                                <strong>Smart Traders</strong>
+                                <span>Trade Smarter</span>
+                            </div>
+                            <span className="hero-section__panel-chip">Free</span>
+                        </div>
+                        <ul className="hero-section__panel-list">
+                            {panelItems.map((item) => (
+                                <li key={item} className="hero-section__panel-item">
+                                    <svg viewBox="0 0 16 16" aria-hidden="true">
+                                        <path
+                                            d="M3.5 8.5l3 3 6-6.5"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2"
+                                            strokeLinecap="round"
+                                            strokeLinejoin="round"
+                                        />
+                                    </svg>
+                                    {item}
+                                </li>
+                            ))}
+                        </ul>
+                        <div className="hero-section__panel-foot">
+                            No credit card required — sign in and start.
                         </div>
                     </div>
-                    <p className="hero-section__tagline">
-                        Transform Your Trading with Intelligent Automation
-                    </p>
-                    <p className="hero-section__description">
-                        Experience the future of trading with our advanced automated platform. 
-                        Access professional-grade bots, real-time analysis tools, and proven strategies 
-                        designed to maximize your trading potential—all at no cost.
-                    </p>
                 </div>
             </div>
         </section>
