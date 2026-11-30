@@ -1,0 +1,200 @@
+/* Second-layer Deriv sign-in screen — visual continuation of the first-layer
+   membership page (/premium/apply). All styles are scoped to this screen; the
+   first layer keeps its own tokens in marketing.scss. Values mirror the
+   first layer's token set exactly (checked against marketing.scss :root). */
+
+.deriv-connect {
+    --dcb-bg: #0a0b0d;
+    --dcb-surface: #111214;
+    --dcb-surface-2: #17181b;
+    --dcb-band: #0e0f12;
+    --dcb-line: rgba(255, 255, 255, 0.08);
+    --dcb-line-strong: rgba(255, 255, 255, 0.18);
+    --dcb-ink: #f4f5f6;
+    --dcb-muted: #9ba1aa;
+    --dcb-accent: #fa2c44;
+    --dcb-accent-hover: #e02439;
+    --dcb-tint: rgba(250, 44, 68, 0.08);
+    --dcb-font: 'IBM Plex Sans', system-ui, sans-serif;
+
+    min-height: 100vh;
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: clamp(24px, 5vw, 64px) 24px;
+    background:
+        radial-gradient(1100px 480px at 50% -220px, rgba(250, 44, 68, 0.1), transparent 62%),
+        var(--dcb-bg);
+    font-family: var(--dcb-font);
+    color: var(--dcb-ink);
+    box-sizing: border-box;
+}
+
+body.deriv-connect-active {
+    background: #0a0b0d;
+    overflow-y: auto;
+}
+
+.deriv-connect *,
+.deriv-connect *::before,
+.deriv-connect *::after {
+    box-sizing: inherit;
+}
+
+.deriv-connect__card {
+    width: 100%;
+    max-width: 520px;
+    border: 1px solid var(--dcb-line);
+    border-radius: 16px;
+    background: var(--dcb-surface);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
+    padding: clamp(20px, 2.6vw, 28px);
+    margin: 0 auto;
+    text-align: left;
+}
+
+/* Brand lockup — mirrors the first-layer nav brand (mark + name + tier). */
+.deriv-connect__brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 22px;
+}
+
+.deriv-connect__mark {
+    display: block;
+    height: 34px;
+    width: auto;
+}
+
+.deriv-connect__brand-name {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.15;
+    min-width: 0;
+}
+
+.deriv-connect__brand-title {
+    font-weight: 700;
+    font-size: 16px;
+    letter-spacing: -0.01em;
+    color: var(--dcb-ink);
+    white-space: nowrap;
+}
+
+.deriv-connect__brand-tier {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dcb-accent);
+    white-space: nowrap;
+}
+
+.deriv-connect__eyebrow {
+    display: inline-block;
+    font-weight: 600;
+    font-size: 12px;
+    line-height: 1;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--dcb-accent);
+    border: 1px solid rgba(250, 44, 68, 0.35);
+    background: var(--dcb-tint);
+    border-radius: 999px;
+    padding: 8px 14px;
+    margin: 0 0 20px;
+}
+
+.deriv-connect__title {
+    font-weight: 700;
+    font-size: clamp(28px, 4.5vw, 38px);
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    color: var(--dcb-ink);
+    margin: 0 0 14px;
+}
+
+.deriv-connect__title:focus {
+    outline: none;
+}
+
+.deriv-connect__lede {
+    color: var(--dcb-muted);
+    font-weight: 400;
+    font-size: 15.5px;
+    line-height: 1.65;
+    margin: 0 0 18px;
+}
+
+.deriv-connect__alert {
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 13.5px;
+    line-height: 1.55;
+    background: var(--dcb-tint);
+    color: #ff8d99;
+    border: 1px solid rgba(250, 44, 68, 0.35);
+    margin: 0 0 14px;
+}
+
+.deriv-connect__cta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    min-height: 50px;
+    padding: 14px 28px;
+    border-radius: 10px;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 15px;
+    line-height: 1;
+    background: var(--dcb-accent);
+    color: #fff;
+    border: 1px solid transparent;
+    cursor: pointer;
+    transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.deriv-connect__cta:hover:not(:disabled) {
+    background: var(--dcb-accent-hover);
+}
+
+.deriv-connect__cta:disabled {
+    opacity: 0.7;
+    cursor: progress;
+}
+
+.deriv-connect__note {
+    color: var(--dcb-muted);
+    font-size: 13px;
+    line-height: 1.55;
+    margin: 14px 0 0;
+}
+
+.deriv-connect :focus-visible {
+    outline: 2px solid var(--dcb-accent);
+    outline-offset: 2px;
+}
+
+/* The heading receives programmatic focus for screen-reader announcement on
+   view entry; keep it visually outline-free. */
+.deriv-connect .deriv-connect__title:focus-visible {
+    outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .deriv-connect__cta {
+        transition: none;
+    }
+}
+
+@media (max-width: 640px) {
+    .deriv-connect {
+        padding-left: 16px;
+        padding-right: 16px;
+    }
+}
