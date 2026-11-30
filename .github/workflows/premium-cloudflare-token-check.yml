@@ -1,0 +1,71 @@
+name: Inspect Premium Cloudflare token
+on:
+  push:
+    branches: [codex/premium-cloudflare-token-check]
+    paths: [.github/workflows/premium-cloudflare-token-check.yml]
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check Cloudflare access without changing settings
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_VAR: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ACCOUNT_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          token = os.environ.get('TOKEN', '')
+          account = next((x for k in ('ACCOUNT_VAR', 'ACCOUNT_SECRET')
+                          if re.fullmatch(r'[0-9a-fA-F]{32}', x := os.environ.get(k, '').strip())), '')
+          if not token or not account:
+              raise SystemExit('Cloudflare token or valid account ID unavailable')
+
+          def probe(label, path):
+              req = Request('https://api.cloudflare.com/client/v4' + path,
+                            headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/json'})
+              try:
+                  with urlopen(req, timeout=12) as response:
+                      status, raw = response.status, response.read()
+              except HTTPError as error:
+                  status, raw = error.code, error.read()
+              except (URLError, TimeoutError):
+                  print(f'{label}: network error', flush=True)
+                  return {}
+              try:
+                  data = json.loads(raw)
+              except (TypeError, ValueError):
+                  print(f'{label}: HTTP {status}, no JSON result', flush=True)
+                  return {}
+              codes = [e['code'] for e in (data.get('errors') or [])
+                       if isinstance(e, dict) and isinstance(e.get('code'), int)]
+              print(f"{label}: HTTP {status}, success={data.get('success') is True}, error_codes={codes}", flush=True)
+              return data.get('result') or {}
+
+          for label, prefix in (('User token', '/user'), ('Account token', '/accounts/' + account)):
+              info = probe(label + ' verification', prefix + '/tokens/verify')
+              if not isinstance(info, dict) or info.get('status') != 'active':
+                  continue
+              token_id = info.get('id', '')
+              if isinstance(token_id, str) and re.fullmatch(r'[0-9a-fA-F]{32}', token_id):
+                  details = probe(label + ' policy lookup', prefix + '/tokens/' + token_id)
+                  names = {g.get('name') for p in details.get('policies', [])
+                           if p.get('effect') == 'allow' for g in p.get('permission_groups', [])}
+                  expected = ('Workers Scripts Write', 'Workers Scripts Edit', 'Workers Routes Write',
+                              'Workers Routes Edit', 'Access: Apps and Policies Write',
+                              'Access: Apps and Policies Edit', 'DNS Write', 'DNS Edit', 'Zone Read')
+                  print('Recognized allow grants: ' + ', '.join(n for n in expected if n in names), flush=True)
+          base = '/accounts/' + account
+          probe('Staging Worker settings', base + '/workers/scripts/smart-traders-premium-staging/settings')
+          probe('Account Access applications', base + '/access/apps?per_page=1')
+          zones = probe('Production zone lookup', '/zones?name=dsmarttraders.com')
+          if isinstance(zones, list) and zones:
+              zone = zones[0].get('id', '')
+              if isinstance(zone, str) and re.fullmatch(r'[0-9a-fA-F]{32}', zone):
+                  probe('Production Worker route inventory', '/zones/' + zone + '/workers/routes')
+          PY
