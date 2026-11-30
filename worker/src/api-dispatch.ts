@@ -12,6 +12,7 @@ import config from '../../api/_premium_handlers/config.js';
 import connections from '../../api/_premium_handlers/connections.js';
 import me from '../../api/_premium_handlers/me.js';
 import type { Env } from './index';
+import { runRangeCommand } from './range-commands';
 
 type HandlerRequest = { method: string; headers: Record<string, string | undefined> };
 type HandlerResponse = {
@@ -111,7 +112,8 @@ export const handlePremiumApi = async (
                 return jsonResponse({ sessions: (sessions || []).map((s) => ({ session: s, layers: [], open_contracts: [] })), server_time: new Date().toISOString(), note: 'layers/open contracts resolve through the session coordinator' });
             }
 
-            const body = (await request.json().catch(() => ({}))) as { op?: string; session_id?: string };
+            const body = (await request.json().catch(() => null)) as Parameters<typeof runRangeCommand>[2] | null;
+            if (!body) return jsonResponse({ error: 'Expected a JSON command' }, 400);
             if (request.method === 'POST' && body.op === 'pump') {
                 const sessionId = body.session_id;
                 if (!sessionId) return jsonResponse({ processed: 0, note: 'no session id supplied' });
@@ -131,7 +133,8 @@ export const handlePremiumApi = async (
             }
 
             if (request.method === 'POST' && (body.op === 'start' || body.op === 'stop')) {
-                return jsonResponse({ error: 'Range session controls are pending on the Worker', ported: false }, 501);
+                const result = await runRangeCommand(env, user.id, body);
+                return jsonResponse(await result.json(), result.status);
             }
             return jsonResponse({ error: 'Unknown range op on worker' }, 400);
         } catch (error) {

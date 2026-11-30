@@ -15,7 +15,7 @@ const SESSION_ID_KEY = 'range-session-id';
 /* ------------------------------------------------------------------ */
 /* Broker over global WebSocket (Workers-native)                       */
 /* ------------------------------------------------------------------ */
-class WorkerDerivBroker implements Broker {
+export class WorkerDerivBroker implements Broker {
     constructor(
         private readonly creds: { token: string; loginid: string },
         private readonly env: { DERIV_REST_BASE_URL: string; APP_ID: string }
@@ -245,10 +245,19 @@ export class RangeCoordinator {
     }
 
     async fetch(request: Request): Promise<Response> {
-        const match = /^\/range\/([0-9a-f-]{36})$/i.exec(new URL(request.url).pathname);
+        const match = /^\/range\/([0-9a-f-]{36})(\/arm)?$/i.exec(new URL(request.url).pathname);
         if (request.method !== 'POST' || !match) {
             return Response.json({ error: 'Unknown coordinator route' }, { status: 404 });
         }
-        return Response.json(await this.wake(match[1]));
+        const sessionId = match[1];
+        if (match[2]) {
+            const store = this.createStore();
+            const [next] = await store.listPendingEvents(sessionId);
+            if (!next) return Response.json({ error: 'No scheduled events' }, { status: 409 });
+            await this.state.storage.put(SESSION_ID_KEY, sessionId);
+            await this.state.storage.setAlarm(Math.max(Date.parse(next.due_utc), Date.now()));
+            return Response.json({ armed: true });
+        }
+        return Response.json(await this.wake(sessionId));
     }
 }
