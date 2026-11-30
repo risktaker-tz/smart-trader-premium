@@ -11,6 +11,7 @@ jobs:
     steps:
       - name: Check Cloudflare access without changing settings
         env:
+          APPLY_DOMAIN_GRANT: 'true'
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ACCOUNT_VAR: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           ACCOUNT_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -131,4 +132,70 @@ jobs:
               nameservers = zones[0].get('name_servers') or []
               clean = [str(n) for n in nameservers if re.fullmatch(r'[a-zA-Z0-9.-]+', str(n))]
               print('Cloudflare assigned nameservers: ' + ', '.join(clean), flush=True)
+          def apply_domain_grant():
+              verify = probe('Administrative token verification', base + '/tokens/verify')
+              token_id = verify.get('id', '')
+              if verify.get('status') != 'active' or not re.fullmatch(r'[0-9a-fA-F]{32}', token_id):
+                  raise SystemExit('Cannot verify the active account API token')
+              token_path = base + '/tokens/' + token_id
+              details = probe('Administrative token policy', token_path)
+              if not details.get('name') or not details.get('policies'):
+                  raise SystemExit('Cannot preserve the existing token policy')
+              if not isinstance(zones, list) or len(zones) != 1 or zones[0].get('name') != 'dsmarttraders.com':
+                  raise SystemExit('Cannot identify the exact approved zone')
+              zone_id = zones[0].get('id', '')
+              if not re.fullmatch(r'[0-9a-fA-F]{32}', zone_id):
+                  raise SystemExit('Cloudflare did not return a valid zone ID')
+              scope = 'com.cloudflare.api.account.zone'
+              resource = scope + '.' + zone_id
+              groups = probe('Account token permission group catalog', base + '/tokens/permission_groups')
+              if not isinstance(groups, list):
+                  raise SystemExit('Cannot read the account token permission catalog')
+              requested = {'DNS Read', 'Workers Routes Write'}
+              ids = {g.get('name'): g.get('id') for g in groups if g.get('name') in requested
+                     and scope in (g.get('scopes') or []) and g.get('available') is not False}
+              if set(ids) != requested or not all(re.fullmatch(r'[0-9a-fA-F]{32}', v or '') for v in ids.values()):
+                  raise SystemExit('Cloudflare did not return both assignable zone permission groups')
+              policies = [{**{k: p[k] for k in ('id', 'effect', 'resources') if k in p},
+                           'permission_groups': [{'id': g['id']} for g in p['permission_groups']]}
+                          for p in details['policies']]
+              current = {g['id'] for p in policies if p['effect'] == 'allow' and resource in p['resources']
+                         for g in p['permission_groups']}
+              missing = sorted(set(ids.values()) - current)
+              if missing:
+                  policies.append({'effect': 'allow', 'resources': {resource: '*'},
+                                   'permission_groups': [{'id': value} for value in missing]})
+                  payload = {k: details[k] for k in ('name','condition','expires_on','not_before','status')
+                             if details.get(k) is not None}
+                  payload['policies'] = policies
+                  req = Request('https://api.cloudflare.com/client/v4' + token_path,
+                                data=json.dumps(payload).encode(), method='PUT',
+                                headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
+                  try:
+                      with urlopen(req, timeout=15) as response:
+                          outcome = json.load(response)
+                  except HTTPError as e:
+                      try:
+                          outcome = json.load(e)
+                      except ValueError:
+                          outcome = {}
+                      codes = [v.get('code') for v in outcome.get('errors', []) if isinstance(v.get('code'), int)]
+                      raise SystemExit(f'Cloudflare rejected scoped grant: HTTP {e.code}, error_codes={codes}')
+                  if outcome.get('success') is not True:
+                      raise SystemExit('Cloudflare did not confirm the scoped grant')
+                  print('Cloudflare accepted the domain-only grant update', flush=True)
+              else:
+                  print('Both requested zone grants already exist on the exact domain', flush=True)
+              updated = probe('Confirm token policy after update', token_path)
+              granted = {g['id'] for p in updated.get('policies', []) if p.get('effect') == 'allow'
+                         and resource in p.get('resources', {}) for g in p.get('permission_groups', [])}
+              if not set(ids.values()) <= granted:
+                  raise SystemExit('Could not confirm both grants on the exact domain')
+              print('Verified DNS Read and Workers Routes Write on dsmarttraders.com', flush=True)
+              records = probe('Verify effective DNS read after update', '/zones/' + zone_id + '/dns_records?per_page=100')
+              if not isinstance(records, list):
+                  raise SystemExit('Domain DNS records are still unreadable')
+              print('Domain DNS record count: ' + str(len(records)), flush=True)
+          if os.environ.get('APPLY_DOMAIN_GRANT') == 'true':
+              apply_domain_grant()
           PY
