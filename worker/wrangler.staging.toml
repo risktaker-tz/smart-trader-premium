@@ -1,0 +1,22 @@
+name = "smart-traders-premium-staging"
+main = "src/index.ts"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = false
+preview_urls = false
+
+[assets]
+directory = "../dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = true
+
+[durable_objects]
+bindings = [{ name = "RANGE_COORDINATOR", class_name = "RangeCoordinator" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RangeCoordinator"]
+
+[vars]
+PREMIUM_BASE_PATH = "/premium"

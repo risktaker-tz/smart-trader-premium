@@ -1,0 +1,137 @@
+name: Premium Cloudflare staging
+
+on:
+  push:
+    branches: [codex/premium-cloudflare-staging]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: premium-cloudflare-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    if: github.ref == 'refs/heads/codex/premium-cloudflare-staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Verify staging deployment settings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID_VARIABLE: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ACCOUNT_ID_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo '::error::Add CLOUDFLARE_API_TOKEN under repository Actions Secrets.'
+            exit 1
+          fi
+          account_id=""
+          for candidate in "$ACCOUNT_ID_VARIABLE" "$ACCOUNT_ID_SECRET"; do
+            candidate="$(printf '%s' "$candidate" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr -d '\r\n')"
+            if [[ "$candidate" =~ ^[0-9a-fA-F]{32}$ ]]; then
+              account_id="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$account_id" ]]; then
+            if [[ -z "$ACCOUNT_ID_VARIABLE" && -z "$ACCOUNT_ID_SECRET" ]]; then
+              echo '::error::CLOUDFLARE_ACCOUNT_ID is absent from this repository’s Actions Variables and Secrets.'
+            else
+              echo '::error::CLOUDFLARE_ACCOUNT_ID must contain exactly 32 hexadecimal characters.'
+            fi
+            exit 1
+          fi
+          printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$account_id" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Verify Premium connection encryption compatibility
+        run: |
+          SUPABASE_SERVICE_ROLE_KEY=local-test-supabase-key node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          import { decryptToken } from './worker/src/crypto.ts';
+
+          const { encryptSecret } = createRequire(import.meta.url)('./api/_premium_handlers/_prem.js');
+          const sample = 'synthetic-demo-credential';
+          const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          for (const key of ['01'.repeat(32), Buffer.alloc(32, 2).toString('base64'), 'invalid-format', '']) {
+              process.env.PREMIUM_ENCRYPTION_KEY = key;
+              const { encrypted, iv, tag } = encryptSecret(sample);
+              assert.equal(decryptToken(encrypted, iv, tag, key, serviceKey), sample);
+              const alteredTag = Buffer.from(tag, 'base64');
+              alteredTag[0] ^= 1;
+              assert.throws(() => decryptToken(encrypted, iv, alteredTag.toString('base64'), key, serviceKey));
+          }
+          assert.throws(() => decryptToken('', '', '', undefined, undefined), /not configured/);
+          console.log('Connection encryption compatibility checks passed.');
+          JS
+      - name: Use the Worker’s native SPA fallback
+        run: rm -f dist/_redirects
+      - name: Bundle the staging Worker
+        run: npx --no-install wrangler deploy --config worker/wrangler.staging.toml --dry-run
+      - name: Smoke test the staged build in the local Worker runtime
+        run: |
+          npx --no-install wrangler dev --local --config worker/wrangler.staging.toml --ip 127.0.0.1 --port 8976 > "$RUNNER_TEMP/premium-worker.log" 2>&1 &
+          worker_pid=$!
+          trap 'kill "$worker_pid" 2>/dev/null || true' EXIT
+          python - <<'PY'
+          import json, re, time
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          base = 'http://127.0.0.1:8976'
+
+          def get(path, navigate=False):
+              headers = {'Sec-Fetch-Mode': 'navigate'} if navigate else {}
+              return urlopen(Request(base + path, headers=headers), timeout=5)
+
+          for attempt in range(30):
+              try:
+                  with get('/premium/healthz') as response:
+                      assert json.load(response)['runtime'] == 'cloudflare-worker'
+                  break
+              except (URLError, TimeoutError):
+                  if attempt == 29:
+                      raise
+                  time.sleep(1)
+
+          with get('/premium', navigate=True) as response:
+              assert response.headers.get_content_type() == 'text/html'
+              html = response.read().decode()
+          script = re.search(r'<script\b[^>]*\bsrc=["\x27](/premium/[^"\x27]+\.js)["\x27]', html)
+          assert script, 'Premium HTML must reference a JavaScript bundle under /premium'
+          with get(script.group(1)) as response:
+              assert response.headers.get_content_type() in ('application/javascript', 'text/javascript')
+          with get('/premium/adminTZ', navigate=True) as response:
+              assert response.headers.get_content_type() == 'text/html'
+          with get('/premium/api/premium/healthz') as response:
+              assert json.load(response)['ok'] is True
+          try:
+              get('/premium/api/healthz/extra', navigate=True)
+          except HTTPError as error:
+              assert error.code == 404 and error.headers.get_content_type() == 'application/json'
+          else:
+              raise AssertionError('Malformed API URL returned a successful response')
+          for path in ('me', 'connections', 'range'):
+              try:
+                  get('/premium/api/premium/' + path)
+              except HTTPError as error:
+                  assert error.code == 401 and error.headers.get_content_type() == 'application/json'
+              else:
+                  raise AssertionError(path + ' must reject a request without a bearer token')
+          print('Premium route, asset, health, malformed URL and anonymous access checks passed.')
+          PY
+      - name: Deploy the staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          npx --no-install wrangler deploy --config worker/wrangler.staging.toml
+          npx --no-install wrangler deployments list --config worker/wrangler.staging.toml

@@ -31,7 +31,9 @@ export interface Env {
     COORDINATOR_SECRET: string;
 }
 
-const API_PATH = /\/premium\/api\/(?:premium\/)?([a-zA-Z]+)/;
+const PREMIUM_PATH = '/premium';
+const API_PREFIX = `${PREMIUM_PATH}/api`;
+const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z]+)$/;
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -77,12 +79,16 @@ export default {
             }
         }
 
-        // Everything else: static SPA through the assets binding.
-        const assetRequest = new Request(
-            path === '/premium' || path === '/premium/' ? 'https://assets/premium' : request.url,
-            request
-        );
-        return env.ASSETS.fetch(assetRequest);
+        if (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`)) {
+            return jsonResponse({ error: 'Unknown premium API path' }, 404);
+        }
+
+        // Rsbuild emits files at the root of dist, with URLs prefixed by /premium.
+        if (path === PREMIUM_PATH || path.startsWith(`${PREMIUM_PATH}/`)) {
+            url.pathname = url.pathname.slice(PREMIUM_PATH.length) || '/';
+            return env.ASSETS.fetch(new Request(url, request));
+        }
+        return env.ASSETS.fetch(request);
     },
 
     // Low-frequency supervisory sweep: find active range sessions in Supabase

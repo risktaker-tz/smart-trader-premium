@@ -1,197 +1,21 @@
 /**
- * RangeCoordinator — one Durable Object per Range Trader session (MASTER
- * BRIEF §5, §12). SQLite-backed storage persists sessions/layers/events/
- * intents/contracts/settlements/journal; ONE alarm is armed at a time for
- * the earliest pending durable event. Alarms are at-least-once and may be
- * delayed — every handler is idempotent and re-checks freshness through the
- * same pure engine (src/lib/range-trader) used on the Vercel path.
- *
- * The DO holds no long-lived outbound sockets: the broker adapter opens a
- * short-lived WebSocket per operation batch, matching the Proven pattern and
- * protecting DO duration quotas.
+ * RangeCoordinator keeps the wake-up alarm for one Range Trader session.
+ * Session and execution state remain in the shared Supabase RangeStore.
  */
-import { RangeStore, makeId } from '../../src/lib/range-trader/store';
+import { createClient } from '@supabase/supabase-js';
+import { SupabaseRangeStore } from '../../api/_premium_handlers/_range_store.js';
+import type { RangeStore } from '../../src/lib/range-trader/store';
 import type { Broker } from '../../src/lib/range-trader/broker';
-import {
-    AccountSnapshot,
-    ContractStatus,
-    EntitlementSnapshot,
-    RangeContract,
-    RangeEvent,
-    RangeEventKind,
-    RangeEventStatus,
-    RangeIncident,
-    RangeJournalEntry,
-    RangeLayer,
-    RangeSession,
-    RangeSettlement,
-    RangeTradeIntent,
-} from '../../src/lib/range-trader/types';
-import { processDueEvents, EngineDeps } from '../../src/lib/range-trader/engine';
-import { toUtcIso } from '../../src/lib/range-trader/clock';
+import type { ContractStatus } from '../../src/lib/range-trader/types';
+import { processDueEvents, type EngineDeps } from '../../src/lib/range-trader/engine';
 
 const CLOCK = { nowMs: () => Date.now() };
-
-/* ------------------------------------------------------------------ */
-/* Storage-backed RangeStore                                           */
-/* ------------------------------------------------------------------ */
-class DoRangeStore implements RangeStore {
-    constructor(private readonly storage: DurableObjectStorage) {}
-
-    private async col<T>(name: string): Promise<Map<string, T>> {
-        const map = (await this.storage.get(name)) as Map<string, T> | undefined;
-        return map ?? new Map<string, T>();
-    }
-    private async putCol(name: string, map: Map<unknown, unknown>): Promise<void> {
-        await this.storage.put(name, map);
-    }
-
-    async loadSession(id: string): Promise<RangeSession | null> {
-        const col = await this.col<RangeSession>('sessions');
-        return col.get(id) ?? null;
-    }
-    async saveSession(s: RangeSession): Promise<void> {
-        const col = await this.col<RangeSession>('sessions');
-        col.set(s.id, { ...s, updated_at: toUtcIso(Date.now()) });
-        await this.putCol('sessions', col);
-    }
-    async listLayers(sessionId: string): Promise<RangeLayer[]> {
-        const col = await this.col<RangeLayer>('layers');
-        return [...col.values()].filter((l) => l.session_id === sessionId).sort((a, b) => a.seq - b.seq);
-    }
-    async saveLayer(l: RangeLayer): Promise<void> {
-        const col = await this.col<RangeLayer>('layers');
-        col.set(l.id, { ...l, updated_at: toUtcIso(Date.now()) });
-        await this.putCol('layers', col);
-    }
-    async listPendingEvents(sessionId?: string | null): Promise<RangeEvent[]> {
-        const col = await this.col<RangeEvent>('events');
-        return [...col.values()]
-            .filter((e) => e.status === 'pending' && (sessionId == null || e.session_id === sessionId))
-            .sort((a, b) => Date.parse(a.due_utc) - Date.parse(b.due_utc));
-    }
-    async putEvent(e: RangeEvent): Promise<void> {
-        const col = await this.col<RangeEvent>('events');
-        const dup = [...col.values()].find((x) => x.dedupe_key === e.dedupe_key && x.status === 'pending');
-        if (!dup) col.set(e.id, { ...e });
-        await this.putCol('events', col);
-    }
-    async markEvent(id: string, status: RangeEventStatus, attemptDelta = 0): Promise<void> {
-        const col = await this.col<RangeEvent>('events');
-        const e = col.get(id);
-        if (e) {
-            e.status = status;
-            e.attempt += attemptDelta;
-            col.set(id, e);
-            await this.putCol('events', col);
-        }
-    }
-    async cancelEvents(filter: { session_id: string; layer_id?: string | null; kinds?: RangeEventKind[] }): Promise<number> {
-        const col = await this.col<RangeEvent>('events');
-        let n = 0;
-        for (const [id, e] of col) {
-            if (e.status !== 'pending' || e.session_id !== filter.session_id) continue;
-            if (filter.layer_id != null && e.layer_id !== filter.layer_id) continue;
-            if (filter.kinds && !filter.kinds.includes(e.kind)) continue;
-            e.status = 'cancelled';
-            col.set(id, e);
-            n += 1;
-        }
-        if (n) await this.putCol('events', col);
-        return n;
-    }
-    async findIntent(boundaryId: string, attemptSlot = 0): Promise<RangeTradeIntent | null> {
-        const col = await this.col<RangeTradeIntent>('intents');
-        return [...col.values()].find((i) => i.boundary_id === boundaryId && i.attempt_slot === attemptSlot) ?? null;
-    }
-    async putIntent(i: RangeTradeIntent): Promise<void> {
-        const col = await this.col<RangeTradeIntent>('intents');
-        const dup = [...col.values()].find((x) => x.boundary_id === i.boundary_id && x.attempt_slot === i.attempt_slot);
-        if (dup) throw new Error('unique constraint violation: intent already persisted for this boundary');
-        col.set(i.id, { ...i });
-        await this.putCol('intents', col);
-    }
-    async saveIntent(i: RangeTradeIntent): Promise<void> {
-        const col = await this.col<RangeTradeIntent>('intents');
-        col.set(i.id, { ...i, updated_at: toUtcIso(Date.now()) });
-        await this.putCol('intents', col);
-    }
-    async listStuckIntents(olderThanUtc: string): Promise<RangeTradeIntent[]> {
-        const col = await this.col<RangeTradeIntent>('intents');
-        const t = Date.parse(olderThanUtc);
-        return [...col.values()].filter((i) => Date.parse(i.created_at) < t && ['persisted', 'outcome_unknown', 'submitted'].includes(i.status));
-    }
-    async saveContract(c: RangeContract): Promise<void> {
-        const col = await this.col<RangeContract>('contracts');
-        col.set(c.id, { ...c, updated_at: toUtcIso(Date.now()) });
-        await this.putCol('contracts', col);
-    }
-    async loadContractByBrokerId(brokerContractId: string, loginid: string): Promise<RangeContract | null> {
-        const col = await this.col<RangeContract>('contracts');
-        return [...col.values()].find((c) => c.broker_contract_id === brokerContractId && c.loginid === loginid) ?? null;
-    }
-    async listOpenContracts(sessionId?: string): Promise<RangeContract[]> {
-        const col = await this.col<RangeContract>('contracts');
-        return [...col.values()].filter((c) => c.status === 'open' && (sessionId == null || c.session_id === sessionId));
-    }
-    async saveSettlement(s: RangeSettlement): Promise<void> {
-        const col = await this.col<RangeSettlement>('settlements');
-        const dup = [...col.values()].find((x) => x.broker_contract_id === s.broker_contract_id && x.loginid === s.loginid);
-        if (dup) throw new Error('unique constraint violation: settlement already recorded');
-        col.set(s.id, { ...s });
-        await this.putCol('settlements', col);
-    }
-    async hasSettlement(brokerContractId: string, loginid: string): Promise<boolean> {
-        const col = await this.col<RangeSettlement>('settlements');
-        return [...col.values()].some((x) => x.broker_contract_id === brokerContractId && x.loginid === loginid);
-    }
-    async putJournal(e: RangeJournalEntry): Promise<void> {
-        const col = await this.col<RangeJournalEntry>('journal');
-        col.set(e.id, { ...e });
-        await this.putCol('journal', col);
-        // Ledger of record is Supabase (survives DO eviction; SQL queryable).
-        void e;
-    }
-    async putIncident(i: RangeIncident): Promise<void> {
-        const col = await this.col<RangeIncident>('incidents');
-        col.set(i.id, { ...i });
-        await this.putCol('incidents', col);
-    }
-    async putCommandAudit(_sessionId: string, _actor: string, _command: string, _payload: Record<string, unknown> | null): Promise<void> {
-        // Audit of record lives in Supabase (range_command_audit / admin_audit_events).
-    }
-    async getEntitlement(_userId: string): Promise<EntitlementSnapshot> {
-        // The DO is bound to one session; entitlement was verified at session
-        // start and re-verified by the sweep via Supabase. Conservative default.
-        return {
-            subscription_active: true,
-            trading_enabled: true,
-            global_new_buys_enabled: true,
-            autonomous_enabled: true,
-            min_autonomous_seconds: 900,
-            permission_epoch: 1,
-            deriv_token_valid: true,
-        };
-    }
-    async getAccount(loginid: string): Promise<AccountSnapshot> {
-        const contracts = await this.listOpenContracts();
-        const open = contracts.filter((c) => c.loginid === loginid);
-        return {
-            loginid,
-            is_virtual: loginid.startsWith('VR'),
-            currency: 'USD',
-            balance: 0,
-            open_exposure: open.reduce((s, c) => s + c.stake, 0),
-            open_contract_count: open.length,
-            today_realized_pl: 0,
-        };
-    }
-}
+const SESSION_ID_KEY = 'range-session-id';
 
 /* ------------------------------------------------------------------ */
 /* Broker over global WebSocket (Workers-native)                       */
 /* ------------------------------------------------------------------ */
-class WorkerDerivBroker implements Broker {
+export class WorkerDerivBroker implements Broker {
     constructor(
         private readonly creds: { token: string; loginid: string },
         private readonly env: { DERIV_REST_BASE_URL: string; APP_ID: string }
@@ -322,20 +146,25 @@ class WorkerDerivBroker implements Broker {
     }
 }
 
-/* ------------------------------------------------------------------ */
-/* The DO                                                              */
-/* ------------------------------------------------------------------ */
 export class RangeCoordinator {
+    private running: Promise<{ processed: number; nextAlarmIso: string | null }> | undefined;
+
     constructor(
         private readonly state: DurableObjectState,
         private readonly env: Record<string, string>
     ) {}
 
-    private async buildDeps(sessionId: string): Promise<EngineDeps | null> {
-        const store = new DoRangeStore(this.state.storage);
+    private createStore(): RangeStore {
+        const supabase = createClient(this.env.SUPABASE_URL, this.env.SUPABASE_SERVICE_ROLE_KEY, {
+            auth: { autoRefreshToken: false, persistSession: false },
+        });
+        return new SupabaseRangeStore(supabase) as RangeStore;
+    }
+
+    private async buildDeps(store: RangeStore, sessionId: string): Promise<EngineDeps | null> {
         const session = await store.loadSession(sessionId);
-        if (!session) return null;
-        // Fetch + decrypt the member's Deriv connection server-side.
+        if (!session || session.account_kind !== 'practice') return null;
+
         const cfg = {
             SUPABASE_URL: this.env.SUPABASE_URL,
             SUPABASE_SERVICE_ROLE_KEY: this.env.SUPABASE_SERVICE_ROLE_KEY,
@@ -343,18 +172,39 @@ export class RangeCoordinator {
             DERIV_REST_BASE_URL: this.env.DERIV_REST_BASE_URL || 'https://api.derivws.com',
             APP_ID: this.env.APP_ID || '1089',
         };
-        const connRes = await fetch(
-            `${cfg.SUPABASE_URL}/rest/v1/deriv_connections?select=id,loginid,encrypted_token,token_iv,token_tag,is_virtual,currency,status&id=eq.${session.deriv_connection_id}`,
-            { headers: { apikey: cfg.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${cfg.SUPABASE_SERVICE_ROLE_KEY}` } }
-        );
-        const connRow = ((await connRes.json()) as Array<Record<string, string>>)[0];
-        if (!connRow || connRow.status !== 'active') return null;
+        const query = new URLSearchParams({
+            select: 'loginid,encrypted_token,token_iv,token_tag,is_virtual,status',
+            id: `eq.${session.deriv_connection_id}`,
+            user_id: `eq.${session.user_id}`,
+            limit: '1',
+        });
+        const connRes = await fetch(`${cfg.SUPABASE_URL}/rest/v1/deriv_connections?${query}`, {
+            headers: { apikey: cfg.SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${cfg.SUPABASE_SERVICE_ROLE_KEY}` },
+        });
+        if (!connRes.ok) throw new Error('Range broker connection lookup unavailable');
+        const [connection] = (await connRes.json()) as Array<{
+            loginid: string;
+            encrypted_token: string;
+            token_iv: string;
+            token_tag: string;
+            is_virtual: boolean;
+            status: string;
+        }>;
+        if (connection?.status !== 'active' || connection.is_virtual !== true || connection.loginid !== session.loginid) {
+            return null;
+        }
+
         const { decryptToken } = await import('./crypto');
-        const token = decryptToken(connRow.encrypted_token, connRow.token_iv, connRow.token_tag, cfg.PREMIUM_ENCRYPTION_KEY);
-        const broker = new WorkerDerivBroker({ token, loginid: connRow.loginid }, cfg);
+        const token = decryptToken(
+            connection.encrypted_token,
+            connection.token_iv,
+            connection.token_tag,
+            cfg.PREMIUM_ENCRYPTION_KEY || this.env.COPY_TRADING_ENCRYPTION_KEY,
+            cfg.SUPABASE_SERVICE_ROLE_KEY
+        );
         return {
             store,
-            broker,
+            broker: new WorkerDerivBroker({ token, loginid: connection.loginid }, cfg),
             clock: CLOCK,
             onBoundaryToleranceMs: Number(this.env.RANGE_BOUNDARY_TOLERANCE_MS || 2000),
             executionLatencyMs: Number(this.env.RANGE_EXECUTION_LATENCY_MS || 700),
@@ -363,51 +213,51 @@ export class RangeCoordinator {
         };
     }
 
-    private async armEarliest(): Promise<void> {
-        const store = new DoRangeStore(this.state.storage);
-        const pending = await store.listPendingEvents();
-        if (!pending.length) {
+    private async process(sessionId: string): Promise<{ processed: number; nextAlarmIso: string | null }> {
+        const store = this.createStore();
+        const deps = await this.buildDeps(store, sessionId);
+        if (!deps) {
             await this.state.storage.deleteAlarm();
-            return;
+            return { processed: 0, nextAlarmIso: null };
         }
-        const earliest = Math.min(...pending.map((e) => Date.parse(e.due_utc)));
-        await this.state.storage.setAlarm(Math.max(earliest, Date.now()));
-    }
 
-    /** Manual/swept wake-up: process due events, then re-arm the alarm. */
-    async run(sessionId: string): Promise<{ processed: number; nextAlarmIso: string | null }> {
-        const deps = await this.buildDeps(sessionId);
-        if (!deps) return { processed: 0, nextAlarmIso: null };
         const results = await processDueEvents(deps, sessionId);
-        await this.armEarliest();
-        const pending = await deps.store.listPendingEvents(sessionId);
-        const next = pending.length ? pending[0].due_utc : null;
-        return { processed: results.length, nextAlarmIso: next };
+        const [next] = await store.listPendingEvents(sessionId);
+        if (!next) {
+            await this.state.storage.deleteAlarm();
+        } else {
+            await this.state.storage.put(SESSION_ID_KEY, sessionId);
+            await this.state.storage.setAlarm(Math.max(Date.parse(next.due_utc), Date.now()));
+        }
+        return { processed: results.length, nextAlarmIso: next?.due_utc ?? null };
     }
 
-    /** Alarm handler — at-least-once; idempotent through the engine. */
+    private wake(sessionId: string): Promise<{ processed: number; nextAlarmIso: string | null }> {
+        this.running ??= this.process(sessionId).finally(() => {
+            this.running = undefined;
+        });
+        return this.running;
+    }
+
     async alarm(): Promise<void> {
-        const sessionsCol = (await this.state.storage.get('sessions')) as Map<string, RangeSession> | undefined;
-        if (!sessionsCol) return;
-        for (const id of sessionsCol.keys()) {
-            await this.run(id).catch(() => {});
-        }
+        const sessionId = await this.state.storage.get<string>(SESSION_ID_KEY);
+        if (sessionId) await this.wake(sessionId);
     }
 
     async fetch(request: Request): Promise<Response> {
-        const url = new URL(request.url);
-        const sessionId = url.pathname.split('/').pop() || '';
-        if (request.method === 'POST' && sessionId) {
-            const result = await this.run(sessionId).catch((e: Error) => ({ error: e.message, processed: 0, nextAlarmIso: null }));
-            return new Response(JSON.stringify(result), { headers: { 'Content-Type': 'application/json' } });
+        const match = /^\/range\/([0-9a-f-]{36})(\/arm)?$/i.exec(new URL(request.url).pathname);
+        if (request.method !== 'POST' || !match) {
+            return Response.json({ error: 'Unknown coordinator route' }, { status: 404 });
         }
-        if (request.method === 'POST' && url.pathname.endsWith('/arm')) {
-            await this.armEarliest();
-            return new Response(JSON.stringify({ armed: true }), { headers: { 'Content-Type': 'application/json' } });
+        const sessionId = match[1];
+        if (match[2]) {
+            const store = this.createStore();
+            const [next] = await store.listPendingEvents(sessionId);
+            if (!next) return Response.json({ error: 'No scheduled events' }, { status: 409 });
+            await this.state.storage.put(SESSION_ID_KEY, sessionId);
+            await this.state.storage.setAlarm(Math.max(Date.parse(next.due_utc), Date.now()));
+            return Response.json({ armed: true });
         }
-        return new Response(JSON.stringify({ error: 'Unknown DO route' }), { status: 404 });
+        return Response.json(await this.wake(sessionId));
     }
 }
-
-// keep makeId referenced for journal ids created by the engine
-void makeId;
