@@ -350,7 +350,13 @@ export class RangeCoordinator {
         const connRow = ((await connRes.json()) as Array<Record<string, string>>)[0];
         if (!connRow || connRow.status !== 'active') return null;
         const { decryptToken } = await import('./crypto');
-        const token = decryptToken(connRow.encrypted_token, connRow.token_iv, connRow.token_tag, cfg.PREMIUM_ENCRYPTION_KEY);
+        const token = decryptToken(
+            connRow.encrypted_token,
+            connRow.token_iv,
+            connRow.token_tag,
+            cfg.PREMIUM_ENCRYPTION_KEY || this.env.COPY_TRADING_ENCRYPTION_KEY,
+            cfg.SUPABASE_SERVICE_ROLE_KEY
+        );
         const broker = new WorkerDerivBroker({ token, loginid: connRow.loginid }, cfg);
         return {
             store,

@@ -52,6 +52,27 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Verify Premium connection encryption compatibility
+        run: |
+          SUPABASE_SERVICE_ROLE_KEY=local-test-supabase-key node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { createRequire } from 'node:module';
+          import { decryptToken } from './worker/src/crypto.ts';
+
+          const { encryptSecret } = createRequire(import.meta.url)('./api/_premium_handlers/_prem.js');
+          const sample = 'synthetic-demo-credential';
+          const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+          for (const key of ['01'.repeat(32), Buffer.alloc(32, 2).toString('base64'), 'invalid-format', '']) {
+              process.env.PREMIUM_ENCRYPTION_KEY = key;
+              const { encrypted, iv, tag } = encryptSecret(sample);
+              assert.equal(decryptToken(encrypted, iv, tag, key, serviceKey), sample);
+              const alteredTag = Buffer.from(tag, 'base64');
+              alteredTag[0] ^= 1;
+              assert.throws(() => decryptToken(encrypted, iv, alteredTag.toString('base64'), key, serviceKey));
+          }
+          assert.throws(() => decryptToken('', '', '', undefined, undefined), /not configured/);
+          console.log('Connection encryption compatibility checks passed.');
+          JS
       - name: Use the Worker’s native SPA fallback
         run: rm -f dist/_redirects
       - name: Bundle the staging Worker
