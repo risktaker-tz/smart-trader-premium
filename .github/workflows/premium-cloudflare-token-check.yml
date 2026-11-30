@@ -155,29 +155,6 @@ jobs:
                               if kind == 'TXT' else item.get('content') for item in candidates}
                   parity[(name, kind)] = bool(public) and public == imported
                   print(f'Exact {kind} parity for {name}: {parity[(name, kind)]}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
-          from shutil import which
-          from subprocess import run
-          from time import sleep
-
-          if which('dig'):
-              for ns in ('algin.ns.cloudflare.com', 'jo.ns.cloudflare.com'):
-                  answer = run(['dig', '@' + ns, domain, 'SOA', '+norecurse', '+noall',
-                                '+answer', '+comments', '+time=4', '+tries=1'],
-                               capture_output=True, text=True, timeout=10)
-                  authoritative = any(line.strip().startswith(domain + '.') and '\tSOA\t' in line
-                                      for line in answer.stdout.splitlines())
-                  print(f'Assigned server {ns}: authoritative SOA={authoritative}', flush=True)
-
-          for attempt in range(7):
-              observed = probe('Activation monitor', '/zones?name=' + domain)
-              if not isinstance(observed, list) or len(observed) != 1:
-                  break
-              state = observed[0].get('status')
-              print(f'Activation monitor status {attempt + 1}: {state}', flush=True)
-              if state != 'pending' or attempt == 6:
-                  break
-              sleep(20)
-
           def site_check(item):
               label, host, path = item
               url = 'https://' + host + path
@@ -240,4 +217,43 @@ jobs:
           zone_recheck = probe('Follow-up Cloudflare zone status', '/zones?name=' + domain)
           if isinstance(zone_recheck, list) and zone_recheck:
               print('Follow-up zone state: ' + str(zone_recheck[0].get('status')), flush=True)
+          if isinstance(zones, list) and zones:
+              z = zones[0].get('id', '')
+              if re.fullmatch(r'[0-9a-fA-F]{32}', z):
+                  certificate_packs = probe('Cloudflare edge certificate inventory', '/zones/' + z + '/ssl/certificate_packs')
+                  if isinstance(certificate_packs, list):
+                      print('Cloudflare certificate states: ' + ', '.join(sorted({str(c.get('status')) for c in certificate_packs})), flush=True)
+                  probe('Cloudflare Universal SSL settings', '/zones/' + z + '/ssl/universal/settings')
+
+          def curl_diagnose(item):
+              label, host, path, ip = item
+              args = ['curl', '--silent', '--show-error', '--connect-timeout', '5', '--max-time', '12',
+                      '--output', '/dev/null', '--write-out',
+                      '%{http_code} remote=%{remote_ip} tls=%{ssl_verify_result}']
+              if ip:
+                  args.extend(['--resolve', f'{host}:443:{ip}'])
+              args.append(f'https://{host}{path}')
+              try:
+                  result = run(args, capture_output=True, text=True, timeout=14)
+              except (OSError, TimeoutError):
+                  return label + ': curl observation unavailable'
+              error = result.stderr.strip().replace('\n', ' ')[:260]
+              return f'{label}: curl exit={result.returncode}; {result.stdout}; {error}'
+
+          direct = [
+              ('Public main HTTPS diagnostics', domain, '/', ''),
+              ('Public www HTTPS diagnostics', 'www.' + domain, '/', ''),
+              ('Public Premium HTTPS diagnostics', domain, '/premium/healthz', ''),
+              ('Direct Vercel main origin health', domain, '/', '216.198.79.1'),
+          ]
+          if which('dig'):
+              edge = run(['dig', '@algin.ns.cloudflare.com', domain, 'A', '+short', '+time=4', '+tries=1'],
+                         capture_output=True, text=True, timeout=9)
+              ip = next((line for line in edge.stdout.splitlines()
+                         if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){3}', line)), '')
+              if ip:
+                  direct.append(('Direct Cloudflare edge TLS', domain, '/premium/healthz', ip))
+          with ThreadPoolExecutor(max_workers=5) as pool:
+              for line in pool.map(curl_diagnose, direct):
+                  print(line, flush=True)
           PY
