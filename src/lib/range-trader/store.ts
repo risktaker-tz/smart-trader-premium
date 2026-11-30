@@ -71,4 +71,10 @@ export interface RangeStore {
 }
 
 /** Monotonic id helper — deterministic-friendly (injectable in tests). */
-export const makeId = (): string => globalThis.crypto.randomUUID();
+export const makeId = (): string => {
+    // Guarded like api/_range_core/store.js: runtimes without WebCrypto
+    // (older jsdom test envs) fall back instead of crashing the session.
+    const g = globalThis as { crypto?: { randomUUID?: () => string } };
+    if (typeof g.crypto?.randomUUID === 'function') return g.crypto.randomUUID();
+    return `rng_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+};

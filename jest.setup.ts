@@ -1,6 +1,28 @@
 import '@testing-library/jest-dom/jest-globals';
 import '@testing-library/jest-dom';
 
+// jsdom's crypto is a partial WebCrypto: randomUUID/getRandomValues/subtle are
+// missing on some versions, which crashed engine tests that mint session ids
+// (makeId). Node's webcrypto always provides them — backfill only the gaps so
+// real implementations are never overridden.
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const nodeWebcrypto = require('node:crypto').webcrypto as Crypto;
+{
+    const g = globalThis as { crypto?: Crypto };
+    if (!g.crypto) {
+        g.crypto = nodeWebcrypto;
+    } else {
+        for (const method of ['randomUUID', 'getRandomValues', 'subtle'] as const) {
+            const existing = g.crypto[method] as unknown;
+            const provided = nodeWebcrypto[method] as unknown;
+            if (typeof existing !== 'function' && typeof provided === 'function') {
+                (g.crypto as Record<string, unknown>)[method] =
+                    typeof provided === 'function' ? (provided as (...a: unknown[]) => unknown).bind(nodeWebcrypto) : provided;
+            }
+        }
+    }
+}
+
 let originalLocalStorage: Storage;
 const localStorageMock: Storage = {
     clear() {
