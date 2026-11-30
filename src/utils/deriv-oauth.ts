@@ -154,6 +154,10 @@ export const generateDerivOAuthUrl = async (requestedScopes = 'trade') => {
         throw new Error('Secure Deriv OAuth is not available in this browser context.');
     }
 
+    if (window.location.pathname === HOME_PATH && window.location.hash === '#range_trader') {
+        setStoredOauthReturnPath(window.location.pathname + window.location.search + window.location.hash);
+    }
+
     const code_verifier = randomBase64Url(64);
     const code_challenge = await createCodeChallenge(code_verifier);
     const state = randomBase64Url(24);

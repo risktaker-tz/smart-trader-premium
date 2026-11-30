@@ -21,7 +21,8 @@ type TMode = 'signup' | 'signin' | 'request_reset' | 'reset';
  * Deriv authorization is deliberately NOT offered before membership approval.
  */
 const MarketingApply = () => {
-    const [mode, setMode] = useState<TMode>('signup');
+    const returnToRange = new URLSearchParams(window.location.search).get('next') === 'range_trader';
+    const [mode, setMode] = useState<TMode>(returnToRange ? 'signin' : 'signup');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [confirmPassword, setConfirmPassword] = useState('');
@@ -405,7 +406,9 @@ const MarketingApply = () => {
                             asked to authorize your Deriv account if it is not linked yet.
                         </div>
                         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                            <a className='mkt-btn mkt-btn--primary' href={`${BASE}/home`}>Open trading workspace</a>
+                            <a className='mkt-btn mkt-btn--primary' href={`${BASE}/home${returnToRange ? '#range_trader' : ''}`}>
+                                {returnToRange ? 'Open Range Trader' : 'Open trading workspace'}
+                            </a>
                             <a className='mkt-btn mkt-btn--ghost' href={`${BASE}/contact`}>Contact administrator</a>
                             <button className='mkt-btn mkt-btn--ghost' onClick={() => signOutPremium().then(refresh)} disabled={busy}>
                                 Sign out
