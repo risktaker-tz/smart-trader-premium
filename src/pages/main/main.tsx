@@ -133,6 +133,7 @@ const AppWrapper = observer(() => {
     const is_home_focused = active_tab === HOME;
     const is_dashboard_focused = active_tab === DASHBOARD;
     const is_payments_focused = active_tab === DBOT_TABS.PAYMENTS;
+    const is_range_trader_focused = active_tab === DBOT_TABS.RANGE_TRADER;
 
     // ── Trading Lab keep-alive mount (MASTER INTEGRATION §6.6 — global
     // session ownership) ──
@@ -721,7 +722,7 @@ const AppWrapper = observer(() => {
                 </div>
             </div>
             <DesktopWrapper>
-                {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && (
+                {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && !is_range_trader_focused && (
                     <div className='main__run-strategy-wrapper'>
                         {is_drawer_open && <RunStrategy />}
                         <RunPanel />
@@ -735,7 +736,8 @@ const AppWrapper = observer(() => {
                     !is_smart_trader_focused &&
                     !is_home_focused &&
                     !is_dashboard_focused &&
-                    !is_payments_focused && <RunPanel />}
+                    !is_payments_focused &&
+                    !is_range_trader_focused && <RunPanel />}
             </MobileWrapper>
             <Dialog
                 cancel_button_text={cancel_button_text || localize('Cancel')}

@@ -21,6 +21,7 @@ import { premiumRequest } from '@/utils/premium/api';
 import { generateDerivOAuthUrl, isDerivOAuthExpired, setStoredOauthReturnPath } from '@/utils/deriv-oauth';
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
+import RangeActivityDrawer from './range-activity-drawer';
 import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, TERMINAL_SESSION_STATUSES, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
@@ -257,6 +258,7 @@ const RangeTraderPage = () => {
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
     const [reconnectRequired, setReconnectRequired] = useState(false);
+    const [drawerOpen, setDrawerOpen] = useState(false);
     useEffect(() => setReconnectRequired(false), [selectedLoginId]);
 
     const accountSessions = sessions.filter(({ session }) => session.loginid === selectedLoginId &&
@@ -438,6 +440,8 @@ const RangeTraderPage = () => {
 
     const startSession = async () => {
         if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || !(await guard())) return;
+        setDrawerOpen(true);
+        setMessage(null);
         try {
             if (connection?.auth_method !== 'api_token' && isDerivOAuthExpired()) {
                 setReconnectRequired(true);
@@ -478,12 +482,16 @@ const RangeTraderPage = () => {
                 },
             });
             let res = await start(id);
-            if (connectionId && connection?.auth_method !== 'api_token' && res.data?.code === 'DERIV_REAUTH_REQUIRED') {
+            const canRefresh = res.data?.code === 'DERIV_REAUTH_REQUIRED' ||
+                res.data?.code === 'DERIV_CONNECTION_RELINK_REQUIRED';
+            if (connectionId && connection?.auth_method !== 'api_token' && canRefresh) {
                 const relinked = await linkSelectedAccount();
                 if (!relinked || client.loginid !== selectedLoginId) return;
                 res = await start(relinked);
             }
-            if (res.data?.code === 'DERIV_REAUTH_REQUIRED') setReconnectRequired(true);
+            if (res.data?.code === 'DERIV_REAUTH_REQUIRED' || res.data?.code === 'DERIV_CONNECTION_RELINK_REQUIRED') {
+                setReconnectRequired(true);
+            }
             if (res.ok && res.data?.session) {
                 setReconnectRequired(false);
                 setActiveSessionId(res.data.session.id);
@@ -617,6 +625,17 @@ const RangeTraderPage = () => {
     /* ================================================================== */
     return (
         <div className='range-trader'>
+            {drawerOpen && (
+                <RangeActivityDrawer
+                    key={active?.session.id ?? selectedLoginId}
+                    session={active?.session ?? null}
+                    journal={active ? journal.filter(entry => entry.session_id === active.session.id) : []}
+                    busy={busy}
+                    notice={message}
+                    onClose={() => setDrawerOpen(false)}
+                    onReconnect={reconnectRequired ? reconnectDeriv : undefined}
+                />
+            )}
             <div className='range-trader__topbar'>
                 <div>
                     <h2 className='range-trader__title'>{localize('Premium Range Trader')}</h2>
@@ -625,6 +644,10 @@ const RangeTraderPage = () => {
                     </p>
                 </div>
                 <div className='range-trader__topchips'>
+                    <button type='button' className='range-btn range-btn--ghost' aria-haspopup='dialog'
+                        onClick={() => setDrawerOpen(true)}>
+                        <ListChecks size={16} /> {localize('Open activity drawer')}
+                    </button>
                     {active ? <Chip tone={active.session.status === 'stopped' || active.session.status === 'completed' ? 'settled' : 'trading-on'}>{active.session.status.replace(/_/g, ' ')}</Chip> : null}
                 </div>
             </div>

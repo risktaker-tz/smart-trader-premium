@@ -176,11 +176,27 @@ module.exports = async (req, res) => {
                 return sendJson(res, 200, { ...catalog, server_time: new Date().toISOString() });
             }
 
+            if (op === 'transactions') {
+                const { allowed } = consumeRateLimit(req, 'premium:range:activity', 60, 60000);
+                if (!allowed) return sendJson(res, 429, { error: 'Too many requests' });
+                const sessionId = url.searchParams.get('session_id');
+                if (!sessionId) return sendJson(res, 400, { error: 'Choose a Range Trader session' });
+                const { data, error } = await supabase.from('range_contracts')
+                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,range_sessions!inner()')
+                    .eq('range_sessions.user_id', user.id)
+                    .eq('session_id', sessionId)
+                    .order('created_at', { ascending: false })
+                    .limit(100);
+                if (error) throw error;
+                return sendJson(res, 200, { transactions: data || [] });
+            }
+
             if (op === 'journal') {
                 const sessionId = url.searchParams.get('session_id');
                 let q = supabase
                     .from('range_journal_entries')
-                    .select('*')
+                    .select('*,range_sessions!inner()')
+                    .eq('range_sessions.user_id', user.id)
                     .order('at_utc', { ascending: false })
                     .limit(200);
                 if (sessionId) q = q.eq('session_id', sessionId);
@@ -379,7 +395,15 @@ module.exports = async (req, res) => {
 
         return sendJson(res, 400, { error: 'Unknown range op' });
     } catch (error) {
+        if (error?.code === 'BROKER_CREDENTIAL_UNREADABLE') {
+            console.warn('Range Trader broker connection failed', { stage: 'stored_credential' });
+            return sendJson(res, 409, {
+                code: 'DERIV_CONNECTION_RELINK_REQUIRED',
+                error: 'Refresh the saved Deriv connection to start server-side trading.',
+            });
+        }
         if (error?.statusCode === 401 || /^(AuthorizationRequired|InvalidToken|InvalidAuthorization|PermissionDenied)$/i.test(error?.derivCode || '')) {
+            console.warn('Range Trader broker connection failed', { stage: error?.brokerStage || 'broker_authorization' });
             return sendJson(res, 401, { code: 'DERIV_REAUTH_REQUIRED', error: 'Reconnect your Deriv account and try again.' });
         }
         if (error?.brokerRateLimited) {

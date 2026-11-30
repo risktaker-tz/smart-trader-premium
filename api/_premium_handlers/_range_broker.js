@@ -60,6 +60,12 @@ class DerivBroker {
         return this.withSocket(async (socket) => {
             const response = await deriv.sendDeriv(socket, { balance: 1 });
             const account = response.balance;
+            if (account?.loginid && account.loginid !== this.creds.loginid) {
+                throw Object.assign(new Error('Deriv returned a different trading account from the selected one.'), {
+                    statusCode: 401,
+                    brokerStage: 'account_binding',
+                });
+            }
             if (account?.balance == null || !Number.isFinite(Number(account.balance))) {
                 throw new Error('Deriv did not return the account balance');
             }

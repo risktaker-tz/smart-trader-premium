@@ -92,6 +92,7 @@ const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
         const upstreamError = Array.isArray(payload?.errors) ? payload.errors[0] : payload?.error;
         const error = new Error(upstreamError?.message || 'Deriv WebSocket authorization failed.');
         error.code = upstreamError?.code || 'WebSocketOtpFailed';
+        error.brokerStage = 'deriv_otp';
         error.brokerRateLimited = response.status === 429;
         error.statusCode = response.status === 401 || response.status === 403 ? 401
             : response.status === 429 ? 429 : 502;

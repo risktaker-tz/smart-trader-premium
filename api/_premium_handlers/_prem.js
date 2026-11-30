@@ -139,9 +139,15 @@ const encryptSecret = plaintext => {
 const decryptSecret = (encrypted, iv, tag) => {
     const key = getEncryptionKey();
     if (!key) throw new Error('Encryption not configured');
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
-    decipher.setAuthTag(Buffer.from(tag, 'base64'));
-    return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64')), decipher.final()]).toString('utf8');
+    try {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
+        decipher.setAuthTag(Buffer.from(tag, 'base64'));
+        return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64')), decipher.final()]).toString('utf8');
+    } catch {
+        throw Object.assign(new Error('The saved broker connection could not be read.'), {
+            code: 'BROKER_CREDENTIAL_UNREADABLE',
+        });
+    }
 };
 
 const isDerivLoginid = value => /^[A-Za-z0-9]{6,20}$/.test(String(value || ''));
