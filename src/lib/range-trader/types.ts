@@ -81,8 +81,11 @@ export type SellScope = 'one' | 'selected' | 'all_eligible';
 
 export type SellOutcomeState = 'sold' | 'rejected' | 'not_sellable' | 'unknown' | 'failed';
 
+export const MIN_AUTONOMOUS_DURATION_SECONDS = 5 * 60;
+
 /** Grid presets — timeframe grid (entry schedule), not necessarily contract duration. */
 export const GRID_PRESETS_SECONDS = [
+    MIN_AUTONOMOUS_DURATION_SECONDS, // 5M
     15 * 60, // 15M
     30 * 60, // 30M
     45 * 60, // 45M
@@ -142,7 +145,7 @@ export interface RangeStrategyConfig {
     stop_loss: number | null;
     /** Absolute UTC deadline after which the session must stop trading. */
     trading_deadline_utc: string | null;
-    /** Below-15-minute durations are supervised-mode only (except the one-time bridge). */
+    /** Legacy field name for supervised durations below the current autonomous minimum. */
     allow_sub_15m_supervised: boolean;
 }
 

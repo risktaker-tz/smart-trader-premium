@@ -3,12 +3,25 @@
  * (MASTER BRIEF §4, §9 scenarios 4, 5, 6, 8).
  */
 import { FakeClock, boundaryAfterMs, boundaryId, decomposeRemaining, fromUtcIso, gridLabel, isBoundaryDue, nextBoundaryMs, toUtcIso } from '../clock';
-import { BrokerDurationCaps, planBridge } from '../force-sync';
+import { BrokerDurationCaps, isBelowGridMinimum, planBridge } from '../force-sync';
+import { getPrepareHorizonMs, getReconcileDelayMs } from '../events';
 
 const HOUR = 3600_000;
 const caps = (unit: 'm' | 's' | 'h' | 'd', min: number, max: number): BrokerDurationCaps => ({ unit, min, max });
 
 describe('grid mathematics (scenario 8: anchors)', () => {
+    test('5M grid uses the UTC epoch and adapts watcher timing', () => {
+        expect(nextBoundaryMs(7 * 60_000, 300)).toBe(10 * 60_000);
+        expect(gridLabel(300)).toBe('5M');
+        expect(getPrepareHorizonMs(300_000)).toBe(60_000);
+        expect(getPrepareHorizonMs(900_000)).toBe(180_000);
+        expect(getReconcileDelayMs(300_000, 20_000)).toBe(5_000);
+        expect(getReconcileDelayMs(900_000, 20_000)).toBe(20_000);
+        expect(getReconcileDelayMs(300_000, 1_000)).toBe(1_000);
+        expect(isBelowGridMinimum(299)).toBe(true);
+        expect(isBelowGridMinimum(300)).toBe(false);
+    });
+
     test('15M grid is anchored to the UTC epoch, continuous across clock hours', () => {
         // 10:20:00 UTC → next boundary 10:30
         const t = 10 * HOUR + 20 * 60_000;
@@ -169,7 +182,7 @@ describe('Force Sync bridge planner (scenarios 4, 5, 6)', () => {
         expect(d2.remainderMs).toBe(25_000);
     });
 
-    test('sub-15-minute durations are flagged as the authorized bridge exception only', () => {
+    test('below-minimum durations are flagged as the authorized bridge exception only', () => {
         // The bridge is marked is_bridge in the engine; the planner is pure.
         const clock = new FakeClock(0);
         expect(clock.nowMs()).toBe(0);

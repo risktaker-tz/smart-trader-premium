@@ -75,7 +75,7 @@ const resolveDeadline = (seconds, nowMs) => {
 const sanitizeStrategy = (raw) => ({
     duration_value: Math.max(1, Math.round(Number(raw && raw.duration_value) || 15)),
     duration_unit: ['s', 'm', 'h', 'd'].includes(raw && raw.duration_unit) ? raw.duration_unit : 'm',
-    grid_seconds: Math.max(15 * 60, Math.round(Number(raw && raw.grid_seconds) || 900)),
+    grid_seconds: Math.round(Number(raw && raw.grid_seconds) || 900),
     base_stake: Number(raw && raw.base_stake) || 0,
     max_stake: Number(raw && raw.max_stake) || 0,
     max_layer_stake: Number(raw && raw.max_layer_stake) || 0,

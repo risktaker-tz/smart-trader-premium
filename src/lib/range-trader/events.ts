@@ -115,5 +115,14 @@ export const makeEvent = (args: {
     updated_at: toUtcIso(args.nowMs),
 });
 
-/** The prepare horizon: at most ~3 minutes before an entry/expiry — OPTIONAL. */
-export const PREPARE_HORIZON_MS = 3 * 60 * 1000;
+export const PREPARE_HORIZON_MS = 3 * 60_000;
+
+/** Schedule optional preparation near the event, with the existing three-minute cap. */
+export const getPrepareHorizonMs = (intervalMs: number): number =>
+    Math.min(PREPARE_HORIZON_MS, Math.max(1_000, Math.floor(intervalMs / 5)));
+
+/** Short contracts reconcile sooner; retain the configured delay for 15M and above. */
+export const getReconcileDelayMs = (intervalMs: number, configuredMs: number): number =>
+    intervalMs >= 15 * 60_000
+        ? configuredMs
+        : Math.min(configuredMs, Math.max(2_000, Math.floor(intervalMs / 60)));
