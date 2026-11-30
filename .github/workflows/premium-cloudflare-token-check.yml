@@ -155,6 +155,65 @@ jobs:
                               if kind == 'TXT' else item.get('content') for item in candidates}
                   parity[(name, kind)] = bool(public) and public == imported
                   print(f'Exact {kind} parity for {name}: {parity[(name, kind)]}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
+          from datetime import datetime, timedelta, timezone
+          from time import sleep
+
+          def request_cf(label, path, method, credential, payload=None):
+              body = json.dumps(payload).encode() if payload is not None else (b'' if method == 'PUT' else None)
+              req = Request('https://api.cloudflare.com/client/v4' + path, data=body, method=method,
+                            headers={'Authorization': 'Bearer ' + credential, 'Accept': 'application/json',
+                                     'Content-Type': 'application/json'})
+              try:
+                  with urlopen(req, timeout=12) as response:
+                      status, data = response.status, json.load(response)
+              except HTTPError as error:
+                  status = error.code
+                  try:
+                      data = json.load(error)
+                  except ValueError:
+                      data = {}
+              except (URLError, TimeoutError, ValueError):
+                  print(f'{label}: request result unavailable', flush=True)
+                  return {}
+              codes = [entry.get('code') for entry in data.get('errors', []) if isinstance(entry.get('code'), int)]
+              print(f'{label}: HTTP {status}; success={data.get("success") is True}; error_codes={codes}', flush=True)
+              return data.get('result') or {}
+
+          live_ns = dns.get((domain, 'NS'))
+          ns_values = {r['data'].rstrip('.').lower() for r in (live_ns[1] if live_ns and live_ns[0] == 0 else [])
+                       if r.get('type') == 2}
+          if (isinstance(zones, list) and len(zones) == 1 and zones[0].get('name') == domain
+              and zones[0].get('status') == 'pending'
+              and ns_values == {'algin.ns.cloudflare.com', 'jo.ns.cloudflare.com'}
+              and re.fullmatch(r'[0-9a-fA-F]{32}', zone)):
+              catalog = probe('Activation permission catalog', base + '/tokens/permission_groups')
+              scope = 'com.cloudflare.api.account.zone'
+              group = next((g.get('id') for g in catalog if g.get('name') == 'Zone Write'
+                            and scope in (g.get('scopes') or []) and g.get('available') is not False), ''
+                           ) if isinstance(catalog, list) else ''
+              if re.fullmatch(r'[0-9a-fA-F]{32}', group or ''):
+                  expires = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat(timespec='seconds').replace('+00:00','Z')
+                  record = request_cf('Create short-lived activation credential', base + '/tokens', 'POST', token,
+                                      {'name': 'Premium one-time zone activation', 'expires_on': expires,
+                                       'policies': [{'effect': 'allow', 'resources': {scope + '.' + zone: '*'},
+                                                     'permission_groups': [{'id': group}]}]})
+                  temp_id, temp_value = record.get('id', ''), record.get('value', '')
+                  if re.fullmatch(r'[0-9a-fA-F]{32}', temp_id):
+                      try:
+                          if temp_value:
+                              request_cf('Trigger Cloudflare zone activation check', '/zones/' + zone + '/activation_check',
+                                         'PUT', temp_value)
+                      finally:
+                          request_cf('Remove short-lived activation credential', base + '/tokens/' + temp_id, 'DELETE', token)
+                      for _ in range(3):
+                          status_check = probe('Cloudflare zone activation progress', '/zones?name=' + domain)
+                          if isinstance(status_check, list) and status_check:
+                              state = status_check[0].get('status')
+                              print(f'Activation poll zone state: {state}', flush=True)
+                              if state == 'active':
+                                  break
+                          sleep(7)
+
           def site_check(item):
               label, host, path = item
               url = 'https://' + host + path
