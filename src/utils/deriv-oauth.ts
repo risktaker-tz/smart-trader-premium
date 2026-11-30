@@ -102,12 +102,16 @@ export const setStoredOauthReturnPath = (returnPath: string) => {
     return true;
 };
 
+export const clearStoredOauthReturnPath = () => {
+    safeStorageRemove(window.sessionStorage, OAUTH_RETURN_PATH_KEY);
+    safeStorageRemove(window.localStorage, OAUTH_RETURN_PATH_KEY);
+};
+
 export const consumeStoredOauthReturnPath = (fallbackPath: string) => {
     const storedPath =
         safeStorageGet(window.sessionStorage, OAUTH_RETURN_PATH_KEY) ||
         safeStorageGet(window.localStorage, OAUTH_RETURN_PATH_KEY);
-    safeStorageRemove(window.sessionStorage, OAUTH_RETURN_PATH_KEY);
-    safeStorageRemove(window.localStorage, OAUTH_RETURN_PATH_KEY);
+    clearStoredOauthReturnPath();
     return getSafeReturnPath(storedPath) || getSafeReturnPath(fallbackPath) || HOME_PATH;
 };
 
