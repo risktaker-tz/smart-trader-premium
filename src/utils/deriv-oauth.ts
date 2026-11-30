@@ -1,7 +1,10 @@
-const OAUTH_STATE_KEY = 'deriv_oauth_state';
-const OAUTH_CODE_VERIFIER_KEY = 'deriv_oauth_code_verifier';
-const OAUTH_RETURN_PATH_KEY = 'deriv_oauth_return_path';
-const DERIV_OAUTH_APP_ID = '33Iv4avyjrjcCHpv0zWZi';
+const PREMIUM_BASE_PATH = process.env.PREMIUM_BASE_PATH || '/premium';
+const CALLBACK_PATH = `${PREMIUM_BASE_PATH}/callback`;
+const HOME_PATH = `${PREMIUM_BASE_PATH}/home`;
+const OAUTH_STATE_KEY = 'premium_deriv_oauth_state';
+const OAUTH_CODE_VERIFIER_KEY = 'premium_deriv_oauth_code_verifier';
+const OAUTH_RETURN_PATH_KEY = 'premium_deriv_oauth_return_path';
+const DERIV_OAUTH_APP_ID = '3558zVCzEQFe4ptsXiUHR';
 // Layered permissions by design: the everyday app only ever asks Deriv for
 // `trade`. The deposit/withdraw area is the ONE place that deliberately asks
 // for more — its reconnect grants PAYMENT_OAUTH_SCOPES below (the payment-agent
@@ -59,40 +62,7 @@ const createCodeChallenge = async (code_verifier: string) => {
     return base64UrlEncode(new Uint8Array(digest));
 };
 
-const getSafeCallbackUrl = (redirectUrl?: string | null) => {
-    const callbackPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`;
-    const fallback = `${window.location.origin}${callbackPath}`;
-
-    if (!redirectUrl?.trim()) {
-        return fallback;
-    }
-
-    try {
-        const url = new URL(redirectUrl.trim(), window.location.origin);
-
-        if (url.pathname === '/' || url.pathname === '') {
-            url.pathname = callbackPath;
-        }
-
-        if (url.pathname !== callbackPath && url.pathname !== '/callback') {
-            return fallback;
-        }
-
-        if (url.origin !== window.location.origin) {
-            return fallback;
-        }
-
-        return url.toString();
-    } catch {
-        return fallback;
-    }
-};
-
-export const getDerivRedirectUri = () => {
-    const configured_redirect_url = safeStorageGet(window.localStorage, 'config.redirect_url')?.trim();
-
-    return getSafeCallbackUrl(configured_redirect_url);
-};
+export const getDerivRedirectUri = () => new URL(CALLBACK_PATH, window.location.origin).href;
 
 export const getStoredOauthState = () =>
     safeStorageGet(window.sessionStorage, OAUTH_STATE_KEY) || safeStorageGet(window.localStorage, OAUTH_STATE_KEY);
@@ -113,8 +83,12 @@ const getSafeReturnPath = (returnPath?: string | null) => {
 
     try {
         const url = new URL(returnPath.trim(), window.location.origin);
-        if (url.origin !== window.location.origin || url.pathname === '/callback') return null;
-        return `${url.pathname}${url.search}${url.hash}`;
+        if (url.origin !== window.location.origin) return null;
+        const pathname = url.pathname === PREMIUM_BASE_PATH || url.pathname.startsWith(`${PREMIUM_BASE_PATH}/`)
+            ? url.pathname
+            : `${PREMIUM_BASE_PATH}${url.pathname}`;
+        if (/\/callback\/*$/i.test(pathname)) return null;
+        return `${pathname}${url.search}${url.hash}`;
     } catch {
         return null;
     }
@@ -128,17 +102,21 @@ export const setStoredOauthReturnPath = (returnPath: string) => {
     return true;
 };
 
+export const clearStoredOauthReturnPath = () => {
+    safeStorageRemove(window.sessionStorage, OAUTH_RETURN_PATH_KEY);
+    safeStorageRemove(window.localStorage, OAUTH_RETURN_PATH_KEY);
+};
+
 export const consumeStoredOauthReturnPath = (fallbackPath: string) => {
     const storedPath =
         safeStorageGet(window.sessionStorage, OAUTH_RETURN_PATH_KEY) ||
         safeStorageGet(window.localStorage, OAUTH_RETURN_PATH_KEY);
-    safeStorageRemove(window.sessionStorage, OAUTH_RETURN_PATH_KEY);
-    safeStorageRemove(window.localStorage, OAUTH_RETURN_PATH_KEY);
-    return getSafeReturnPath(storedPath) || getSafeReturnPath(fallbackPath) || '/home';
+    clearStoredOauthReturnPath();
+    return getSafeReturnPath(storedPath) || getSafeReturnPath(fallbackPath) || HOME_PATH;
 };
 
 export const getOAuthClientId = () =>
-    safeStorageGet(window.localStorage, 'config.app_id')?.trim() || DERIV_OAUTH_APP_ID;
+    process.env.APP_ID?.trim() || DERIV_OAUTH_APP_ID;
 
 export const normalizeDerivOAuthScopes = (scope?: string | null) => {
     // Pure normalization only — trim, fix the 'payments' typo, dedupe. No

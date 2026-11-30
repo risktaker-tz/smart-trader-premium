@@ -1,6 +1,6 @@
 import Cookies from 'js-cookie';
 import { clearAllCopyTradingData } from '@/services/copy-trading-service';
-import { clearStoredOauthState } from '@/utils/deriv-oauth';
+import { clearStoredOauthReturnPath, clearStoredOauthState } from '@/utils/deriv-oauth';
 import { discardPaymentPermissionSnapshot } from '@/utils/payment-permission';
 import { removeSessionToken } from '@/utils/session-token-utils';
 
@@ -49,8 +49,7 @@ export const clearAuthData = () => {
     localStorage.removeItem('google_access_token_expiry');
     // Residual account/redirect keys that previously survived logout (audit SEC-003).
     localStorage.removeItem('active_wallet_loginid');
-    localStorage.removeItem('deriv_oauth_return_path');
-    sessionStorage.removeItem('deriv_oauth_return_path');
+    clearStoredOauthReturnPath();
     sessionStorage.removeItem('account_token_map');
     sessionStorage.removeItem('active_loginid');
     sessionStorage.removeItem('first_account_selected');
