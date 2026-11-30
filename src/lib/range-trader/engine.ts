@@ -29,7 +29,6 @@ import {
 import {
     boundaryId,
     fromUtcIso,
-    isBoundaryDue,
     nextBoundaryMs,
     toUtcIso,
 } from './clock';
@@ -1044,8 +1043,7 @@ const entryDue = async (
     }
     const targetBoundary = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
     const now = deps.clock.nowMs();
-    if (!payload.previous_contract && !isBoundaryDue(now, targetBoundary, deps.onBoundaryToleranceMs) &&
-        now - targetBoundary > deps.onBoundaryToleranceMs) {
+    if (!payload.previous_contract && now - targetBoundary > deps.onBoundaryToleranceMs) {
         // Boundary passed beyond tolerance: do NOT buy late — schedule next.
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },

@@ -120,16 +120,30 @@ const CONTRACT_GROUPS = [
 /* ------------------------------------------------------------------ */
 /* Card shell                                                          */
 /* ------------------------------------------------------------------ */
-const RangeCard = ({ title, icon, hint, children }: {
+const RangeCard = ({ title, icon, hint, children, focusTrade }: {
     title: string;
     icon: React.ReactNode;
     hint: string;
     children: React.ReactNode;
+    focusTrade?: { id: string } | null;
 }) => {
     const bodyId = useId();
     const hintId = useId();
     const [expanded, setExpanded] = useState(true);
     const [hintOpen, setHintOpen] = useState(false);
+    useEffect(() => {
+        if (!focusTrade) return;
+        setExpanded(true);
+    }, [focusTrade]);
+    useEffect(() => {
+        if (!focusTrade || !expanded) return;
+        const frame = requestAnimationFrame(() => {
+            const row = document.getElementById(`range-contract-${focusTrade.id}`);
+            row?.scrollIntoView({ block: 'center', inline: 'nearest' });
+            row?.focus({ preventScroll: true });
+        });
+        return () => cancelAnimationFrame(frame);
+    }, [focusTrade, expanded]);
     return (
         <section className='range-card' aria-label={title}>
             <div className='range-card__header'>
@@ -256,6 +270,7 @@ const RangeTraderPage = () => {
     const [sessions, setSessions] = useState<Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }>>([]);
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [journal, setJournal] = useState<TJournalEntry[]>([]);
+    const [tradeToManage, setTradeToManage] = useState<{ id: string } | null>(null);
     const [selectedContracts, setSelectedContracts] = useState<Set<string>>(new Set());
     const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
@@ -644,11 +659,7 @@ const RangeTraderPage = () => {
                     onReconnect={reconnectRequired ? reconnectDeriv : undefined}
                     onManageTrade={id => {
                         run_panel.toggleDrawer(false);
-                        requestAnimationFrame(() => {
-                            const row = document.getElementById(`range-contract-${id}`);
-                            row?.scrollIntoView({ block: 'center', inline: 'nearest' });
-                            row?.focus({ preventScroll: true });
-                        });
+                        setTradeToManage({ id });
                     }}
             />
             <div className='range-trader__topbar'>
@@ -801,6 +812,7 @@ const RangeTraderPage = () => {
             {/* ── 3. Unified Active Trades & Layer Manager ───────────────── */}
             <RangeCard
                 title={localize('Unified Active Trades & Layer Manager')}
+                focusTrade={tradeToManage}
                 icon={<ListChecks size={18} />}
                 hint={localize('Review open positions and manage layers here. Each layer follows its own schedule. Deriv decides whether a position can be sold early.')}
             >

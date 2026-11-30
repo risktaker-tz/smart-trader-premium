@@ -134,6 +134,18 @@ describe('verification matrix — engine scenarios', () => {
         expect(contract?.purchase_time_utc).toBeTruthy();
     });
 
+    test('a late initial alarm does not purchase outside the grid tolerance', async () => {
+        const h = harness();
+        h.clock.setTo(T0 - 1000);
+        const session = await startSession(h.deps(), buildCmd());
+        h.clock.setTo(T0 + 6000);
+        const events = await processDueEvents(h.deps(), session.id);
+        expect(events.some(event => event.action === 'skipped_offgrid_next_boundary')).toBe(true);
+        expect(h.broker.stats.buys).toBe(0);
+        const [next] = (await h.store.listPendingEvents(session.id)).filter(event => event.kind === 'entry_due');
+        expect(Date.parse(next.due_utc)).toBe(T0 + G15 * 1000);
+    });
+
     test('S3: start 12 minutes before → preparation scheduled only when useful; executes next boundary', async () => {
         const h = harness();
         h.clock.setTo(T0 - 12 * 60_000);
@@ -392,6 +404,13 @@ describe('verification matrix — engine scenarios', () => {
         await processDueEvents(h.deps());
         const contract = (await h.store.listOpenContracts(session.id))[0];
         const expiry = Date.parse(contract.expiry_time_utc ?? '');
+        const open = h.broker.openContract.bind(h.broker);
+        h.broker.openContract = async id => {
+            const view = await open(id);
+            return id === contract.broker_contract_id && view.status !== 'open'
+                ? { ...view, status: 'lost', profit: -contract.stake }
+                : view;
+        };
         // At expiry+1s: still open (broker late) → repoll, no purchase.
         h.clock.setTo(expiry + 1000);
         await processDueEvents(h.deps());
@@ -403,6 +422,7 @@ describe('verification matrix — engine scenarios', () => {
         h.clock.setTo(expiry + 2500);
         const res = await processDueEvents(h.deps());
         expect(res.some(r => r.action === 'settled_next_scheduled')).toBe(true);
+        expect((await h.store.loadSession(session.id))?.loss_count).toBe(1);
         const events = await h.store.listPendingEvents(session.id);
         const entry = events.find(e => e.kind === 'entry_due')!;
         expect(Date.parse(entry.due_utc)).toBeGreaterThanOrEqual(expiry);
