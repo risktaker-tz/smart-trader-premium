@@ -11,6 +11,8 @@ jobs:
     steps:
       - name: Check Cloudflare access without changing settings
         env:
+          PREMIUM_ENCRYPTION_KEY: ${{ secrets.PREMIUM_ENCRYPTION_KEY }}
+          COPY_TRADING_ENCRYPTION_KEY: ${{ secrets.COPY_TRADING_ENCRYPTION_KEY }}
           TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ACCOUNT_VAR: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           ACCOUNT_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -155,4 +157,12 @@ jobs:
                               if kind == 'TXT' else item.get('content') for item in candidates}
                   parity[(name, kind)] = bool(public) and public == imported
                   print(f'Exact {kind} parity for {name}: {parity[(name, kind)]}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
+          keys = ('PREMIUM_ENCRYPTION_KEY', 'COPY_TRADING_ENCRYPTION_KEY')
+          for worker in ('smart-traders-premium', 'smart-traders-premium-staging'):
+              settings = probe('Encryption binding metadata for ' + worker, base + '/workers/scripts/' + worker + '/settings')
+              entries = settings.get('bindings', [])
+              print(f'Encryption binding names in {worker}: ' +
+                    ', '.join(key for key in keys if any(b.get('name') == key for b in entries)), flush=True)
+          print('GitHub secret names available for migration: ' +
+                ', '.join(key for key in keys if os.environ.get(key)), flush=True)
           PY
