@@ -141,7 +141,6 @@ export interface RangeManagementProgress {
     losses?: number;
     recovery_wins?: number;
     recovering?: boolean;
-    settled_trades?: number;
     active_steps?: number;
     win_profit?: number;
     loss_amount?: number;

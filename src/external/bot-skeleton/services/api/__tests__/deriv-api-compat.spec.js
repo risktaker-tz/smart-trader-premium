@@ -26,12 +26,28 @@ const request = {
 describe('Deriv parameter purchase routing', () => {
     it('sends a quoted Trading Lab buy directly even while the shared copy router never resolves', async () => {
         const client = createClient();
+        client.accountId = 'VRTC123456';
+        client.token = 'fixture-token';
+        client.socket = { readyState: 1 };
+        client.tradeAuthorization = { accountId: client.accountId, token: client.token, socket: client.socket };
         client.copyPurchaseRouter = jest.fn(() => new Promise(() => undefined));
         client.sendRaw.mockResolvedValue({ buy: { contract_id: 123 } });
         expect((await client.sendLabPurchase({ buy: 'quoted-id', price: 0.35 })).buy.contract_id).toBe(123);
         expect(client.sendRaw).toHaveBeenCalledTimes(1);
         expect(client.copyPurchaseRouter).not.toHaveBeenCalled();
     });
+    it('rejects a Lab buy if the socket belongs to the previous account', async () => {
+        const client = createClient();
+        client.accountId = 'DOT123456';
+        client.token = 'fixture-token';
+        client.socket = { readyState: 1 };
+        client.tradeAuthorization = { accountId: 'VRTC123456', token: client.token, socket: client.socket };
+
+        const result = await client.sendLabPurchase({ buy: 'quoted-id', price: 0.35 });
+        expect(result.error.code).toBe('DerivReconnectRequired');
+        expect(client.sendRaw).not.toHaveBeenCalled();
+    });
+
     it('rebinds shared routing and discards old proposals when the active account changes on a reused client', async () => {
         const client = createClient();
         const oldRouter = jest.fn();
