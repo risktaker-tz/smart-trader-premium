@@ -25,6 +25,7 @@ import {
     TERMINAL_SESSION_STATUSES,
     ContractStatus,
     GRID_PRESETS_SECONDS,
+    MIN_AUTONOMOUS_DURATION_SECONDS,
 } from './types';
 import {
     boundaryId,
@@ -36,7 +37,7 @@ import {
 import { BrokerDurationCaps, planBridge, supportsDuration } from './force-sync';
 import { Broker } from './broker';
 import { UNIT_MS } from './types';
-import { buildDedupeKey, makeEvent, PREPARE_HORIZON_MS } from './events';
+import { buildDedupeKey, getPrepareHorizonMs, getReconcileDelayMs, makeEvent } from './events';
 import { evaluateRisk, nextRecoveryStake } from './risk';
 import { makeId, RangeStore } from './store';
 
@@ -193,13 +194,14 @@ const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer:
     await deps.store.putEvent(entry);
     // Optional prepare horizon: only when there is a meaningful gap to fill
     // (auth/quote warming). It NEVER delays an entry that is already due.
-    if (boundary - now > PREPARE_HORIZON_MS) {
+    const prepareHorizonMs = getPrepareHorizonMs(layer.boundary_seconds * 1000);
+    if (boundary - now > prepareHorizonMs) {
         const prep = makeEvent({
             id: makeId(),
             sessionId: session.id,
             layerId: layer.id,
             kind: 'prepare_entry',
-            dueMs: boundary - PREPARE_HORIZON_MS,
+            dueMs: boundary - prepareHorizonMs,
             dedupeKey: buildDedupeKey(layer.id, 'prepare_entry', boundary),
             nowMs: now,
             payload: { boundary_ms: boundary },
@@ -278,19 +280,10 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
     if (cmd.layers.length > cmd.strategy.max_layers)
         throw new EngineError(`At most ${cmd.strategy.max_layers} layers may start together.`, 'TOO_MANY_LAYERS');
 
-    // Below-15-minute durations are a supervised exception; the engine refuses
-    // to schedule sub-grid-minimum entries outside the one-time Force Sync
-    // bridge (which is flagged is_bridge and handled separately).
-    const durationSeconds =
-        cmd.strategy.duration_unit === 'd'
-            ? cmd.strategy.duration_value * 86400
-            : cmd.strategy.duration_unit === 'h'
-              ? cmd.strategy.duration_value * 3600
-              : cmd.strategy.duration_unit === 'm'
-                ? cmd.strategy.duration_value * 60
-                : cmd.strategy.duration_value;
-    if (durationSeconds < 900 && !cmd.strategy.allow_sub_15m_supervised) {
-        throw new EngineError('Durations under 15 minutes require supervised mode.', 'SUB_GRID_MIN');
+    const durationSeconds = (cmd.strategy.duration_value * UNIT_MS[cmd.strategy.duration_unit]) / 1000;
+    if (!Number.isFinite(durationSeconds)) throw new EngineError('Duration unit is invalid.', 'BAD_DURATION');
+    if (durationSeconds < MIN_AUTONOMOUS_DURATION_SECONDS && !cmd.strategy.allow_sub_15m_supervised) {
+        throw new EngineError('Durations under 5 minutes require supervised mode.', 'SUB_GRID_MIN');
     }
 
     const nowIso = toUtcIso(now);
@@ -439,7 +432,7 @@ export const forceSyncLayer = async (
     }
 
     // The bridge leg is marked is_bridge so limits and audits treat it as the
-    // one authorized sub-15-minute exception. The purchase intent itself is
+    // one authorized below-minimum exception. The purchase intent itself is
     // created by attemptPurchase at the moment of purchase (waitMs == 0) so a
     // replayed alarm can never double-buy.
     layer.is_bridge = true;
@@ -765,14 +758,16 @@ const attemptPurchase = async (
     // reconciliation (plus a bounded poll fallback).
     const expiryMs = buyResult.expiryMs ?? expiryTarget;
     const now2 = deps.clock.nowMs();
-    if (expiryMs - now2 > PREPARE_HORIZON_MS) {
+    const watchIntervalMs = Math.min(layer.boundary_seconds * 1000, durationValue * UNIT_MS[durationUnit]);
+    const prepareHorizonMs = getPrepareHorizonMs(watchIntervalMs);
+    if (expiryMs - now2 > prepareHorizonMs) {
         await deps.store.putEvent(
             makeEvent({
                 id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'pre_expiry',
-                dueMs: expiryMs - PREPARE_HORIZON_MS,
+                dueMs: expiryMs - prepareHorizonMs,
                 dedupeKey: buildDedupeKey(layer.id, 'pre_expiry', expiryMs),
                 nowMs: now2,
                 payload: { broker_contract_id: buyResult.contract_id },
@@ -785,7 +780,7 @@ const attemptPurchase = async (
             sessionId: session.id,
             layerId: layer.id,
             kind: 'settlement_reconcile',
-            dueMs: expiryMs + (deps.reconcilePollMs ?? 2000),
+            dueMs: expiryMs + getReconcileDelayMs(watchIntervalMs, deps.reconcilePollMs ?? 2000),
             dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', expiryMs),
             nowMs: now2,
             payload: { broker_contract_id: buyResult.contract_id },
@@ -1029,6 +1024,11 @@ const reconcileEvent = async (
     const payload = (event.payload ?? {}) as { broker_contract_id?: string; reconcile_unknown_intent?: string };
     const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
     if (!layer) return { ...base, action: 'layer_missing' };
+    const regularIntervalMs = Math.min(
+        layer.boundary_seconds * 1000,
+        session.strategy.duration_value * UNIT_MS[session.strategy.duration_unit]
+    );
+    const configuredPollMs = deps.reconcilePollMs ?? 2000;
 
     // UNKNOWN buy outcome: match against portfolio by intent window.
     if (payload.reconcile_unknown_intent) {
@@ -1087,7 +1087,12 @@ const reconcileEvent = async (
                         sessionId: session.id,
                         layerId: layer.id,
                         kind: 'settlement_reconcile',
-                        dueMs: (match.expiry_timeMs ?? deps.clock.nowMs()) + (deps.reconcilePollMs ?? 2000),
+                        dueMs: (match.expiry_timeMs ?? deps.clock.nowMs()) + getReconcileDelayMs(
+                            match.expiry_timeMs != null && match.purchase_timeMs != null && match.expiry_timeMs > match.purchase_timeMs
+                                ? Math.min(regularIntervalMs, match.expiry_timeMs - match.purchase_timeMs)
+                                : regularIntervalMs,
+                            configuredPollMs
+                        ),
                         dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', match.expiry_timeMs ?? 0),
                         nowMs: deps.clock.nowMs(),
                         payload: { broker_contract_id: match.contract_id },
@@ -1116,13 +1121,17 @@ const reconcileEvent = async (
     const outcome = await settleContractOnce(deps, session, layer, contract);
     if (!outcome.settled) {
         // Still open: bounded re-poll — no permanent watch loop.
+        const lifetimeMs = contract.expiry_time_utc && contract.purchase_time_utc
+            ? fromUtcIso(contract.expiry_time_utc) - fromUtcIso(contract.purchase_time_utc)
+            : 0;
+        const intervalMs = lifetimeMs > 0 ? Math.min(regularIntervalMs, lifetimeMs) : regularIntervalMs;
         await deps.store.putEvent(
             makeEvent({
                 id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'settlement_reconcile',
-                dueMs: deps.clock.nowMs() + (deps.reconcilePollMs ?? 2000),
+                dueMs: deps.clock.nowMs() + getReconcileDelayMs(intervalMs, configuredPollMs),
                 dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', Date.now()),
                 nowMs: deps.clock.nowMs(),
                 payload: { broker_contract_id: brokerContractId },

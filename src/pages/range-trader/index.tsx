@@ -20,7 +20,7 @@ import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
-import { GRID_PRESETS_SECONDS, type DurationUnit } from '@/lib/range-trader/types';
+import { GRID_PRESETS_SECONDS, MIN_AUTONOMOUS_DURATION_SECONDS, UNIT_MS, type DurationUnit } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
@@ -362,8 +362,11 @@ const RangeTraderPage = () => {
         return result;
     }, [chosenFamily]);
     const capsForUnit = (unit: string) => caps[unit as DurationUnit];
+    const durationUnitMs = UNIT_MS[durationUnit as DurationUnit];
+    const minimumDurationValue = Math.ceil((MIN_AUTONOMOUS_DURATION_SECONDS * 1000) / durationUnitMs);
+    const durationMeetsMinimum = durationValue >= minimumDurationValue;
     const durationSupported = supportsDuration(capsForUnit(durationUnit), Number(durationValue));
-    const tradeSelection = selectedSide && barrierValid && durationSupported ? {
+    const tradeSelection = selectedSide && barrierValid && durationMeetsMinimum && durationSupported ? {
         symbol,
         contract_type: selectedSide.code,
         direction: selectedSide.direction,
@@ -640,7 +643,7 @@ const RangeTraderPage = () => {
                         </select>
                     </Field>
                     <Field label={localize('Contract duration')}>
-                        <input type='number' min={1} value={durationValue} onChange={(e) => setDurationValue(Number(e.target.value))} />
+                        <input type='number' min={minimumDurationValue} value={durationValue} onChange={(e) => setDurationValue(Number(e.target.value))} />
                     </Field>
                     <Field label={localize('Duration unit')}>
                         <select value={durationUnit} onChange={(e) => setDurationUnit(e.target.value)}>
@@ -668,7 +671,7 @@ const RangeTraderPage = () => {
                 <div className='range-syncbox'>
                     <div className='range-syncbox__row'>
                         <span>{localize('Next scheduled entry')}: {localTime(toUtcIso(boundary))} ({localize(`in ${Math.max(0, Math.floor(msToBoundary / 60000))}m ${Math.max(0, Math.floor((msToBoundary % 60000) / 1000))}s`)})</span>
-                        <span>{localize('Next expected expiry')}: {localTime(toUtcIso(boundary + (durationSupported ? durationValue * ({ s: 1000, m: 60000, h: 3600000, d: 86400000 } as Record<string, number>)[durationUnit] : gridSeconds * 1000)))}</span>
+                        <span>{localize('Next expected expiry')}: {localTime(toUtcIso(boundary + (durationSupported ? durationValue * durationUnitMs : gridSeconds * 1000)))}</span>
                     </div>
                     <div className='range-syncbox__row'>
                         <span>
@@ -679,7 +682,9 @@ const RangeTraderPage = () => {
                         </span>
                     </div>
                 </div>
-                {!durationSupported ? (
+                {!durationMeetsMinimum ? (
+                    <p className='range-note' role='status'>{localize('The minimum autonomous contract duration is 5 minutes.')}</p>
+                ) : !durationSupported ? (
                     <div className='range-message range-message--error'>
                         {localize('This duration is outside what the broker offers for the selected contract — entries will be blocked rather than bought off-grid.')}
                     </div>

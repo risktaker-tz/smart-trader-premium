@@ -100,6 +100,19 @@ afterAll(() => {
 });
 
 describe('verification matrix — engine scenarios', () => {
+    test('starts an autonomous five-minute session on the five-minute grid', async () => {
+        const h = harness();
+        h.clock.setTo(T0 + 10_000);
+        const command = buildCmd();
+        const session = await startSession(h.deps(), buildCmd({
+            strategy: { ...command.strategy, grid_seconds: 300, duration_value: 5 },
+        }));
+        const events = await h.store.listPendingEvents(session.id);
+        expect(events.find(event => event.kind === 'entry_due')?.due_utc).toBe(new Date(T0 + 300_000).toISOString());
+        expect(events.find(event => event.kind === 'prepare_entry')?.due_utc).toBe(new Date(T0 + 240_000).toISOString());
+        expect(h.broker.stats.buys).toBe(0);
+    });
+
     test('S1: start exactly at a boundary → executes immediately once, no 3-minute wait', async () => {
         const h = harness();
         h.clock.setTo(T0); // exactly on a 15M boundary
@@ -494,7 +507,7 @@ describe('verification matrix — engine scenarios', () => {
         h.clock.setTo(T0);
         await expect(startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), grid_seconds: 617 } }))).rejects.toBeInstanceOf(EngineError);
         await expect(
-            startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), duration_value: 5, duration_unit: 'm' } }))
+            startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), duration_value: 4, duration_unit: 'm' } }))
         ).rejects.toMatchObject({ code: 'SUB_GRID_MIN' });
         await expect(
             startSession(h.deps(), buildCmd({ layers: [

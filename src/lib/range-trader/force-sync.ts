@@ -9,11 +9,11 @@
  * a mixed duration (2h07m25s → exactly 2h07m by waiting 25s; 127m encoded in
  * minutes only if the broker confirms that duration is supported).
  *
- * The bridge is the ONLY authorized below-15-minute cloud exception and is
+ * The bridge is the ONLY authorized below-minimum cloud exception and is
  * flagged `is_bridge` so audits and limits can distinguish it.
  */
 
-import { DurationUnit } from './types';
+import { MIN_AUTONOMOUS_DURATION_SECONDS, DurationUnit } from './types';
 import { decomposeRemaining, RemainingDecomposition } from './clock';
 
 export interface BrokerDurationCaps {
@@ -141,10 +141,10 @@ export const planBridge = (input: BridgePlanInput): BridgePlan => {
 };
 
 /**
- * Bridge contracts shorter than 15 minutes are an authorized Range Trader
+ * Bridge contracts shorter than the autonomous minimum are an authorized Range Trader
  * cloud-managed exception for the one-time Force Sync initial leg only.
  */
-export const BRIDGE_MIN_FREE_SECONDS = 15 * 60;
+export const BRIDGE_MIN_FREE_SECONDS = MIN_AUTONOMOUS_DURATION_SECONDS;
 
 export const isBelowGridMinimum = (durationSeconds: number): boolean =>
     durationSeconds > 0 && durationSeconds < BRIDGE_MIN_FREE_SECONDS;
