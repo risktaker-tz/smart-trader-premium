@@ -107,6 +107,7 @@ export interface Broker {
     serverTimeMs(): Promise<{ epochMs: number; measuredOffsetMs: number | null }>;
     listActiveSymbols(): Promise<SymbolInfo[]>;
     getContractsFor(symbol: string, currency: string): Promise<ContractFamilyInfo[]>;
+    getCatalog?(symbol: string): Promise<{ symbols: SymbolInfo[]; families: ContractFamilyInfo[] }>;
     propose(req: ProposalRequest): Promise<Proposal>;
     buy(proposalId: string, maxPrice: number): Promise<BuyResult | { outcome: 'unknown' }>;
     openContract(contractId: string): Promise<OpenContractView>;

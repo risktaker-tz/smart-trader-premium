@@ -153,16 +153,27 @@ const capsFromFamilies = (
 };
 
 /** Qualification gate re-run before EVERY purchase (§3, §7). */
+const isBrokerRateLimit = (error: unknown): boolean =>
+    typeof error === 'object' && error !== null &&
+    (error as { brokerRateLimited?: boolean }).brokerRateLimited === true;
+
 const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boolean; reason?: string; caps?: Record<string, BrokerDurationCaps> }> => {
-    const symbols = await deps.broker.listActiveSymbols();
-    const info = symbols.find(s => s.symbol === layer.config.symbol);
-    if (!info) return { ok: false, reason: `Symbol ${layer.config.symbol} is no longer active.` };
-    if (!info.exchange_is_open || info.is_trading_suspended)
-        return { ok: false, reason: `Market ${layer.config.symbol} is closed or suspended — boundary skipped.` };
-    const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);
-    const caps = capsFromFamilies(families, layer.config.contract_type);
-    if (!caps) return { ok: false, reason: `Contract family ${layer.config.contract_type} is not offered for ${layer.config.symbol}.` };
-    return { ok: true, caps };
+    const { symbol, currency, contract_type } = layer.config;
+    try {
+        const catalog = await deps.broker.getCatalog?.(symbol);
+        const symbols = catalog?.symbols ?? await deps.broker.listActiveSymbols();
+        const info = symbols.find(s => s.symbol === symbol);
+        if (!info) return { ok: false, reason: `Symbol ${symbol} is no longer active.` };
+        if (!info.exchange_is_open || info.is_trading_suspended)
+            return { ok: false, reason: `Market ${symbol} is closed or suspended — boundary skipped.` };
+        const families = catalog?.families ?? await deps.broker.getContractsFor(symbol, currency);
+        const caps = capsFromFamilies(families, contract_type);
+        if (!caps) return { ok: false, reason: `Contract family ${contract_type} is not offered for ${symbol}.` };
+        return { ok: true, caps };
+    } catch (error) {
+        if (!isBrokerRateLimit(error)) throw error;
+        return { ok: false, reason: 'Deriv rate-limited the market check. This entry was skipped.' };
+    }
 };
 
 const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer: RangeLayer): Promise<void> => {
@@ -617,6 +628,13 @@ const attemptPurchase = async (
 
     const currentSession = await deps.store.loadSession(session.id);
     const currentEntitlement = await deps.store.getEntitlement(session.user_id);
+    const deadline = currentSession?.strategy.trading_deadline_utc;
+    if (deadline && deps.clock.nowMs() >= Date.parse(deadline)) {
+        intent.status = 'aborted';
+        intent.error = 'The trading deadline passed before the order was sent.';
+        await deps.store.saveIntent(intent);
+        return measured;
+    }
     if (!currentSession || currentSession.generation !== fresh.generation ||
         currentSession.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(currentSession.status) ||
         !currentEntitlement.subscription_active || !currentEntitlement.trading_enabled ||
@@ -938,11 +956,15 @@ const bridgeDue = async (
     const boundaryMs = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
 
     // Recompute the plan NOW (never trust the earlier countdown).
-    const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);
-    const caps = capsFromFamilies(families, layer.config.contract_type);
-    if (!caps) {
-        await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: 'family unsupported at bridge time' } });
-        return { ...base, action: 'bridge_family_unsupported' };
+    const qualification = await requalify(deps, layer);
+    const caps = qualification.caps;
+    if (!qualification.ok || !caps) {
+        layer.is_bridge = false;
+        layer.status = 'waiting_boundary';
+        await deps.store.saveLayer(layer);
+        await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: qualification.reason } });
+        await scheduleNextEntry(deps, session, layer);
+        return { ...base, action: 'bridge_skipped_next_boundary' };
     }
     const plan = planBridge({
         nowMs: deps.clock.nowMs(),
@@ -982,6 +1004,18 @@ const bridgeDue = async (
         isBridge: true,
         durationOverride: { value: plan.durationUnits, unit: plan.durationUnit },
     });
+    const currentSession = await deps.store.loadSession(session.id);
+    if (currentSession && currentSession.generation === session.generation &&
+        !TERMINAL_SESSION_STATUSES.has(currentSession.status) &&
+        currentSession.status !== 'stop_requested' && currentSession.status !== 'buy_outcome_unknown') {
+        const currentLayer = (await deps.store.listLayers(session.id)).find(item => item.id === layer.id);
+        if (currentLayer?.status === 'bridge_pending' && !currentLayer.suppress_auto_replace) {
+            currentLayer.is_bridge = false;
+            currentLayer.status = 'waiting_boundary';
+            await deps.store.saveLayer(currentLayer);
+            await scheduleNextEntry(deps, currentSession, currentLayer);
+        }
+    }
     return { ...base, action: 'bridge_attempted', measured };
 };
 

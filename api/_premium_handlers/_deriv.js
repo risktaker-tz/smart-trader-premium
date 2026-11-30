@@ -68,7 +68,7 @@ const openDerivSocket = async websocketUrl => {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(
             new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})${retryMessage}`),
-            { statusCode: 502 },
+            { statusCode: 502, brokerRateLimited: response.status === 429 },
         );
     }
     response.webSocket.accept();
@@ -92,6 +92,7 @@ const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
         const upstreamError = Array.isArray(payload?.errors) ? payload.errors[0] : payload?.error;
         const error = new Error(upstreamError?.message || 'Deriv WebSocket authorization failed.');
         error.code = upstreamError?.code || 'WebSocketOtpFailed';
+        error.brokerRateLimited = response.status === 429;
         error.statusCode = response.status === 401 || response.status === 403 ? 401 : 502;
         throw error;
     }
