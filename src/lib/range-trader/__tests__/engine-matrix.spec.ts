@@ -188,6 +188,14 @@ describe('verification matrix — engine scenarios', () => {
         const nextEntry = events.find(e => e.kind === 'entry_due');
         expect(nextEntry).toBeTruthy();
         expect(Date.parse(nextEntry!.due_utc)).toBe(boundary + G15 * 1000); // full-grid continuation
+        const [settledLayer] = await h.store.listLayers(session.id);
+        expect(settledLayer.is_bridge).toBe(false);
+        expect(settledLayer.bridge_target_boundary_utc).toBe(null);
+
+        // A layer saved by the previous Worker can retain its bridge marker.
+        await h.store.saveLayer({ ...settledLayer, is_bridge: true, bridge_target_boundary_utc: new Date(boundary).toISOString() });
+        const repeat = await forceSyncLayer(h.deps(), session.id, layer.id, 'user:u1', { queue: true });
+        expect(repeat.queued).toBe(true);
     });
 
     test('S5: Force Sync with 59s remaining and no seconds contract → skip, wait for next full boundary', async () => {
@@ -698,4 +706,24 @@ test('Force Sync waits out a temporary broker connection limit and checks the or
     h.clock.advance(14_000);
     await processDueEvents(deps, session.id);
     expect(h.broker.stats.buys).toBe(1);
+});
+
+test('reconciliation persists actual expiry and drift when a purchase receipt omits expiry', async () => {
+    const h = harness();
+    const buy = h.broker.buy.bind(h.broker);
+    h.broker.buy = async (proposal, price) => {
+        const result = await buy(proposal, price);
+        return 'contract_id' in result ? { ...result, expiryMs: null } : result;
+    };
+    const session = await startSession(h.deps(), buildCmd());
+    await processDueEvents(h.deps(), session.id);
+    const [initial] = await h.store.listOpenContracts(session.id);
+    expect(initial.expiry_time_utc).toBe(null);
+
+    const prep = (await h.store.listPendingEvents(session.id)).find(e => e.kind === 'pre_expiry')!;
+    h.clock.setTo(Date.parse(prep.due_utc));
+    await processDueEvents(h.deps(), session.id);
+    const [checked] = await h.store.listOpenContracts(session.id);
+    expect(checked.expiry_time_utc).toBe(new Date(T0 + G15 * 1000 + 800).toISOString());
+    expect(checked.expiry_drift_ms).toBe(800);
 });

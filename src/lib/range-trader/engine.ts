@@ -221,12 +221,23 @@ const settleContractOnce = async (
     deps: EngineDeps,
     session: RangeSession,
     layer: RangeLayer,
-    contract: RangeContract
+    contract: RangeContract,
+    expectedExpiryMs?: number
 ): Promise<{ settled: boolean; profit: number | null; status: ContractStatus }> => {
     const view = await deps.broker.openContract(contract.broker_contract_id);
-    if (view.status !== 'won' && view.status !== 'lost' && view.status !== 'sold') {
-        return { settled: false, profit: null, status: view.status };
+    const terminal = view.status === 'won' || view.status === 'lost' || view.status === 'sold';
+    if (typeof view.expiry_timeMs === 'number' && Number.isFinite(view.expiry_timeMs) && view.expiry_timeMs > 0) {
+        const previousExpiry = contract.expiry_time_utc;
+        const previousDrift = contract.expiry_drift_ms;
+        contract.expiry_time_utc = toUtcIso(view.expiry_timeMs);
+        if (Number.isFinite(expectedExpiryMs)) {
+            contract.expiry_drift_ms = view.expiry_timeMs - expectedExpiryMs!;
+        }
+        if (!terminal && (contract.expiry_time_utc !== previousExpiry || contract.expiry_drift_ms !== previousDrift)) {
+            await deps.store.saveContract(contract);
+        }
     }
+    if (!terminal) return { settled: false, profit: null, status: view.status };
     const duplicate = await deps.store.hasSettlement(contract.broker_contract_id, contract.loginid);
     if (duplicate) return { settled: true, profit: contract.profit ?? 0, status: contract.status as ContractStatus };
 
@@ -256,16 +267,20 @@ const settleContractOnce = async (
     session.updated_at = toUtcIso(deps.clock.nowMs());
     await deps.store.saveSession(session);
 
-    const plannedExpiry = contract.expiry_time_utc ? fromUtcIso(contract.expiry_time_utc) : null;
+    const plannedExpiry = Number.isFinite(expectedExpiryMs) ? expectedExpiryMs!
+        : contract.expiry_time_utc ? fromUtcIso(contract.expiry_time_utc) : null;
     const drift = plannedExpiry && view.observedTerminalMs ? view.observedTerminalMs - plannedExpiry : null;
     await journal(deps, session.id, layer.id, 'settlement', {
         broker_contract_id: contract.broker_contract_id,
         symbol: contract.symbol,
-        planned_settlement_utc: contract.expiry_time_utc,
+        planned_settlement_utc: plannedExpiry !== null ? toUtcIso(plannedExpiry) : null,
         actual_settlement_utc: toUtcIso(view.observedTerminalMs ?? deps.clock.nowMs()),
         drift_ms: drift,
         profit: view.profit,
-        detail: { status: view.status, stake: contract.stake, currency: contract.currency },
+        detail: {
+            status: view.status, stake: contract.stake, currency: contract.currency,
+            broker_expiry_utc: contract.expiry_time_utc, expiry_drift_ms: contract.expiry_drift_ms,
+        },
     });
     return { settled: true, profit: view.profit, status: view.status };
 };
@@ -413,7 +428,9 @@ export const forceSyncLayer = async (
         throw new EngineError('Session cannot accept a Force Sync entry in its current state.', 'TERMINAL');
     const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
     if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
-    if (layer.is_bridge) throw new EngineError('A Force Sync entry is already pending for this layer.', 'ALREADY_BRIDGE');
+    if (layer.status === 'bridge_pending' || (layer.is_bridge && layer.status === 'open_contract')) {
+        throw new EngineError('A Force Sync entry is already pending for this layer.', 'ALREADY_BRIDGE');
+    }
     if (layer.suppress_auto_replace || ['stopped', 'manually_sold', 'completed'].includes(layer.status)) {
         throw new EngineError('Force Sync requires an active layer.', 'LAYER_INACTIVE');
     }
@@ -642,12 +659,12 @@ const attemptPurchase = async (
     intent.status = 'proposal_ok';
     intent.proposal_id = proposal.id;
     intent.updated_at = toUtcIso(deps.clock.nowMs());
-    await deps.store.saveIntent(intent);
 
     // Full-grid entries: expiry ≈ boundary + configured duration (grid and
     // duration are independent — §3). Bridges: expiry ≈ the target boundary.
     const expiryTarget =
         opts.isBridge ? boundaryMs : boundaryMs + durationValue * UNIT_MS[durationUnit];
+    intent.requested_expiry_utc = toUtcIso(expiryTarget);
     if (proposal.expiryMs != null && Math.abs(proposal.expiryMs - expiryTarget) > deps.alignmentToleranceMs) {
         intent.status = 'aborted';
         intent.error = `Broker expiry ${proposal.expiryMs} is off the targeted boundary ${expiryTarget} beyond tolerance — entry blocked (no off-grid purchase).`;
@@ -658,6 +675,7 @@ const attemptPurchase = async (
         return measured;
     }
 
+    await deps.store.saveIntent(intent);
     const currentSession = await deps.store.loadSession(session.id);
     const currentEntitlement = await deps.store.getEntitlement(session.user_id);
     const deadline = currentSession?.strategy.trading_deadline_utc;
@@ -813,7 +831,7 @@ const attemptPurchase = async (
                 dueMs: expiryMs - PREPARE_HORIZON_MS,
                 dedupeKey: buildDedupeKey(layer.id, 'pre_expiry', expiryMs),
                 nowMs: now2,
-                payload: { broker_contract_id: buyResult.contract_id },
+                payload: { broker_contract_id: buyResult.contract_id, expected_expiry_ms: expiryTarget },
             })
         );
     }
@@ -826,7 +844,7 @@ const attemptPurchase = async (
             dueMs: expiryMs + (deps.reconcilePollMs ?? 2000),
             dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', expiryMs),
             nowMs: now2,
-            payload: { broker_contract_id: buyResult.contract_id },
+            payload: { broker_contract_id: buyResult.contract_id, expected_expiry_ms: expiryTarget },
         })
     );
     return measured;
@@ -1071,7 +1089,7 @@ const bridgeDue = async (
         (await deps.store.listOpenContracts(session.id)).some(contract => contract.layer_id === layer.id)) {
         return { ...base, action: 'bridge_previous_trade_pending' };
     }
-    if (payload.prefer_immediate && !layer.is_bridge) {
+    if (payload.prefer_immediate && layer.status !== 'bridge_pending') {
         layer.is_bridge = true;
         layer.status = 'bridge_pending';
         layer.bridge_target_boundary_utc = toUtcIso(boundaryMs);
@@ -1162,7 +1180,9 @@ const reconcileEvent = async (
     session: RangeSession,
     base: Omit<ProcessedEventResult, 'action'>
 ): Promise<ProcessedEventResult> => {
-    const payload = (event.payload ?? {}) as { broker_contract_id?: string; reconcile_unknown_intent?: string };
+    const payload = (event.payload ?? {}) as {
+        broker_contract_id?: string; reconcile_unknown_intent?: string; expected_expiry_ms?: number;
+    };
     const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
     if (!layer) return { ...base, action: 'layer_missing' };
 
@@ -1248,26 +1268,39 @@ const reconcileEvent = async (
     if (!brokerContractId) return { ...base, action: 'reconcile_missing_contract' };
     const contract = await deps.store.loadContractByBrokerId(brokerContractId, session.loginid);
     if (!contract) return { ...base, action: 'contract_missing' };
+    if (['won', 'lost', 'sold', 'cancelled'].includes(contract.status)) {
+        return { ...base, action: 'already_settled' };
+    }
 
-    const outcome = await settleContractOnce(deps, session, layer, contract);
+    const expectedExpiry = payload.expected_expiry_ms ??
+        (layer.is_bridge && layer.bridge_target_boundary_utc ? Date.parse(layer.bridge_target_boundary_utc) : undefined);
+    const outcome = await settleContractOnce(deps, session, layer, contract, expectedExpiry);
     if (!outcome.settled) {
-        // Still open: bounded re-poll — no permanent watch loop.
+        // An open contract with a known expiry cannot settle before that expiry.
+        const expiryMs = contract.expiry_time_utc ? Date.parse(contract.expiry_time_utc) : expectedExpiry;
+        const now = deps.clock.nowMs();
+        const nextPollMs = Math.max(now, Number.isFinite(expiryMs) ? expiryMs! : now) + (deps.reconcilePollMs ?? 2000);
         await deps.store.putEvent(
             makeEvent({
                 id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'settlement_reconcile',
-                dueMs: deps.clock.nowMs() + (deps.reconcilePollMs ?? 2000),
-                dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', Date.now()),
+                dueMs: nextPollMs,
+                dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', nextPollMs),
                 nowMs: deps.clock.nowMs(),
-                payload: { broker_contract_id: brokerContractId },
+                payload: {
+                    broker_contract_id: brokerContractId,
+                    ...(Number.isFinite(expectedExpiry) ? { expected_expiry_ms: expectedExpiry } : {}),
+                },
             })
         );
         return { ...base, action: 'still_open_repolled' };
     }
 
     layer.status = 'waiting_boundary';
+    layer.is_bridge = false;
+    layer.bridge_target_boundary_utc = null;
     layer.cumulative_pl = Math.round((layer.cumulative_pl + (outcome.profit ?? 0)) * 100) / 100;
     await deps.store.saveLayer(layer);
 

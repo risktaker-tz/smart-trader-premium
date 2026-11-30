@@ -439,3 +439,19 @@
 .range-run-transactions .transactions__scrollbar { overflow-y: auto; max-height: calc(100% - 4rem); }
 .range-run-journal .journal__item-list { overflow-y: auto; }
 .range-run-journal .journal__text { font-size: 1.3rem; line-height: 1.5; overflow-wrap: anywhere; }
+
+.range-resale {
+    display: grid;
+    gap: 0.25rem;
+    white-space: nowrap;
+
+    time {
+        font-size: 0.9em;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.range-resale__status {
+    display: inline-block;
+    min-width: 8rem;
+}

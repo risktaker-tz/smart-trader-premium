@@ -22,6 +22,7 @@ import { generateDerivOAuthUrl, getDerivOAuthIssuedAt, isDerivOAuthExpired, setS
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
 import RangeActivityDrawer from './range-activity-drawer';
+import RangeResaleQuote from './range-resale-quote';
 import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, TERMINAL_SESSION_STATUSES, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
@@ -518,19 +519,19 @@ const RangeTraderPage = () => {
         }
     };
 
-    const forceSync = async () => {
-        if (!active || !canExtendSession || !(await guard())) return;
+    const canForceSync = (layer: TLayer) => Boolean(canExtendSession &&
+        active?.session.status !== 'buy_outcome_unknown' && !layer.suppress_auto_replace &&
+        layer.status === 'waiting_boundary' && !active?.open_contracts.some(contract => contract.layer_id === layer.id));
+    const defaultSyncLayer = active?.layers.find(canForceSync);
+
+    const forceSync = async (layer: TLayer) => {
+        if (!active || !canForceSync(layer) || !(await guard())) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
         setMessage(null);
         try {
             if (connectionNeedsRefresh && !await linkSelectedAccount()) return;
             if (client.loginid !== selectedLoginId) return;
-            const layer = active.layers.find((l) => !l.is_bridge && !l.suppress_auto_replace);
-            if (!layer) {
-                notify('error', 'No eligible layer for Force Sync.');
-                return;
-            }
             const res = await premiumRequest<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }>('/range', {
                 method: 'POST',
                 body: { op: 'force_sync', session_id: active.session.id, layer_id: layer.id },
@@ -575,12 +576,12 @@ const RangeTraderPage = () => {
         }
     };
 
-    const sell = async (scope: 'one' | 'selected' | 'all_eligible', ids: string[] = []) => {
-        if (!active || !(await guard())) return;
+    const sell = async (scope: 'one' | 'selected' | 'all_eligible', ids: string[] = [], session = active?.session) => {
+        if (!session || session.loginid !== selectedLoginId || !(await guard())) return;
         try {
             const res = await premiumRequest<{ results: Array<{ state: string; broker_contract_id: string; error: string | null }> }>('/range', {
                 method: 'POST',
-                body: { op: 'sell', session_id: active.session.id, scope, contract_row_ids: ids },
+                body: { op: 'sell', session_id: session.id, scope, contract_row_ids: ids },
             });
             if (res.ok && res.data) {
                 const summary = res.data.results.map((r) => `${r.state}`).join(', ') || 'no eligible contracts';
@@ -628,8 +629,9 @@ const RangeTraderPage = () => {
         URL.revokeObjectURL(a.href);
     };
 
-    const allOpen = sessions.flatMap((s) => s.open_contracts.map((c) => ({ ...c, session: s.session })));
-    const allLayers = sessions.flatMap((s) => s.layers.map((l) => ({ ...l, session: s.session })));
+    const allOpen = accountSessions.flatMap(({ session, open_contracts }) => open_contracts.map(contract => ({ ...contract, session })));
+    const allLayers = accountSessions.flatMap(({ layers }) => layers);
+    const selectedOpenIds = (active?.open_contracts ?? []).filter(contract => selectedContracts.has(contract.id)).map(contract => contract.id);
 
     /* ================================================================== */
     return (
@@ -805,7 +807,7 @@ const RangeTraderPage = () => {
                                 <th>{localize('Start (local)')}</th>
                                 <th>{localize('Expected expiry (local)')}</th>
                                 <th>{localize('Status')}</th>
-                                <th>{localize('P/L')}</th>
+                                <th>{localize('Live resale')}</th>
                                 <th>{localize('Action')}</th>
                             </tr>
                         </thead>
@@ -820,6 +822,7 @@ const RangeTraderPage = () => {
                                             type='checkbox'
                                             aria-label={localize('Select contract')}
                                             checked={selectedContracts.has(c.id)}
+                                            disabled={c.session.id !== active?.session.id}
                                             onChange={(e) => {
                                                 const next = new Set(selectedContracts);
                                                 if (e.target.checked) next.add(c.id);
@@ -834,9 +837,17 @@ const RangeTraderPage = () => {
                                     <td>{shortLocal(c.purchase_time_utc)}</td>
                                     <td>{shortLocal(c.expiry_time_utc)}</td>
                                     <td><Chip tone='open'>{c.status}</Chip></td>
-                                    <td className={signed(c.profit)}>{money(c.profit)}</td>
                                     <td>
-                                        <button className='range-btn range-btn--ghost' onClick={() => sell('one', [c.id])}>
+                                        <RangeResaleQuote
+                                            key={c.id}
+                                            accountId={selectedLoginId}
+                                            contractId={c.broker_contract_id}
+                                            stake={c.stake}
+                                            currency={c.session.currency}
+                                        />
+                                    </td>
+                                    <td>
+                                        <button className='range-btn range-btn--ghost' disabled={busy} onClick={() => sell('one', [c.id], c.session)}>
                                             {localize('Sell')}
                                         </button>
                                     </td>
@@ -846,13 +857,13 @@ const RangeTraderPage = () => {
                     </table>
                 </div>
                 <div className='range-actions'>
-                    <button className='range-btn range-btn--ghost' disabled={selectedContracts.size === 0 || !active} onClick={() => sell('selected', [...selectedContracts])}>
-                        {localize(`Sell Selected (${selectedContracts.size})`)}
+                    <button className='range-btn range-btn--ghost' disabled={busy || selectedOpenIds.length === 0 || !active} onClick={() => sell('selected', selectedOpenIds)}>
+                        {localize(`Sell Selected (${selectedOpenIds.length})`)}
                     </button>
-                    <button className='range-btn range-btn--ghost' disabled={allOpen.length === 0 || !active} onClick={() => sell('all_eligible', [])}>
-                        {localize(`Sell All Eligible (${allOpen.length})`)}
+                    <button className='range-btn range-btn--ghost' disabled={busy || !active?.open_contracts.length} onClick={() => sell('all_eligible', [])}>
+                        {localize(`Sell All Eligible (${active?.open_contracts.length ?? 0})`)}
                     </button>
-                    <span className='range-actions__note'>{localize('Each sale is reported separately. Sold positions are not reopened.')}</span>
+                    <span className='range-actions__note'>{localize('Deriv updates resale offers live. The final sale price can change before execution.')}</span>
                 </div>
 
                 <div className='range-layers'>
@@ -861,10 +872,15 @@ const RangeTraderPage = () => {
                         <div className='range-layer-row' key={l.id}>
                             <strong>{l.label}</strong>
                             <span>{l.config.symbol} · {l.config.contract_type}</span>
-                            {l.is_bridge ? <Chip tone='restricted'>bridge</Chip> : null}
+                            {l.is_bridge && l.status !== 'waiting_boundary' ? <Chip tone='restricted'>{localize('Bridge')}</Chip> : null}
                             <Chip tone={l.suppress_auto_replace ? 'settled' : 'open'}>{l.status.replace(/_/g, ' ')}</Chip>
                             <span>{localize('next')}: {localTime(l.next_boundary_utc)}</span>
                             <span className={signed(l.cumulative_pl)}>{money(l.cumulative_pl)}</span>
+                            <button className='range-btn range-btn--ghost' disabled={busy || !canForceSync(l)}
+                                aria-label={localize('Force Sync {{layer}}', { layer: l.label })}
+                                onClick={() => void forceSync(l)}>
+                                <TimerReset size={15} /> {localize('Force Sync')}
+                            </button>
                             <button className='range-btn range-btn--ghost' onClick={() => stopLayer(l.id)}>{localize('Stop layer')}</button>
                         </div>
                     ))}
@@ -891,7 +907,7 @@ const RangeTraderPage = () => {
                     <button className='range-btn range-btn--ghost' disabled={busy || !active} onClick={stopSession}>
                         <Square size={15} /> {localize('Stop')}
                     </button>
-                    <button className='range-btn range-btn--ghost' disabled={busy || !canExtendSession} onClick={forceSync}>
+                    <button className='range-btn range-btn--ghost' disabled={busy || !defaultSyncLayer} onClick={() => defaultSyncLayer && void forceSync(defaultSyncLayer)}>
                         <TimerReset size={15} /> {localize('Force Sync')}
                     </button>
                     <button className='range-btn range-btn--ghost' disabled={busy} onClick={refreshActivity}>
