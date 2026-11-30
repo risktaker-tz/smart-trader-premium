@@ -179,15 +179,12 @@ describe('verification matrix — engine scenarios', () => {
         // Bridge expiry targets the boundary; broker drift is measured, not assumed.
         expect(Date.parse(contract.expiry_time_utc ?? '') - boundary).toBe(800); // MockBroker drift 800ms
         record('S4_force_sync_bridge', res.find(r => r.kind === 'bridge_due')?.measured);
-        // Bridge settles late by drift; the NEXT FULL boundary must be scheduled.
-        h.clock.setTo(boundary + 2000);
-        await processDueEvents(h.deps());
-        h.clock.setTo(boundary + 1200 + 2000);
-        await processDueEvents(h.deps()); // settle (expiry 800ms + poll 1000)
+        h.clock.setTo(boundary + 3200);
+        await processDueEvents(h.deps()); // confirmed receipt queues the full-duration continuation
         const events = await h.store.listPendingEvents(session.id);
         const nextEntry = events.find(e => e.kind === 'entry_due');
         expect(nextEntry).toBeTruthy();
-        expect(Date.parse(nextEntry!.due_utc)).toBe(boundary + G15 * 1000); // full-grid continuation
+        expect(Date.parse(nextEntry!.due_utc)).toBeLessThanOrEqual(h.clock.nowMs()); // immediate full-duration continuation
         const [settledLayer] = await h.store.listLayers(session.id);
         expect(settledLayer.is_bridge).toBe(false);
         expect(settledLayer.bridge_target_boundary_utc).toBe(null);
@@ -321,18 +318,15 @@ describe('verification matrix — engine scenarios', () => {
         const layers = await h.store.listLayers(session.id);
         expect(layers.find(l => l.seq === 1)!.suppress_auto_replace).toBe(true);
         expect(layers.find(l => l.seq === 2)!.suppress_auto_replace).toBe(false);
-        // Let everything settle; layer 2 schedules the next boundary, layer 1 never re-enters.
+        // The unsold layer can enter again as soon as its settlement is confirmed.
+        const buysAfterSell = h.broker.stats.buys;
         h.clock.advance(G15 * 1000 + 3000);
-        await processDueEvents(h.deps());
-        h.clock.advance(2000);
         await processDueEvents(h.deps());
         const events = await h.store.listPendingEvents(session.id);
         const l1Entries = events.filter(e => e.layer_id === l1.id && e.kind === 'entry_due');
         expect(l1Entries).toHaveLength(0);
-        const buysAfterSell = h.broker.stats.buys;
-        h.clock.advance(G15 * 1000);
         await processDueEvents(h.deps());
-        expect(h.broker.stats.buys - buysAfterSell).toBe(1); // only layer 2
+        expect(h.broker.stats.buys - buysAfterSell).toBe(1);
     });
 
     test('S12: Sell Selected with a non-sellable contract → partial results accurately shown', async () => {
@@ -391,7 +385,7 @@ describe('verification matrix — engine scenarios', () => {
         expect(pending.every(e => e.kind === 'settlement_reconcile' || e.status === 'cancelled')).toBe(true);
     });
 
-    test('S15: broker settles late → next ELIGIBLE boundary decision, no blind recovery buy', async () => {
+    test('S15: broker settles late → immediate full-duration continuation after confirmation', async () => {
         const h = harness({ delayedSettleMs: 2000 });
         h.clock.setTo(T0);
         const session = await startSession(h.deps(), buildCmd());
@@ -405,14 +399,21 @@ describe('verification matrix — engine scenarios', () => {
         const events1 = await h.store.listPendingEvents(session.id);
         expect(events1.some(e => e.kind === 'settlement_reconcile')).toBe(true);
         // Settle at expiry+2.5s (past the boundary by drift+2.5s): the next
-        // entry is the following boundary, never a mid-cycle chase.
+        // entry is scheduled immediately once confirmation arrives.
         h.clock.setTo(expiry + 2500);
         const res = await processDueEvents(h.deps());
         expect(res.some(r => r.action === 'settled_next_scheduled')).toBe(true);
         const events = await h.store.listPendingEvents(session.id);
         const entry = events.find(e => e.kind === 'entry_due')!;
         expect(Date.parse(entry.due_utc)).toBeGreaterThanOrEqual(expiry);
-        expect(Date.parse(entry.due_utc) % (G15 * 1000)).toBe(0); // on-grid
+        expect(Date.parse(entry.due_utc)).toBe(h.clock.nowMs());
+        await processDueEvents(h.deps());
+        const [next] = await h.store.listOpenContracts(session.id);
+        expect(next.broker_contract_id === contract.broker_contract_id).toBe(false);
+        expect(Date.parse(next.expiry_time_utc!) - Date.parse(next.purchase_time_utc!)).toBeGreaterThanOrEqual(G15 * 1000 - 1000);
+        expect(h.broker.stats.buys).toBe(2);
+        await processDueEvents(h.deps());
+        expect(h.broker.stats.buys).toBe(2);
     });
 
     test('S16: session finished with no future work → no pointless watchers remain', async () => {

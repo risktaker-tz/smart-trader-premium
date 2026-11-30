@@ -527,7 +527,7 @@ const attemptPurchase = async (
     session: RangeSession,
     layer: RangeLayer,
     boundaryMs: number,
-    opts: { isBridge: boolean; durationOverride?: { value: number; unit: import('./types').DurationUnit }; qualification?: Awaited<ReturnType<typeof requalify>> }
+    opts: { isBridge: boolean; previousContract?: string; durationOverride?: { value: number; unit: import('./types').DurationUnit }; qualification?: Awaited<ReturnType<typeof requalify>> }
 ): Promise<ProcessedEventResult['measured']> => {
     const now = deps.clock.nowMs();
     const measured: Record<string, number> = { planned_boundary_ms: boundaryMs };
@@ -539,7 +539,9 @@ const attemptPurchase = async (
     }
 
     // Persist the intent before asking for a quote or submitting an order.
-    const key = boundaryId(session.id, layer.id, layer.boundary_seconds, boundaryMs);
+    const key = opts.previousContract
+        ? `${session.id}:${layer.id}:after:${opts.previousContract}`
+        : boundaryId(session.id, layer.id, layer.boundary_seconds, boundaryMs);
     const existing = await deps.store.findIntent(key);
     if (existing && existing.status !== 'rejected' && existing.status !== 'aborted') {
         return measured;
@@ -635,6 +637,7 @@ const attemptPurchase = async (
 
     // Proposal, then verify the broker's expiry against the target boundary.
     let proposal;
+    const quoteRequestedAt = deps.clock.nowMs();
     try {
         proposal = await deps.broker.propose({
             accountCurrency: session.currency,
@@ -663,7 +666,7 @@ const attemptPurchase = async (
     // Full-grid entries: expiry ≈ boundary + configured duration (grid and
     // duration are independent — §3). Bridges: expiry ≈ the target boundary.
     const expiryTarget =
-        opts.isBridge ? boundaryMs : boundaryMs + durationValue * UNIT_MS[durationUnit];
+        opts.isBridge ? boundaryMs : (opts.previousContract ? quoteRequestedAt : boundaryMs) + durationValue * UNIT_MS[durationUnit];
     intent.requested_expiry_utc = toUtcIso(expiryTarget);
     if (proposal.expiryMs != null && Math.abs(proposal.expiryMs - expiryTarget) > deps.alignmentToleranceMs) {
         intent.status = 'aborted';
@@ -814,7 +817,7 @@ const attemptPurchase = async (
         grid_seconds: layer.boundary_seconds,
         drift_ms: contract.expiry_drift_ms,
         amount: contract.stake,
-        detail: { is_bridge: opts.isBridge, longcode: buyResult.longcode },
+        detail: { is_bridge: opts.isBridge, continued_after_settlement: Boolean(opts.previousContract), longcode: buyResult.longcode },
     });
 
     // Arm only useful future events: near-expiry preparation and settlement
@@ -1024,18 +1027,25 @@ const entryDue = async (
                 payload: { broker_contract_id: openForLayer[0].broker_contract_id },
             })
         );
-        // The follow-up entry is scheduled by the settlement handler at the
-        // next ELIGIBLE boundary — never off-grid chasing.
+        // Confirmed settlement decides when this layer can enter again.
         return { ...base, action: 'deferred_previous_open' };
     }
 
     // On-boundary check with the verified tolerance: "due now" purchases
     // immediately; a boundary already missed beyond tolerance is skipped
     // without chasing the price off-grid.
-    const payload = (event.payload ?? {}) as { boundary_ms?: number };
+    const payload = (event.payload ?? {}) as { boundary_ms?: number; previous_contract?: string };
+    if (payload.previous_contract) {
+        const prior = await deps.store.loadContractByBrokerId(payload.previous_contract, session.loginid);
+        if (!prior || prior.session_id !== session.id || prior.layer_id !== layer.id ||
+            !['won', 'lost'].includes(prior.status) || prior.sell_requested) {
+            return { ...base, action: 'previous_settlement_not_eligible' };
+        }
+    }
     const targetBoundary = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
     const now = deps.clock.nowMs();
-    if (!isBoundaryDue(now, targetBoundary, deps.onBoundaryToleranceMs) && now - targetBoundary > deps.onBoundaryToleranceMs) {
+    if (!payload.previous_contract && !isBoundaryDue(now, targetBoundary, deps.onBoundaryToleranceMs) &&
+        now - targetBoundary > deps.onBoundaryToleranceMs) {
         // Boundary passed beyond tolerance: do NOT buy late — schedule next.
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },
@@ -1046,7 +1056,9 @@ const entryDue = async (
 
     let measured;
     try {
-        measured = await attemptPurchase(deps, session, layer, targetBoundary, { isBridge: false });
+        measured = await attemptPurchase(deps, session, layer, targetBoundary, {
+            isBridge: false, previousContract: payload.previous_contract,
+        });
     } catch (error) {
         if (!isBrokerRateLimit(error)) throw error;
         const retryAt = brokerRetryAt(deps.clock.nowMs(), error);
@@ -1367,7 +1379,20 @@ const reconcileEvent = async (
         }
     }
 
-    await scheduleNextEntry(deps, fresh, layer);
+    if (layer.suppress_auto_replace) return { ...base, action: 'settled_no_continuation' };
+
+    const now = deps.clock.nowMs();
+    const entry = makeEvent({
+        id: makeId(),
+        sessionId: fresh.id,
+        layerId: layer.id,
+        kind: 'entry_due',
+        dueMs: now,
+        dedupeKey: `${layer.id}:entry_due:after:${brokerContractId}`,
+        nowMs: now,
+        payload: { boundary_ms: now, previous_contract: brokerContractId },
+    });
+    await deps.store.putEvent(entry);
     return { ...base, action: 'settled_next_scheduled' };
 };
 

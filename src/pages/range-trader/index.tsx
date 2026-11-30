@@ -642,6 +642,14 @@ const RangeTraderPage = () => {
                     busy={busy}
                     notice={message}
                     onReconnect={reconnectRequired ? reconnectDeriv : undefined}
+                    onManageTrade={id => {
+                        run_panel.toggleDrawer(false);
+                        requestAnimationFrame(() => {
+                            const row = document.getElementById(`range-contract-${id}`);
+                            row?.scrollIntoView({ block: 'center', inline: 'nearest' });
+                            row?.focus({ preventScroll: true });
+                        });
+                    }}
             />
             <div className='range-trader__topbar'>
                 <div>
@@ -816,7 +824,7 @@ const RangeTraderPage = () => {
                                 <tr><td colSpan={9} className='range-table__empty'>{localize('No open contracts right now.')}</td></tr>
                             ) : null}
                             {allOpen.map((c) => (
-                                <tr key={c.id}>
+                                <tr key={c.id} id={`range-contract-${c.id}`} tabIndex={-1}>
                                     <td>
                                         <input
                                             type='checkbox'

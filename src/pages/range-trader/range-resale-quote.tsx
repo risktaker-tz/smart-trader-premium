@@ -15,6 +15,16 @@ type QuoteMessage = {
     subscription?: { id?: string };
     proposal_open_contract?: BrokerContractUpdate;
 };
+type QuoteSocket = {
+    connection: {
+        readyState: string | number;
+        addEventListener: (type: 'close', callback: () => void) => void;
+        removeEventListener: (type: 'close', callback: () => void) => void;
+    };
+    onMessage: () => { subscribe: (callback: (message: unknown) => void) => { unsubscribe: () => void } };
+    send: (request: { proposal_open_contract: 1; contract_id: number; subscribe: 1 }) => Promise<QuoteMessage>;
+    forget: (id: string) => Promise<unknown>;
+};
 type Quote = { offer: number; receivedAt: number };
 const MAX_QUOTE_AGE_MS = 15_000;
 
@@ -36,7 +46,7 @@ const RangeResaleQuote = ({ accountId, contractId, stake, currency }: {
             return;
         }
 
-        let source: typeof api_base.api = null;
+        let source: QuoteSocket | null = null;
         let cleanup: (() => void) | undefined;
         let expires = 0;
         const release = (reset: boolean) => {
@@ -50,7 +60,7 @@ const RangeResaleQuote = ({ accountId, contractId, stake, currency }: {
         };
 
         const refreshConnection = () => {
-            const api = api_base.api;
+            const api = api_base.api as unknown as QuoteSocket | null;
             const ready = api && Number(api.connection.readyState) === WebSocket.OPEN &&
                 api_base.is_authorized && api_base.account_id === accountId;
             if (!api || !ready) {
@@ -71,7 +81,7 @@ const RangeResaleQuote = ({ accountId, contractId, stake, currency }: {
             let socketClosed = false;
             let subscriptionId: string | undefined;
             const accept = (message: QuoteMessage) => {
-                if (disposed || api_base.api !== api || api_base.account_id !== accountId) return;
+                if (disposed || (api_base.api as unknown) !== api || api_base.account_id !== accountId) return;
                 const update = message.proposal_open_contract;
                 if (String(update?.contract_id) !== contractId || !update) return;
                 const raw = update.bid_price;
@@ -90,7 +100,7 @@ const RangeResaleQuote = ({ accountId, contractId, stake, currency }: {
             };
             const listener = api.onMessage().subscribe(message => {
                 const data = (message as { data?: QuoteMessage }).data;
-                if (subscriptionId && data?.subscription?.id === subscriptionId) accept(data);
+                if (subscriptionId && data && data.subscription?.id === subscriptionId) accept(data);
             });
             const onClose = () => {
                 socketClosed = true;
@@ -98,7 +108,7 @@ const RangeResaleQuote = ({ accountId, contractId, stake, currency }: {
             };
             api.connection.addEventListener('close', onClose);
             const forget = (id: string) => {
-                if (!socketClosed && api_base.api === api && Number(api.connection.readyState) === WebSocket.OPEN) {
+                if (!socketClosed && (api_base.api as unknown) === api && Number(api.connection.readyState) === WebSocket.OPEN) {
                     void Promise.resolve(api.forget(id)).catch(() => undefined);
                 }
             };
@@ -111,7 +121,7 @@ const RangeResaleQuote = ({ accountId, contractId, stake, currency }: {
             expires = Date.now() + MAX_QUOTE_AGE_MS;
             void (async () => {
                 try {
-                    const response = await api.send({ proposal_open_contract: 1, contract_id: numericId, subscribe: 1 }) as unknown as QuoteMessage;
+                    const response = await api.send({ proposal_open_contract: 1, contract_id: numericId, subscribe: 1 });
                     const id = response?.subscription?.id;
                     if (disposed) {
                         if (id) forget(id);

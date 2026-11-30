@@ -455,3 +455,18 @@
     display: inline-block;
     min-width: 8rem;
 }
+
+.range-run-summary .range-summary-trade {
+    margin: 0.8rem 0;
+
+    .dc-contract-card {
+        padding: 1rem;
+    }
+
+    .range-summary-trade__details {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 0.65rem;
+        margin-bottom: 0.75rem;
+    }
+}

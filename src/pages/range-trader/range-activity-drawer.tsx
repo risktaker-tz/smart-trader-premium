@@ -32,6 +32,7 @@ type Transaction = {
     status: string;
     currency: string;
     purchase_time_utc: string | null;
+    expiry_time_utc: string | null;
 };
 
 type JournalEntry = {
@@ -44,10 +45,11 @@ type Props = {
     busy: boolean;
     notice: { tone: 'info' | 'error'; text: string } | null;
     onReconnect?: () => void;
+    onManageTrade: (id: string) => void;
 };
 
 
-const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconnect }: Props) => {
+const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconnect, onManageTrade }: Props) => {
     const { run_panel } = useStore();
     const [host, setHost] = useState<HTMLElement | null>(null);
     const [activity, setActivity] = useState<{ id: string; trades: Transaction[]; error?: string } | null>(null);
@@ -73,6 +75,9 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
     if (!host) return null;
     const current = activity?.id === sessionId ? activity : null;
     const empty = localize('Start a Range Trader session to see activity.');
+    const isOpen = (trade: Transaction) => ['open', 'buy_outcome_unknown'].includes(trade.status);
+    const trades = current?.trades ?? [];
+    const latestTrades = [...trades.filter(isOpen), ...trades.filter(trade => !isOpen(trade))];
     return createPortal(
         <RunPanel activity={{
             statistics: session && current && !current.error ? {
@@ -95,6 +100,33 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                     <p>{session.status.replace(/_/g, ' ')}</p>
                     {session.last_error && <p role='status'>{session.last_error}</p>}
                     {current?.error && <p role='status'>{current.error}</p>}
+                    {!current && <p role='status'>{localize('Loading trades…')}</p>}
+                    {latestTrades.map(trade => {
+                        const profit = trade.profit === null ? null : Number(trade.profit);
+                        const money = (amount: number) => `${amount.toLocaleString(undefined, {
+                            minimumFractionDigits: 2, maximumFractionDigits: 2,
+                        })} ${trade.currency}`;
+                        const openedAt = trade.purchase_time_utc && new Date(trade.purchase_time_utc).toLocaleTimeString();
+                        const expiresAt = trade.expiry_time_utc && new Date(trade.expiry_time_utc).toLocaleTimeString();
+                        return <article key={trade.id} className='db-summary-card db-summary-card--additional range-summary-trade'>
+                            <div className='dc-contract-card'>
+                                <div className='range-summary-trade__details'>
+                                    <strong>{trade.symbol} · {trade.contract_type}</strong>
+                                    <span>{trade.status.replace(/_/g, ' ')}</span>
+                                    <span>{localize('Stake')} {money(Number(trade.stake))}</span>
+                                    {profit !== null && <strong className={profit < 0 ? 'pl-negative' : profit > 0 ? 'pl-positive' : undefined}>
+                                        {localize('P/L')} {profit > 0 ? '+' : ''}{money(profit)}
+                                    </strong>}
+                                    {openedAt && <span>{localize('Purchased')} {openedAt}</span>}
+                                    {expiresAt && <span>{localize('Expiry')} {expiresAt}</span>}
+                                </div>
+                                {trade.status === 'open' && <button type='button' className='range-btn range-btn--ghost'
+                                    onClick={() => onManageTrade(trade.id)}>
+                                    {localize('View offer and manage trade')}
+                                </button>}
+                            </div>
+                        </article>;
+                    })}
                 </> : <p>{empty}</p>}
             </div>,
             transactions: <div className='transactions run-panel-tab__content range-run-transactions'>

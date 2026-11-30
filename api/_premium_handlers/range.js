@@ -40,7 +40,7 @@ const buildDeps = (supabase, broker) => ({
     onBoundaryToleranceMs: Number(process.env.RANGE_BOUNDARY_TOLERANCE_MS || 2000),
     executionLatencyMs: Number(process.env.RANGE_EXECUTION_LATENCY_MS || 700),
     alignmentToleranceMs: Number(process.env.RANGE_ALIGNMENT_TOLERANCE_MS || 5000),
-    reconcilePollMs: 20000,
+    reconcilePollMs: 5000,
     skipBrokerPreparation: true,
 });
 
@@ -184,7 +184,7 @@ module.exports = async (req, res) => {
                 const sessionId = url.searchParams.get('session_id');
                 if (!sessionId) return sendJson(res, 400, { error: 'Choose a Range Trader session' });
                 const { data, error } = await supabase.from('range_contracts')
-                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,range_sessions!inner()')
+                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,expiry_time_utc,range_sessions!inner()')
                     .eq('range_sessions.user_id', user.id)
                     .eq('session_id', sessionId)
                     .order('created_at', { ascending: false })
@@ -421,7 +421,7 @@ module.exports = async (req, res) => {
 
 const nextRangeEvent = async (supabase, sessionId) => {
     const { data, error } = await supabase.from('range_events')
-        .select('id,kind,due_utc').eq('session_id', sessionId).eq('status', 'pending')
+        .select('id,kind,due_utc,payload').eq('session_id', sessionId).eq('status', 'pending')
         .order('due_utc', { ascending: true }).limit(1).maybeSingle();
     if (error) throw error;
     return data;
@@ -431,7 +431,7 @@ module.exports.nextRangeEvent = async sessionId => {
     const supabase = serviceClient();
     const event = await nextRangeEvent(supabase, sessionId);
     if (!event) return null;
-    if (event.kind === 'entry_due') {
+    if (event.kind === 'entry_due' && !event.payload?.previous_contract) {
         const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
         if (session?.account_kind === 'practice' && session.status === 'waiting_boundary') {
             return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
@@ -455,7 +455,7 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
             const event = await nextRangeEvent(supabase, sessionId);
             const dueMs = Date.parse(event?.due_utc || '');
             const gapMs = dueMs - deps.clock.nowMs();
-            if (event?.kind === 'entry_due' && gapMs > 0 && gapMs <= LEAD_MS) {
+            if (event?.kind === 'entry_due' && !event.payload?.previous_contract && gapMs > 0 && gapMs <= LEAD_MS) {
                 await warmRangeEntry({
                     broker, dueMs, signal,
                     mayContinue: async () => {
@@ -471,7 +471,10 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
                 });
             }
         }
-        await processDueEvents(deps, sessionId);
+        const processed = await processDueEvents(deps, sessionId);
+        if (processed.some(event => event.action === 'settled_next_scheduled')) {
+            await processDueEvents(deps, sessionId);
+        }
     });
     return true;
 };
