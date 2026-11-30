@@ -1,9 +1,10 @@
 import { useAuthActions } from '@/hooks/useAuthActions';
 import './landing-header.scss';
 
-// This app is served under the /premium base; brand assets live at
-// {BASE}/branding/. (Reference look: smart-traderz @ ae62b67.)
+// This app is served under the /premium base; the brand mark is this app's
+// own logo from the previous version (same asset the splash screen uses).
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
+const BRAND_MARK_SRC = `${BASE}/custom-logos/128X128-TST.png`;
 
 const LandingHeader = () => {
     const { handleLogin, handleSignUp } = useAuthActions();
@@ -14,8 +15,8 @@ const LandingHeader = () => {
                 <div className="landing-header__brand">
                     <img
                         className="landing-header__mark"
-                        src={`${BASE}/branding/smart-traders-icon-64.png`}
-                        alt="Smart Traders logo"
+                        src={BRAND_MARK_SRC}
+                        alt="Smart Traders Premium logo"
                     />
                     <span className="landing-header__name">Smart Traders</span>
                 </div>

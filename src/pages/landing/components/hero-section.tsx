@@ -1,9 +1,10 @@
 import { useAuthActions } from '@/hooks/useAuthActions';
 import './hero-section.scss';
 
-// This app is served under the /premium base; brand assets live at
-// {BASE}/branding/. (Reference look: smart-traderz @ ae62b67.)
+// This app is served under the /premium base; the panel mark is this app's
+// own logo from the previous version (same asset the splash screen uses).
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
+const BRAND_MARK_SRC = `${BASE}/custom-logos/128X128-TST.png`;
 
 const panelItems = [
     'Free automated bots',
@@ -93,7 +94,7 @@ const HeroSection = () => {
                         <div className="hero-section__panel-head">
                             <img
                                 className="hero-section__panel-mark"
-                                src={`${BASE}/branding/smart-traders-icon-128.png`}
+                                src={BRAND_MARK_SRC}
                                 alt=""
                                 aria-hidden="true"
                             />

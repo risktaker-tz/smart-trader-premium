@@ -37,7 +37,7 @@ export interface Env {
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z-]+)$/;
 const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
-const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|branding\/|(?:service-worker\.js|manifest\.json|preboot\.js|admin-manifest\.json|release\.json)$)/;
+const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|manifest\.json|preboot\.js|admin-manifest\.json|release\.json)$)/;
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
