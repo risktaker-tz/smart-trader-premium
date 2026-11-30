@@ -21,16 +21,30 @@ jobs:
       - name: Verify staging deployment settings
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ACCOUNT_ID_VARIABLE: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ACCOUNT_ID_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           if [[ -z "$CLOUDFLARE_API_TOKEN" ]]; then
             echo '::error::Add CLOUDFLARE_API_TOKEN under repository Actions Secrets.'
             exit 1
           fi
-          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[0-9a-fA-F]{32}$ ]]; then
-            echo '::error::Add the 32-character CLOUDFLARE_ACCOUNT_ID under repository Actions Variables.'
+          account_id=""
+          for candidate in "$ACCOUNT_ID_VARIABLE" "$ACCOUNT_ID_SECRET"; do
+            candidate="$(printf '%s' "$candidate" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | tr -d '\r\n')"
+            if [[ "$candidate" =~ ^[0-9a-fA-F]{32}$ ]]; then
+              account_id="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$account_id" ]]; then
+            if [[ -z "$ACCOUNT_ID_VARIABLE" && -z "$ACCOUNT_ID_SECRET" ]]; then
+              echo '::error::CLOUDFLARE_ACCOUNT_ID is absent from this repository’s Actions Variables and Secrets.'
+            else
+              echo '::error::CLOUDFLARE_ACCOUNT_ID must contain exactly 32 hexadecimal characters.'
+            fi
             exit 1
           fi
+          printf 'CLOUDFLARE_ACCOUNT_ID=%s\n' "$account_id" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -43,7 +57,6 @@ jobs:
       - name: Deploy the staging Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           npx --no-install wrangler deploy --config worker/wrangler.staging.toml
           npx --no-install wrangler deployments list --config worker/wrangler.staging.toml
