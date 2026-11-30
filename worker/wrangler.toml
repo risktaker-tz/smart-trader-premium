@@ -42,6 +42,11 @@ SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS
 
 # ── PRODUCTION ROUTES (applied ONLY after the owner-approved Namecheap
 #    delegation; verified against an active zone — MASTER BRIEF §13) ──
+# Exact patterns only: `premium*` (single wildcard) would ALSO match lookalike
+# paths such as /premium-example or /premiumize and shadow the Vercel origin
+# for them (route matrix §6.3: preserve the original app on every non-Premium
+# path). /premium alone is matched exactly; /premium/* covers deep links.
 # routes = [
-#   { pattern = "dsmarttraders.com/premium*", zone_name = "dsmarttraders.com" },
+#   { pattern = "dsmarttraders.com/premium", zone_name = "dsmarttraders.com" },
+#   { pattern = "dsmarttraders.com/premium/*", zone_name = "dsmarttraders.com" },
 # ]
