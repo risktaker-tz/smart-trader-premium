@@ -599,3 +599,25 @@ test('a confirmed Martingale loss changes the stake on the next scheduled purcha
     expect(second.stake).toBe(2);
     expect(h.broker.stats.buys).toBe(2);
 });
+
+test('After Losses waits for the configured number of confirmed Demo settlements', async () => {
+    const h = harness();
+    const cmd = buildCmd();
+    cmd.strategy.money_management = { system: 'martingale', parameter: 2, activation: { trigger: 'loss', threshold: 2 } };
+    const session = await startSession(h.deps(), cmd);
+    await processDueEvents(h.deps());
+
+    for (const expected of [1, 2]) {
+        const contract = (await h.store.listOpenContracts(session.id))[0];
+        expect(contract.stake).toBe(1);
+        h.broker.forceSettle(contract.broker_contract_id, 'lost');
+        h.clock.setTo(Date.parse(contract.expiry_time_utc!) + 3000);
+        await processDueEvents(h.deps());
+
+        const next = (await h.store.listPendingEvents(session.id)).find(event => event.kind === 'entry_due')!;
+        h.clock.setTo(Date.parse(next.due_utc));
+        await processDueEvents(h.deps());
+        expect((await h.store.listOpenContracts(session.id))[0].stake).toBe(expected);
+    }
+    expect(h.broker.stats.buys).toBe(3);
+});

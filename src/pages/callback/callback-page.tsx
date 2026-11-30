@@ -7,6 +7,7 @@ import {
     getOAuthClientId,
     getStoredOauthCodeVerifier,
     getStoredOauthState,
+    storeDerivOAuthExpiry,
 } from '@/utils/deriv-oauth';
 import { discardPaymentPermissionSnapshot } from '@/utils/payment-permission';
 import { Localize } from '@deriv-com/translations';
@@ -269,6 +270,7 @@ const CallbackPage = () => {
                 );
             }
 
+            storeDerivOAuthExpiry(tokenPayload.expires_in);
             const activeAccount = storeUserAccounts(user_accounts, 'deriv_v1');
             redirectAfterLogin(activeAccount.currency);
         };

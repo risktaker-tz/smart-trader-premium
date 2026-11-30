@@ -18,14 +18,15 @@ import { useStore } from '@/hooks/useStore';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { localize } from '@deriv-com/translations';
 import { premiumRequest } from '@/utils/premium/api';
+import { generateDerivOAuthUrl, isDerivOAuthExpired, setStoredOauthReturnPath } from '@/utils/deriv-oauth';
 import '../../components/premium/premium.scss';
 import './range-trader.scss';
-import { GRID_PRESETS_SECONDS, TERMINAL_SESSION_STATUSES, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
+import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, TERMINAL_SESSION_STATUSES, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
 
-type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string };
+type TConnection = { id: string; loginid: string; is_virtual: boolean; currency: string | null; status: string; auth_method?: string };
 type TWorkspaceSymbol = {
     underlying_symbol?: string;
     symbol?: string;
@@ -174,10 +175,11 @@ const RangeTraderPage = () => {
     const isPractice = Boolean(client.is_virtual);
     /* connections + catalog */
     const [connections, setConnections] = useState<TConnection[]>([]);
-    const connectionId = connections.find(connection =>
-        connection.loginid === selectedLoginId && connection.is_virtual === isPractice
-    )?.id ?? '';
+    const connection = connections.find(item => item.loginid === selectedLoginId && item.is_virtual === isPractice);
+    const connectionId = connection?.id ?? '';
     const [markets, setMarkets] = useState<TMarket[]>([]);
+    const [marketRetry, setMarketRetry] = useState(0);
+    const [marketsUnavailable, setMarketsUnavailable] = useState(false);
     const marketGroups = useMemo(() => {
         const groups = new Map<string, TMarket[]>();
         for (const market of markets) {
@@ -219,6 +221,12 @@ const RangeTraderPage = () => {
     const [takeProfit, setTakeProfit] = useState('');
     const [stopLoss, setStopLoss] = useState('');
     const [management, setManagement] = useState<MoneyManagementSystem>('none');
+    const [activation, setActivation] = useState<RangeActivationTrigger>('loss');
+    const [activationThreshold, setActivationThreshold] = useState('1');
+    const activationIsAmount = activation === 'drawdown' || activation === 'profit_target';
+    const triggerValue = Number(activationThreshold);
+    const activationValid = activationIsAmount ? Number.isFinite(triggerValue) && triggerValue >= 0.01
+        : Number.isSafeInteger(triggerValue) && triggerValue >= 1;
     const [recoveryRounds, setRecoveryRounds] = useState('2');
     const [multiplier, setMultiplier] = useState('2');
     const [fixedAmount, setFixedAmount] = useState('1');
@@ -227,11 +235,11 @@ const RangeTraderPage = () => {
         : management === 'add' ? Number(fixedAmount)
         : management === 'percentage' ? Number(balancePercent)
         : 0;
-    const adjustsAfterSettlement = management !== 'percentage' && management !== 'none';
+    const adjustsAfterSettlement = management !== 'none';
     const managementValid = (management !== 'martingale' || (parameter >= 1 && parameter <= 5)) &&
         (management !== 'add' || (Number.isFinite(parameter) && parameter > 0)) &&
         (management !== 'percentage' || (parameter > 0 && parameter <= 100)) &&
-        (!adjustsAfterSettlement || (Number.isInteger(Number(recoveryRounds)) && Number(recoveryRounds) >= 1 && Number(recoveryRounds) <= 8));
+        (!adjustsAfterSettlement || (activationValid && Number.isInteger(Number(recoveryRounds)) && Number(recoveryRounds) >= 1 && Number(recoveryRounds) <= 8));
     const [deadlineAmount, setDeadlineAmount] = useState('');
     const [deadlineUnit, setDeadlineUnit] = useState<keyof typeof DEADLINE_SECONDS>('minutes');
     const deadlineSeconds = deadlineAmount.trim() ? Number(deadlineAmount) * DEADLINE_SECONDS[deadlineUnit] : null;
@@ -248,6 +256,8 @@ const RangeTraderPage = () => {
     const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
+    const [reconnectRequired, setReconnectRequired] = useState(false);
+    useEffect(() => setReconnectRequired(false), [selectedLoginId]);
 
     const accountSessions = sessions.filter(({ session }) => session.loginid === selectedLoginId &&
         session.account_kind === (isPractice ? 'practice' : 'live'));
@@ -267,24 +277,41 @@ const RangeTraderPage = () => {
         setConnections(list.filter((c) => c.status === 'active'));
     }, []);
 
-    const connectAccount = async () => {
-        const token = selectedLoginId && client.getToken(selectedLoginId);
-        if (!token) {
-            notify('error', localize('Reconnect to Deriv before linking this account.'));
-            return;
+    const reconnectDeriv = async () => {
+        setStoredOauthReturnPath(window.location.pathname + window.location.search + window.location.hash);
+        try {
+            window.location.assign(await generateDerivOAuthUrl());
+        } catch {
+            notify('error', localize('Could not open Deriv sign-in. Try again.'));
         }
+    };
+
+    const linkSelectedAccount = async () => {
+        const token = selectedLoginId && client.getToken(selectedLoginId);
+        if (!token || isDerivOAuthExpired()) {
+            setReconnectRequired(true);
+            notify('error', localize('Reconnect to Deriv to authorize the selected account.'));
+            return null;
+        }
+        const res = await premiumRequest<{ connection: TConnection }>('/connections', {
+            method: 'POST',
+            body: { api_token: token, loginid: selectedLoginId, auth_method: 'oauth', practice_only: isPractice },
+        });
+        if (!res.ok || !res.data?.connection || res.data.connection.loginid !== selectedLoginId ||
+            res.data.connection.is_virtual !== isPractice) {
+            if (res.status === 401) setReconnectRequired(true);
+            notify('error', res.error || localize('Could not connect the selected Deriv account.'));
+            return null;
+        }
+        setReconnectRequired(false);
+        await loadConnections();
+        return res.data.connection.id;
+    };
+
+    const connectAccount = async () => {
         setBusy(true);
         try {
-            const res = await premiumRequest<{ connection: TConnection }>('/connections', {
-                method: 'POST',
-                body: { api_token: token, loginid: selectedLoginId, auth_method: 'oauth', practice_only: isPractice },
-            });
-            if (!res.ok || !res.data?.connection) {
-                notify('error', res.error || localize('Could not connect the selected Deriv account.'));
-                return;
-            }
-            await loadConnections();
-            notify('info', localize('Deriv account linked.'));
+            if (await linkSelectedAccount()) notify('info', localize('Deriv account linked.'));
         } finally {
             setBusy(false);
         }
@@ -324,7 +351,12 @@ const RangeTraderPage = () => {
         void (async () => {
             if (api_base.active_symbols_promise) await api_base.active_symbols_promise.catch(() => undefined);
             if (!current) return;
-            if (!api_base.active_symbols.length) await api_base.getActiveSymbols();
+            try {
+                if (!api_base.active_symbols.length || marketRetry > 0) await api_base.getActiveSymbols();
+            } catch {
+                if (current) setMarketsUnavailable(true);
+                return;
+            }
             if (!current) return;
 
             const marketsBySymbol = new Map<string, TMarket>();
@@ -340,12 +372,13 @@ const RangeTraderPage = () => {
             }
             const options = [...marketsBySymbol.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
             setMarkets(options);
+            setMarketsUnavailable(options.length === 0);
             if (options.length) {
                 setSymbol(previous => marketsBySymbol.has(previous) ? previous : (options.find(option => !option.closed) ?? options[0]).symbol);
             }
         })();
         return () => { current = false; };
-    }, [selectedLoginId]);
+    }, [selectedLoginId, marketRetry]);
 
     useEffect(() => {
         if (!symbol || !markets.length) return;
@@ -357,11 +390,11 @@ const RangeTraderPage = () => {
                 if (!response?.contracts_for || response.error?.code) throw new Error(localize('Contract types are unavailable for this market.'));
                 setCatalog({ symbol, families: normalizeContractFamilies(response.contracts_for.available) });
             } catch {
-                if (current) setCatalog({ symbol, families: [], error: localize('Market contract data is unavailable. Select another market or reopen Range Trader to retry.') });
+                if (current) setCatalog({ symbol, families: [], error: localize('Market contract data is unavailable. Select another market or try again.') });
             }
         })();
         return () => { current = false; };
-    }, [symbol, markets.length]);
+    }, [symbol, markets.length, selectedLoginId, marketRetry]);
 
     /* -------- derived scheduling preview (shared core, client side) -------- */
     const boundary = useMemo(() => nextBoundaryMs(nowMs, gridSeconds), [nowMs, gridSeconds]);
@@ -404,14 +437,21 @@ const RangeTraderPage = () => {
     };
 
     const startSession = async () => {
-        if (!connectionId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || !(await guard())) return;
+        if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || !(await guard())) return;
         try {
-            const res = await premiumRequest<{ session: TSession; note?: string }>('/range', {
+            if (connection?.auth_method !== 'api_token' && isDerivOAuthExpired()) {
+                setReconnectRequired(true);
+                notify('error', localize('Your Deriv sign-in has expired. Reconnect, then press Start again.'));
+                return;
+            }
+            const id = connectionId || await linkSelectedAccount();
+            if (!id || client.loginid !== selectedLoginId) return;
+            const start = (id: string) => premiumRequest<{ session?: TSession; note?: string; code?: string }>('/range', {
                 method: 'POST',
                 body: {
                     op: 'start',
                     name: `Range ${gridLabel(gridSeconds)} ${symbol}`,
-                    deriv_connection_id: connectionId,
+                    deriv_connection_id: id,
                     deadline_after_seconds: deadlineSeconds,
                     strategy: {
                         duration_value: Number(durationValue),
@@ -425,7 +465,11 @@ const RangeTraderPage = () => {
                         max_trades_per_session: Number(maxTrades) || 20,
                         max_layers: Number(maxLayers) || 3,
                         max_recovery_rounds: Number(recoveryRounds) || 0,
-                        money_management: { system: management, parameter },
+                        money_management: {
+                            system: management,
+                            parameter,
+                            activation: adjustsAfterSettlement ? { trigger: activation, threshold: triggerValue } : undefined,
+                        },
                         take_profit: takeProfit ? Number(takeProfit) : null,
                         stop_loss: stopLoss ? Number(stopLoss) : null,
                         allow_sub_15m_supervised: false,
@@ -433,7 +477,15 @@ const RangeTraderPage = () => {
                     layers: [tradeSelection],
                 },
             });
+            let res = await start(id);
+            if (connectionId && connection?.auth_method !== 'api_token' && res.data?.code === 'DERIV_REAUTH_REQUIRED') {
+                const relinked = await linkSelectedAccount();
+                if (!relinked || client.loginid !== selectedLoginId) return;
+                res = await start(relinked);
+            }
+            if (res.data?.code === 'DERIV_REAUTH_REQUIRED') setReconnectRequired(true);
             if (res.ok && res.data?.session) {
+                setReconnectRequired(false);
                 setActiveSessionId(res.data.session.id);
                 notify('info', res.data.note || 'Session armed on the UTC grid.');
                 await Promise.all([loadSessions(), loadJournal()]);
@@ -586,6 +638,11 @@ const RangeTraderPage = () => {
                 </div>
             ) : null}
 
+            {reconnectRequired ? (
+                <button className='range-btn range-btn--primary' disabled={busy} onClick={reconnectDeriv}>
+                    {localize('Reconnect to Deriv')}
+                </button>
+            ) : null}
             {message ? (
                 <div className={`range-message range-message--${message.tone}`} role='status'>{message.text}</div>
             ) : null}
@@ -599,7 +656,7 @@ const RangeTraderPage = () => {
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Market')}>
                         <select value={symbol} onChange={(e) => setSymbol(e.target.value)} disabled={!markets.length}>
-                            {!markets.length ? <option value={symbol}>{localize('Loading markets…')}</option> : null}
+                            {!markets.length ? <option value={symbol}>{marketsUnavailable ? localize('Markets unavailable') : localize('Loading markets…')}</option> : null}
                             {marketGroups.map(([category, options]) => (
                                 <optgroup key={category} label={category}>
                                     {options.map(market => (
@@ -633,7 +690,12 @@ const RangeTraderPage = () => {
                         <input type='text' inputMode={barrierType === 'digit' ? 'numeric' : 'decimal'} value={barrier} onChange={(e) => setBarrier(e.target.value)} aria-invalid={!barrierValid} />
                     </Field>
                 ) : null}
-                {currentCatalog?.error ? <div className='range-message range-message--error' role='status'>{currentCatalog.error}</div> : null}
+                {currentCatalog?.error && <div className='range-message range-message--error' role='status'>{currentCatalog.error}</div>}
+                {(marketsUnavailable || currentCatalog?.error) && (
+                    <button className='range-btn range-btn--ghost' onClick={() => setMarketRetry(count => count + 1)}>
+                        {localize('Reload markets and contracts')}
+                    </button>
+                )}
                 <p className='range-note'>
                     {localize('Available contracts and durations come from Deriv.')}
                 </p>
@@ -797,7 +859,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !connectionId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning)}
+                        disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning)}
                         onClick={startSession}
                     >
                         <Play size={15} /> {localize('Start')}
@@ -861,6 +923,22 @@ const RangeTraderPage = () => {
                             <Field label={localize('Max steps')}><input type='number' min={1} max={8} value={recoveryRounds} onChange={(e) => setRecoveryRounds(e.target.value)} /></Field>
                         )}
                     </div>
+                    {adjustsAfterSettlement && (
+                        <div className='range-grid range-grid--3'>
+                            <Field label={localize('When to Apply Money Management')}>
+                                <select value={activation} onChange={event => setActivation(event.target.value as RangeActivationTrigger)}>
+                                    {RANGE_ACTIVATION_OPTIONS.map(({ value, label }) => (
+                                        <option key={value} value={value}>{localize(label)}</option>
+                                    ))}
+                                </select>
+                            </Field>
+                            <Field label={activationIsAmount ? localize('Amount') : localize('Count')}>
+                                <input type='number' value={activationThreshold} min={activationIsAmount ? 0.01 : 1}
+                                    step={activationIsAmount ? 0.01 : 1} aria-invalid={!activationValid}
+                                    onChange={event => setActivationThreshold(event.target.value)} />
+                            </Field>
+                        </div>
+                    )}
                     {adjustsAfterSettlement && <p className='range-note'>{localize('The stake returns to Base Stake when the next step exceeds Maximum Stake or Max Steps.')}</p>}
                 </fieldset>
             </RangeCard>

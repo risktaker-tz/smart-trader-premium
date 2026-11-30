@@ -37,7 +37,7 @@ import { BrokerDurationCaps, planBridge, supportsDuration } from './force-sync';
 import { Broker } from './broker';
 import { UNIT_MS } from './types';
 import { buildDedupeKey, makeEvent, PREPARE_HORIZON_MS } from './events';
-import { evaluateRisk, nextManagedStake, nextRecoveryStake } from './risk';
+import { advanceManagedStake, evaluateRisk, nextManagedStake, nextRecoveryStake } from './risk';
 import { makeId, RangeStore } from './store';
 
 export interface EngineDeps {
@@ -504,7 +504,9 @@ const attemptPurchase = async (
         return measured;
     }
     const management = fresh.strategy.money_management;
-    const percentage = management?.system === 'percentage' ? management.parameter : null;
+    const percentage = management?.system === 'percentage' &&
+        (!management.activation || (layer.config.money_management?.active_steps ?? 0) > 0)
+        ? management.parameter : null;
     const balanceSnapshot = percentage === null ? null : await deps.store.getAccount(session.loginid);
     const stake = percentage !== null && balanceSnapshot
         ? Math.floor(balanceSnapshot.balance * percentage) / 100
@@ -662,6 +664,13 @@ const attemptPurchase = async (
     try {
         buyResult = await deps.broker.buy(proposal.id, proposal.ask_price);
     } catch (e) {
+        if ((e as { brokerRejected?: boolean }).brokerRejected) {
+            intent.status = 'rejected';
+            intent.error = (e as Error).message;
+            await deps.store.saveIntent(intent);
+            await journal(deps, session.id, layer.id, 'error', { detail: { reason: 'broker_rejected', message: intent.error } });
+            return measured;
+        }
         intent.status = 'outcome_unknown';
         intent.error = `Buy response lost: ${(e as Error).message}`;
         await deps.store.saveIntent(intent);
@@ -1185,14 +1194,18 @@ const reconcileEvent = async (
     if (layer.config.money_management?.contract_id !== brokerContractId) {
         const won = outcome.status === 'won';
         const lost = outcome.status === 'lost';
-        const system = fresh.strategy.money_management?.system;
+        const management = fresh.strategy.money_management;
+        const triggered = management?.activation && (won || lost)
+            ? advanceManagedStake(fresh, layer.config.money_management, brokerContractId, won, outcome.profit ?? 0)
+            : null;
+        const system = management?.system;
         const advances = system === 'compound_win' ? won : lost;
-        const level = advances ? layer.recovery_level + 1 : 0;
-        const nextStake = system
+        const level = triggered ? triggered.active_steps ?? 0 : advances ? layer.recovery_level + 1 : 0;
+        const nextStake = triggered ? triggered.next_stake : system
             ? (won || lost ? nextManagedStake(fresh.strategy, level, contract.stake, outcome.profit ?? 0, won) : null)
             : (lost ? nextRecoveryStake(fresh, contract.stake, level) : null);
-        layer.recovery_level = nextStake === null ? 0 : level;
-        layer.config.money_management = { contract_id: brokerContractId, next_stake: nextStake };
+        layer.recovery_level = triggered ? level : nextStake === null ? 0 : level;
+        layer.config.money_management = triggered ?? { contract_id: brokerContractId, next_stake: nextStake };
         await deps.store.saveLayer(layer);
         if (nextStake !== null) {
             await journal(deps, fresh.id, layer.id, 'recovery', { amount: nextStake, detail: { round: level } });

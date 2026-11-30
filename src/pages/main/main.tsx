@@ -121,6 +121,8 @@ const AppWrapper = observer(() => {
         'auto_pattern_detector',
         'trading_journal',
         'active_trades',
+        'live_signals',
+        'range_trader',
     ];
     const { isDesktop } = useDevice();
     const { flags, isLoaded: areFeatureFlagsLoaded } = usePublicFeatureFlags();

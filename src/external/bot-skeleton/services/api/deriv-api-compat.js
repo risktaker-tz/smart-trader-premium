@@ -530,7 +530,25 @@ class DerivV1CompatibilityClient {
     // Trading Lab owns its direct trader buy and separate copier notification.
     // Do not route this quoted buy through copy status or shared REST execution.
     sendLabPurchase(request) {
-        return this.sendRaw(normalizeOptionsRequest(request));
+        if (!this.isTradeSocket(this.accountId, this.token)) {
+            return Promise.resolve({ error: { code: 'DerivReconnectRequired', message: 'Reconnect to Deriv on the selected account before buying.' } });
+        }
+        return this.sendRaw(normalizeOptionsRequest(request), this.tradeAuthorization.socket);
+    }
+
+    async ensureTradeAuthorization() {
+        const accountId = this.accountId;
+        const token = this.token;
+        if (this.isTradeSocket(accountId, token)) return null;
+        if (accountId && token) await this.authorize(token);
+        if (this.accountId === accountId && this.token === token && this.isTradeSocket(accountId, token)) return null;
+        return 'Reconnect to Deriv on the selected account before buying.';
+    }
+
+    isTradeSocket(accountId, token) {
+        return Boolean(accountId && token && this.tradeAuthorization?.accountId === accountId &&
+            this.tradeAuthorization?.token === token && this.tradeAuthorization?.socket === this.socket &&
+            this.socket?.readyState === READY_STATE.OPEN);
     }
 
     send(request, beforeSubmit) {
@@ -847,8 +865,11 @@ class DerivV1CompatibilityClient {
         });
     }
 
-    async sendRaw(request) {
+    async sendRaw(request, expectedSocket) {
         await this.ensureOpen();
+        if (expectedSocket && (expectedSocket !== this.socket || expectedSocket.readyState !== READY_STATE.OPEN)) {
+            return { error: { code: 'DerivReconnectRequired', message: 'The Deriv account connection changed before the purchase.' } };
+        }
 
         const req_id = request.req_id || this.nextReqId++;
         const request_with_id = { ...normalizeOptionsRequest(request), req_id };
@@ -1178,6 +1199,10 @@ class DerivV1CompatibilityClient {
             last_error = result.error;
         }
 
+        if (typeof localStorage !== 'undefined' && localStorage.getItem('auth.api_mode') === 'deriv_v1') {
+            return { authorize: null, error: last_error };
+        }
+
         const websocket_app_ids = getDerivWebSocketAppIds();
         for (const app_id of websocket_app_ids) {
             const result = await this.authorizeWithLegacyAppId(app_id);
@@ -1295,6 +1320,8 @@ class DerivV1CompatibilityClient {
     }
 
     async authorizeWithAppId(app_id) {
+        const requestedAccount = this.accountId;
+        const token = this.token;
         const account = await this.resolveAccount(app_id);
         if (account?.error) {
             return { authorize: null, error: account.error };
@@ -1326,7 +1353,20 @@ class DerivV1CompatibilityClient {
             };
         }
 
-        await this.reconnect(websocket_url);
+        if (this.accountId !== requestedAccount || this.token !== token) {
+            return { authorize: null, error: { code: 'DerivAccountChanged', message: 'The selected Deriv account changed.' } };
+        }
+        try {
+            const opening = this.reconnect(websocket_url);
+            const socket = this.socket;
+            await opening;
+            if (this.socket !== socket || this.accountId !== requestedAccount || this.token !== token) {
+                return { authorize: null, error: { code: 'DerivAccountChanged', message: 'The selected Deriv account changed.' } };
+            }
+            this.tradeAuthorization = { socket, accountId: getAccountLoginId(account), token };
+        } catch {
+            return { authorize: null, error: { code: 'DerivSocketOpenFailed', message: 'Could not open the authenticated Deriv connection.' } };
+        }
 
         // The v1 Options WebSocket returned by the OTP endpoint is already authenticated.
         // Sending the legacy `{ authorize: token }` message here can fail on the new API
@@ -1367,9 +1407,12 @@ class DerivV1CompatibilityClient {
             is_virtual: isVirtualAccount(account) ? 1 : 0,
         }));
 
-        const preferred =
-            normalized_accounts.find(account => getAccountLoginId(account) === this.accountId) ||
-            normalized_accounts[0];
+        const preferred = this.accountId
+            ? normalized_accounts.find(account => getAccountLoginId(account) === this.accountId)
+            : normalized_accounts[0];
+        if (!preferred) {
+            return { error: { code: 'DerivAccountMissing', message: 'The selected account is missing from this Deriv authorization.' } };
+        }
 
         return {
             ...preferred,

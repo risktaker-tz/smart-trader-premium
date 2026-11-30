@@ -6,7 +6,7 @@
  * fail-closed: any unknown input blocks the purchase.
  */
 
-import { AccountSnapshot, EntitlementSnapshot, RiskViolation, RangeLayer, RangeSession } from './types';
+import { AccountSnapshot, EntitlementSnapshot, RiskViolation, RangeLayer, RangeSession, RangeManagementProgress } from './types';
 import { fromUtcIso, round2 } from './clock';
 
 export interface PurchasePlan {
@@ -151,4 +151,66 @@ export const nextManagedStake = (
     }
     const rounded = round2(next);
     return rounded <= Math.min(strategy.max_stake, strategy.max_layer_stake) ? rounded : null;
+};
+
+export const advanceManagedStake = (
+    session: RangeSession,
+    previous: RangeManagementProgress | undefined,
+    contractId: string,
+    won: boolean,
+    profit: number
+): RangeManagementProgress => {
+    const strategy = session.strategy;
+    const method = strategy.money_management!;
+    const activation = method.activation!;
+    const recovering = session.cumulative_pl < 0 && (!won || previous?.recovering === true);
+    const progress: RangeManagementProgress = {
+        contract_id: contractId,
+        next_stake: null,
+        wins: won ? (previous?.wins ?? 0) + 1 : 0,
+        losses: won ? 0 : (previous?.losses ?? 0) + 1,
+        recovery_wins: recovering ? (previous?.recovery_wins ?? 0) + Number(won) : 0,
+        recovering,
+        settled_trades: (previous?.settled_trades ?? 0) + 1,
+        win_profit: won ? round2((previous?.win_profit ?? 0) + Math.max(0, profit)) : 0,
+        loss_amount: won ? 0 : round2((previous?.loss_amount ?? 0) + Math.max(0, -profit)),
+        active_steps: 0,
+    };
+    const values = {
+        loss: progress.losses!,
+        win: progress.wins!,
+        recovery_win: progress.recovery_wins!,
+        drawdown: -session.cumulative_pl,
+        total_trades: session.win_count + session.loss_count,
+        profit_target: session.cumulative_pl,
+    };
+    if (values[activation.trigger] < activation.threshold) return progress;
+
+    const step = (previous?.active_steps ?? 0) + 1;
+    if (step > strategy.max_recovery_rounds) return progress;
+    let stake: number | null = null;
+    switch (method.system) {
+        case 'martingale':
+            stake = strategy.base_stake * method.parameter ** step;
+            break;
+        case 'add':
+            stake = strategy.base_stake + method.parameter * step;
+            break;
+        case 'compound_win':
+            stake = strategy.base_stake + (progress.win_profit ?? 0);
+            break;
+        case 'compound_loss':
+            stake = strategy.base_stake + (progress.loss_amount ?? 0);
+            break;
+        case 'percentage':
+            progress.active_steps = step;
+            return progress;
+        default:
+            return progress;
+    }
+    stake = round2(stake);
+    if (stake > Math.min(strategy.max_stake, strategy.max_layer_stake)) return progress;
+    progress.active_steps = step;
+    progress.next_stake = stake;
+    return progress;
 };

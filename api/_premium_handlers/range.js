@@ -49,6 +49,7 @@ const getConnection = async (supabase, userId, connectionId) => {
         .eq('id', connectionId)
         .eq('user_id', userId)
         .eq('status', 'active')
+        .is('revoked_at', null)
         .maybeSingle();
     if (error) throw error;
     if (!connection) return null;
@@ -75,11 +76,20 @@ const resolveDeadline = (seconds, nowMs) => {
 const sanitizeMoneyManagement = (raw) => {
     if (raw == null) return undefined;
     const { system } = raw;
+    let activation;
+    if (raw.activation != null && system !== 'none') {
+        const { trigger } = raw.activation;
+        const threshold = Number(raw.activation.threshold);
+        const amount = trigger === 'drawdown' || trigger === 'profit_target';
+        if (!['loss', 'win', 'recovery_win', 'drawdown', 'total_trades', 'profit_target'].includes(trigger) ||
+            !Number.isFinite(threshold) || (amount ? threshold < 0.01 : !Number.isSafeInteger(threshold) || threshold < 1)) return null;
+        activation = { trigger, threshold };
+    }
     const parameter = Number(raw.parameter);
-    if (system === 'martingale' && parameter >= 1 && parameter <= 5) return { system, parameter };
-    if (system === 'add' && Number.isFinite(parameter) && parameter > 0) return { system, parameter };
-    if (system === 'percentage' && parameter > 0 && parameter <= 100) return { system, parameter };
-    if (['none', 'compound_win', 'compound_loss'].includes(system)) return { system, parameter: 0 };
+    if (system === 'martingale' && parameter >= 1 && parameter <= 5) return { system, parameter, activation };
+    if (system === 'add' && Number.isFinite(parameter) && parameter > 0) return { system, parameter, activation };
+    if (system === 'percentage' && parameter > 0 && parameter <= 100) return { system, parameter, activation };
+    if (['none', 'compound_win', 'compound_loss'].includes(system)) return { system, parameter: 0, activation };
     return null;
 };
 
@@ -230,27 +240,27 @@ module.exports = async (req, res) => {
                 return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
             }
 
-            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
-            // Verify the broker authorization up front (fail closed on expired token).
-            const identity = await deps.broker.identity();
-            if (!identity || !identity.loginid) return sendJson(res, 401, { error: 'Deriv authorization failed — reconnect your account.' });
-
-            const session = await startSession(deps, {
-                name: String(body.name || 'Range session').slice(0, 80),
-                user_id: user.id,
-                strategy,
-                account_kind: conn.row.is_virtual ? 'practice' : 'live',
-                deriv_connection_id: conn.row.id,
-                loginid: conn.row.loginid,
-                is_virtual: conn.row.is_virtual,
-                currency: conn.row.currency || identity.currency || 'USD',
-                layers: layers.map((l) => ({
-                    symbol: String(l.symbol || ''),
-                    contract_type: String(l.contract_type || ''),
-                    direction: String(l.direction || 'call'),
-                    barrier: l.barrier ?? null,
-                    barrier_offset: l.barrier_offset ?? null,
-                })),
+            const broker = new DerivBroker(conn.creds);
+            const deps = buildDeps(supabase, broker);
+            const session = await broker.run(async () => {
+                const identity = await broker.identity();
+                return startSession(deps, {
+                    name: String(body.name || 'Range session').slice(0, 80),
+                    user_id: user.id,
+                    strategy,
+                    account_kind: conn.row.is_virtual ? 'practice' : 'live',
+                    deriv_connection_id: conn.row.id,
+                    loginid: conn.row.loginid,
+                    is_virtual: conn.row.is_virtual,
+                    currency: conn.row.currency || identity.currency || 'USD',
+                    layers: layers.map((l) => ({
+                        symbol: String(l.symbol || ''),
+                        contract_type: String(l.contract_type || ''),
+                        direction: String(l.direction || 'call'),
+                        barrier: l.barrier ?? null,
+                        barrier_offset: l.barrier_offset ?? null,
+                    })),
+                });
             });
             req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
@@ -369,7 +379,13 @@ module.exports = async (req, res) => {
 
         return sendJson(res, 400, { error: 'Unknown range op' });
     } catch (error) {
-        return sendJson(res, 500, { error: String((error && error.message) || error) });
+        if (error?.statusCode === 401 || /^(AuthorizationRequired|InvalidToken|InvalidAuthorization|PermissionDenied)$/i.test(error?.derivCode || '')) {
+            return sendJson(res, 401, { code: 'DERIV_REAUTH_REQUIRED', error: 'Reconnect your Deriv account and try again.' });
+        }
+        if (error?.brokerRateLimited) {
+            return sendJson(res, 429, { code: 'DERIV_BUSY', error: 'Deriv is limiting connections. Wait briefly and try again.' });
+        }
+        return sendJson(res, error?.statusCode === 502 ? 502 : 500, { error: String((error && error.message) || error) });
     }
 };
 
@@ -389,6 +405,7 @@ module.exports.runRangeEvents = async sessionId => {
     const connection = await getConnection(supabase, session.user_id, session.deriv_connection_id);
     if (!connection || connection.row.loginid !== session.loginid ||
         connection.row.is_virtual !== (session.account_kind === 'practice')) return false;
-    await processDueEvents(buildDeps(supabase, new DerivBroker(connection.creds)), sessionId);
+    const broker = new DerivBroker(connection.creds);
+    await broker.run(() => processDueEvents(buildDeps(supabase, broker), sessionId));
     return true;
 };

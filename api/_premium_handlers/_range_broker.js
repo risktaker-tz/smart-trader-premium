@@ -34,9 +34,30 @@ class DerivBroker {
         this.creds = creds;
     }
 
+    async run(task) {
+        this.batched = true;
+        try {
+            return await task();
+        } finally {
+            this.batched = false;
+            const socket = await this.socketPromise?.catch(() => null);
+            this.socketPromise = undefined;
+            try { socket?.close(); } catch { /* Already closed. */ }
+        }
+    }
+
+    getSocketPromise() {
+        if (!this.batched) return undefined;
+        return this.socketPromise ??= deriv.connectAuthenticatedSocket(this.creds);
+    }
+
+    withSocket(callback) {
+        return deriv.withSocket(this.creds, callback, this.getSocketPromise());
+    }
+
     async identity() {
         // The OTP already binds the socket to the requested account.
-        return deriv.withSocket(this.creds, async (socket) => {
+        return this.withSocket(async (socket) => {
             const response = await deriv.sendDeriv(socket, { balance: 1 });
             const account = response.balance;
             if (account?.balance == null || !Number.isFinite(Number(account.balance))) {
@@ -52,7 +73,7 @@ class DerivBroker {
     }
 
     async serverTimeMs() {
-        return deriv.withSocket(this.creds, async (socket) => {
+        return this.withSocket(async (socket) => {
             const response = await deriv.sendDeriv(socket, { time: 1 });
             const epochMs = toMs(response.time) ?? Date.now();
             return { epochMs, measuredOffsetMs: epochMs - Date.now() };
@@ -60,15 +81,15 @@ class DerivBroker {
     }
 
     async listActiveSymbols() {
-        return deriv.withSocket(this.creds, readActiveSymbols);
+        return this.withSocket(readActiveSymbols);
     }
 
     async getContractsFor(symbol) {
-        return deriv.withSocket(this.creds, socket => readContractFamilies(socket, symbol));
+        return this.withSocket(socket => readContractFamilies(socket, symbol));
     }
 
     async getCatalog(symbol) {
-        return deriv.withSocket(this.creds, async (socket) => {
+        return this.withSocket(async (socket) => {
             const symbols = await readActiveSymbols(socket);
             const families = await readContractFamilies(socket, symbol);
             return { symbols, families };
@@ -85,13 +106,13 @@ class DerivBroker {
             duration_unit: req.duration_unit,
             symbol: req.symbol,
             barrier: req.barrier,
-        });
+        }, this.getSocketPromise());
         return { id: p.id, ask_price: p.ask_price, payout: p.payout, expiryMs: p.expiry_time, longcode: p.longcode || '' };
     }
 
     async buy(proposalId, maxPrice) {
         try {
-            const b = await deriv.buyContract(this.creds, { proposal_id: proposalId, max_price: maxPrice });
+            const b = await deriv.buyContract(this.creds, { proposal_id: proposalId, max_price: maxPrice }, this.getSocketPromise());
             return {
                 contract_id: b.contract_id,
                 buy_price: b.buy_price,
@@ -102,7 +123,10 @@ class DerivBroker {
             };
         } catch (e) {
             // Transport-level failure: outcome unknown, never blindly retried.
-            if ((e && (e.timeout || e.derivCode)) || (e && /timed out|connection/i.test(String(e.message)))) {
+            if (e?.derivCode && !e.timeout) {
+                throw Object.assign(e, { brokerRejected: true });
+            }
+            if ((e && e.timeout) || (e && /timed out|connection/i.test(String(e.message)))) {
                 return { outcome: 'unknown' };
             }
             throw e;
@@ -110,7 +134,7 @@ class DerivBroker {
     }
 
     async openContract(contractId) {
-        const c = await deriv.getContractStatus(this.creds, contractId);
+        const c = await deriv.getContractStatus(this.creds, contractId, this.getSocketPromise());
         const settled = c.is_settled;
         const terminal = ['sold', 'won', 'lost', 'cancelled'].includes(c.status);
         if (settled && !terminal) throw new Error('Deriv settlement status needs reconciliation');
@@ -135,7 +159,7 @@ class DerivBroker {
     }
 
     async portfolio() {
-        const positions = await deriv.listRecentOpenContracts(this.creds);
+        const positions = await deriv.listRecentOpenContracts(this.creds, this.getSocketPromise());
         return positions.map(position => ({
             ...position,
             contract_id: String(position.contract_id),
@@ -147,7 +171,7 @@ class DerivBroker {
 
     async sell(contractId) {
         try {
-            const s = await deriv.sellContract(this.creds, { contract_id: contractId });
+            const s = await deriv.sellContract(this.creds, { contract_id: contractId }, this.getSocketPromise());
             return { sold_for: s.sold_for };
         } catch (e) {
             if (e && /timed out|connection/i.test(String(e.message))) return { outcome: 'unknown' };

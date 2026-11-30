@@ -3880,8 +3880,7 @@ const toCopyTradingParameters = (proposalRequest: Record<string, unknown>): Reco
 };
 
 /** Keep quoted Lab buys on the trader's direct WebSocket connection. */
-const sendLabPurchase = (request: Record<string, unknown>) => {
-    const api = api_base.api;
+const sendLabPurchase = (request: Record<string, unknown>, api = api_base.api) => {
     const direct = (api as unknown as { sendLabPurchase?: (request: Record<string, unknown>) => Promise<unknown> })
         .sendLabPurchase;
     return direct ? direct.call(api, request) : api.send(request);
@@ -3957,6 +3956,16 @@ export async function purchaseDigitContract(
     let askPrice: number = params.stake;
 
     try {
+        const authenticatedApi = purchaseApi as typeof purchaseApi & {
+            ensureTradeAuthorization?: () => Promise<string | null>;
+        };
+        if (authenticatedApi.ensureTradeAuthorization) {
+            const authError = await authenticatedApi.ensureTradeAuthorization();
+            if (authError) return { contract_id: '', buy_price: 0, payout: 0, balance_after: 0, error: authError };
+        }
+        if (api_base.api !== purchaseApi || !isPurchaseExecutionActive(control)) {
+            return { contract_id: '', buy_price: 0, payout: 0, balance_after: 0, error: 'Purchase cancelled before proposal' };
+        }
         const proposalRequestStartedAt = Date.now();
         const hotProposal = control.useHotProposal ? await takeHotProposal(params) : null;
         if (!isPurchaseExecutionActive(control)) {
@@ -4050,8 +4059,11 @@ export async function purchaseDigitContract(
     };
 
     try {
+        if (api_base.api !== purchaseApi) {
+            return { contract_id: '', buy_price: 0, payout: 0, balance_after: 0, error: 'Deriv account changed before purchase' };
+        }
         const buyRequestStartedAt = Date.now();
-        let response: any = await sendLabPurchase(buyRequest);
+        let response: any = await sendLabPurchase(buyRequest, purchaseApi);
         traceExecutionTiming('buy-acknowledged', {
             accepted: String(Boolean(response?.buy)),
             contract_type: params.contractType,
@@ -4095,7 +4107,7 @@ export async function purchaseDigitContract(
                 response = await sendLabPurchase({
                     buy: String(freshProposal.proposal.id),
                     price: parseFloat(freshProposal.proposal.ask_price) || params.stake,
-                });
+                }, purchaseApi);
             }
         }
         if (response?.error) {

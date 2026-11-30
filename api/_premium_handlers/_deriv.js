@@ -68,7 +68,7 @@ const openDerivSocket = async websocketUrl => {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(
             new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})${retryMessage}`),
-            { statusCode: 502, brokerRateLimited: response.status === 429 },
+            { statusCode: response.status === 429 ? 429 : 502, brokerRateLimited: response.status === 429 },
         );
     }
     response.webSocket.accept();
@@ -93,10 +93,11 @@ const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
         const error = new Error(upstreamError?.message || 'Deriv WebSocket authorization failed.');
         error.code = upstreamError?.code || 'WebSocketOtpFailed';
         error.brokerRateLimited = response.status === 429;
-        error.statusCode = response.status === 401 || response.status === 403 ? 401 : 502;
+        error.statusCode = response.status === 401 || response.status === 403 ? 401
+            : response.status === 429 ? 429 : 502;
         throw error;
     }
-    const websocketUrl = String(payload?.data?.url || '').trim();
+    const websocketUrl = String(payload?.data?.url || payload?.url || '').trim();
     try {
         const parsed = new URL(websocketUrl);
         if (parsed.protocol !== 'wss:') throw new Error('bad protocol');
@@ -109,9 +110,12 @@ const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
     return websocketUrl;
 };
 
-const withSocket = async ({ token, loginid }, fn) => {
-    const url = await getAuthenticatedWebSocketUrl({ token, loginid });
-    const socket = await openDerivSocket(url);
+const connectAuthenticatedSocket = async creds =>
+    openDerivSocket(await getAuthenticatedWebSocketUrl(creds));
+
+const withSocket = async (creds, fn, existingSocket) => {
+    if (existingSocket) return fn(await existingSocket);
+    const socket = await connectAuthenticatedSocket(creds);
     try {
         return await fn(socket);
     } finally {
@@ -156,7 +160,7 @@ const toNumber = v => {
 // Public adapter operations (each opens one short-lived socket)
 // ---------------------------------------------------------------------
 
-const getContractStatus = async (creds, contractId) =>
+const getContractStatus = async (creds, contractId, socketPromise) =>
     withSocket(creds, async socket => {
         const response = await sendDeriv(socket, { proposal_open_contract: 1, contract_id: Number(contractId) });
         const c = response.proposal_open_contract || {};
@@ -181,9 +185,9 @@ const getContractStatus = async (creds, contractId) =>
             contract_type: c.contract_type,
             currency: c.currency,
         };
-    });
+    }, socketPromise);
 
-const getProposal = async (creds, input) =>
+const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
         const payload = {
             proposal: 1,
@@ -209,9 +213,9 @@ const getProposal = async (creds, input) =>
             display_value: toNumber(p.display_value),
             expiry_time: p.date_expiry == null ? null : Number(p.date_expiry) * 1000,
         };
-    });
+    }, socketPromise);
 
-const buyContract = async (creds, input) =>
+const buyContract = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
         // Single controlled buy call. The intent is durably recorded BEFORE this
         // function runs; if the response is lost the caller must reconcile, not
@@ -228,7 +232,7 @@ const buyContract = async (creds, input) =>
             balance_after: toNumber(b.balance_after),
             transaction_id: b.transaction_id,
         };
-    });
+    }, socketPromise);
 
 const quoteEarlySale = async (creds, contractId) => {
     const status = await getContractStatus(creds, contractId);
@@ -241,7 +245,7 @@ const quoteEarlySale = async (creds, contractId) => {
     };
 };
 
-const sellContract = async (creds, { contract_id, price }) =>
+const sellContract = async (creds, { contract_id, price }, socketPromise) =>
     withSocket(creds, async socket => {
         const payload = { sell: Number(contract_id), price: price ?? 0 };
         const response = await sendDeriv(socket, payload, 15000);
@@ -252,10 +256,10 @@ const sellContract = async (creds, { contract_id, price }) =>
             transaction_id: s.transaction_id,
             balance_after: toNumber(s.balance_after),
         };
-    });
+    }, socketPromise);
 
 // Statement/portfolio-based reconciliation for unknown purchase outcomes.
-const listRecentOpenContracts = async creds =>
+const listRecentOpenContracts = async (creds, socketPromise) =>
     withSocket(creds, async socket => {
         const response = await sendDeriv(socket, { portfolio: 1 });
         const contracts = response.portfolio?.contracts || [];
@@ -269,7 +273,7 @@ const listRecentOpenContracts = async creds =>
             expiry_time: c.date_expiry ? Number(c.date_expiry) * 1000 : null,
             longcode: c.longcode,
         }));
-    });
+    }, socketPromise);
 
 module.exports = {
     DERIV_APP_ID,
@@ -277,6 +281,7 @@ module.exports = {
     openDerivSocket,
     sendDeriv,
     withSocket,
+    connectAuthenticatedSocket,
     getContractStatus,
     getProposal,
     buyContract,

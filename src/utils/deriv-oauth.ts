@@ -4,6 +4,7 @@ const HOME_PATH = `${PREMIUM_BASE_PATH}/home`;
 const OAUTH_STATE_KEY = 'premium_deriv_oauth_state';
 const OAUTH_CODE_VERIFIER_KEY = 'premium_deriv_oauth_code_verifier';
 const OAUTH_RETURN_PATH_KEY = 'premium_deriv_oauth_return_path';
+const OAUTH_EXPIRY_KEY = 'premium_deriv_oauth_expires_at';
 const DERIV_OAUTH_APP_ID = '3558zVCzEQFe4ptsXiUHR';
 // Layered permissions by design: the everyday app only ever asks Deriv for
 // `trade`. The deposit/withdraw area is the ONE place that deliberately asks
@@ -113,6 +114,20 @@ export const consumeStoredOauthReturnPath = (fallbackPath: string) => {
         safeStorageGet(window.localStorage, OAUTH_RETURN_PATH_KEY);
     clearStoredOauthReturnPath();
     return getSafeReturnPath(storedPath) || getSafeReturnPath(fallbackPath) || HOME_PATH;
+};
+
+export const storeDerivOAuthExpiry = (expiresIn: unknown) => {
+    const seconds = Number(expiresIn);
+    if (Number.isFinite(seconds) && seconds > 0) {
+        safeStorageSet(window.localStorage, OAUTH_EXPIRY_KEY, String(Date.now() + seconds * 1000));
+    } else {
+        safeStorageRemove(window.localStorage, OAUTH_EXPIRY_KEY);
+    }
+};
+
+export const isDerivOAuthExpired = () => {
+    const expiresAt = Number(safeStorageGet(window.localStorage, OAUTH_EXPIRY_KEY));
+    return expiresAt > 0 && expiresAt <= Date.now();
 };
 
 export const getOAuthClientId = () =>

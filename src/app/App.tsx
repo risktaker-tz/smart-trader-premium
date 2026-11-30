@@ -1,6 +1,6 @@
 import { lazy, Suspense } from 'react';
 import React from 'react';
-import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider, Outlet } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider, Outlet, Navigate } from 'react-router-dom';
 import LocalStorageSyncWrapper from '@/components/localStorage-sync-wrapper';
 import RoutePromptDialog from '@/components/route-prompt-dialog';
 import { crypto_currencies_display_order, fiat_currencies_display_order } from '@/components/shared';
@@ -66,6 +66,7 @@ const router = createBrowserRouter(
             {/* Member application shell — premium-gated. */}
             <Route element={<Layout />}>
                 <Route path='home' element={<AppRoot />} />
+                <Route path='range-trader' element={<Navigate to='../home#range_trader' replace />} />
                 <Route path='tutorials' element={<TutorialsPage />} />
                 <Route path='endpoint' element={<Endpoint />} />
             </Route>

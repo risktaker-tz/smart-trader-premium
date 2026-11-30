@@ -123,8 +123,32 @@ export const UNIT_MS: Record<DurationUnit, number> = {
 
 export type MoneyManagementSystem = 'none' | 'martingale' | 'add' | 'percentage' | 'compound_win' | 'compound_loss';
 
+export const RANGE_ACTIVATION_OPTIONS = [
+    { value: 'loss', label: 'After Loss(es)' },
+    { value: 'win', label: 'After Win(s)' },
+    { value: 'recovery_win', label: 'After Recovery Win(s)' },
+    { value: 'drawdown', label: 'After Drawdown' },
+    { value: 'total_trades', label: 'After N Trades' },
+    { value: 'profit_target', label: 'After Profit Target' },
+] as const;
+
+export type RangeActivationTrigger = typeof RANGE_ACTIVATION_OPTIONS[number]['value'];
+
+export interface RangeManagementProgress {
+    contract_id: string;
+    next_stake: number | null;
+    wins?: number;
+    losses?: number;
+    recovery_wins?: number;
+    recovering?: boolean;
+    settled_trades?: number;
+    active_steps?: number;
+    win_profit?: number;
+    loss_amount?: number;
+}
+
 export interface RangeStrategyConfig {
-    money_management?: { system: MoneyManagementSystem; parameter: number };
+    money_management?: { system: MoneyManagementSystem; parameter: number; activation?: { trigger: RangeActivationTrigger; threshold: number } };
     /** Contract duration configured by the user (whole units + unit). */
     duration_value: number;
     duration_unit: DurationUnit;
@@ -150,7 +174,7 @@ export interface RangeStrategyConfig {
 }
 
 export interface RangeLayerConfig {
-    money_management?: { contract_id: string; next_stake: number | null };
+    money_management?: RangeManagementProgress;
     symbol: string;
     contract_type: string;
     /** 'CALL'/'PUT' for rise/fall style families; barrier fields where relevant. */
