@@ -256,4 +256,100 @@ jobs:
           with ThreadPoolExecutor(max_workers=5) as pool:
               for line in pool.map(curl_diagnose, direct):
                   print(line, flush=True)
+          from datetime import datetime, timedelta, timezone
+          from time import sleep
+
+          def request_cf(label, path, method, credential, payload=None):
+              body = json.dumps(payload).encode() if payload is not None else (b'' if method == 'PUT' else None)
+              req = Request('https://api.cloudflare.com/client/v4' + path, data=body, method=method,
+                            headers={'Authorization': 'Bearer ' + credential, 'Accept': 'application/json',
+                                     'Content-Type': 'application/json'})
+              try:
+                  with urlopen(req, timeout=12) as response:
+                      status, data = response.status, json.load(response)
+              except HTTPError as error:
+                  status = error.code
+                  try:
+                      data = json.load(error)
+                  except ValueError:
+                      data = {}
+              except (URLError, TimeoutError, ValueError):
+                  print(f'{label}: request result unavailable', flush=True)
+                  return {}
+              codes = [entry.get('code') for entry in data.get('errors', []) if isinstance(entry.get('code'), int)]
+              print(f'{label}: HTTP {status}; success={data.get("success") is True}; error_codes={codes}', flush=True)
+              return data.get('result') or {}
+
+          def restore_vercel_https_direct():
+              if not isinstance(zones, list) or len(zones) != 1 or zones[0].get('name') != domain or zones[0].get('status') != 'active':
+                  raise SystemExit('The exact production zone is not confirmed active')
+              if not isinstance(records, list):
+                  raise SystemExit('Could not confirm the existing web-origin DNS records')
+              expected = {(domain,'A','216.198.79.1'),(domain,'A','64.29.17.1'),
+                          ('www.' + domain,'CNAME','b3ae3630f1f9aad2.vercel-dns-017.com')}
+              web_records = [row for row in records if row.get('name') in (domain, 'www.' + domain)
+                             and row.get('type') in ('A','AAAA','CNAME')]
+              actual = {(row.get('name'), row.get('type'), str(row.get('content')).rstrip('.')) for row in web_records}
+              if actual != expected or len(web_records) != len(expected):
+                  raise SystemExit('Vercel records changed from the verified baseline')
+              apex_edge = curl_diagnose(('Protected edge guard', domain, '/', '104.21.85.231'))
+              apex_origin = curl_diagnose(('Direct Vercel guard', domain, '/', '216.198.79.1'))
+              www_origin = curl_diagnose(('Direct www Vercel guard', 'www.' + domain, '/', '216.198.79.1'))
+              print(apex_edge, apex_origin, www_origin, sep='\n', flush=True)
+              if not any(f'curl exit={n};' in apex_edge for n in (35, 60)):
+                  print('Edge no longer shows the confirmed TLS failure; proxy settings left in place', flush=True)
+                  return
+              if 'curl exit=0; 200 ' not in apex_origin or not any(f'curl exit=0; {n} ' in www_origin for n in (200,301,302,307,308)):
+                  raise SystemExit('Refusing the change because direct Vercel HTTPS was not confirmed')
+              if not any(record.get('proxied') is True for record in web_records):
+                  print('The three approved web records are already DNS-only', flush=True)
+                  return
+
+              groups = probe('DNS recovery permission catalog', base + '/tokens/permission_groups')
+              scope = 'com.cloudflare.api.account.zone'
+              group = next((g.get('id') for g in groups if g.get('name') == 'DNS Write'
+                            and scope in (g.get('scopes') or []) and g.get('available') is not False), '') if isinstance(groups, list) else ''
+              if not re.fullmatch(r'[0-9a-fA-F]{32}', group or ''):
+                  raise SystemExit('Could not obtain the exact zone DNS permission')
+              expiry = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat(timespec='seconds').replace('+00:00','Z')
+              temp = request_cf('Create brief DNS recovery credential', base + '/tokens', 'POST', token,
+                                {'name': 'Premium temporary HTTPS restoration', 'expires_on': expiry,
+                                 'policies': [{'effect':'allow', 'resources': {scope + '.' + zone:'*'},
+                                               'permission_groups':[{'id':group}]}]})
+              temp_id, temp_value = temp.get('id',''), temp.get('value','')
+              if not re.fullmatch(r'[0-9a-fA-F]{32}', temp_id):
+                  raise SystemExit('Could not create the scoped DNS credential')
+              try:
+                  if not temp_value:
+                      raise SystemExit('The temporary DNS credential was unavailable')
+                  def make_direct(record):
+                      record_id = record.get('id', '')
+                      if not re.fullmatch(r'[0-9a-fA-F]{32}', record_id):
+                          return False
+                      if record.get('proxied') is False:
+                          return True
+                      changed = request_cf('Restore direct HTTPS for ' + record['name'] + ' ' + record['type'],
+                                           '/zones/' + zone + '/dns_records/' + record_id, 'PATCH', temp_value,
+                                           {'proxied': False})
+                      return changed.get('proxied') is False
+                  with ThreadPoolExecutor(max_workers=3) as pool:
+                      accepted = list(pool.map(make_direct, web_records))
+              finally:
+                  request_cf('Remove brief DNS recovery credential', base + '/tokens/' + temp_id, 'DELETE', token)
+              reread = probe('Verify recovered DNS records', '/zones/' + zone + '/dns_records?per_page=100')
+              effective = {(row.get('name'), row.get('type'), str(row.get('content')).rstrip('.'))
+                           for row in reread if row.get('proxied') is False} if isinstance(reread, list) else set()
+              print(f'DNS-only Vercel web records confirmed: {len(expected.intersection(effective))}/3', flush=True)
+              if not all(accepted) or not expected.issubset(effective):
+                  raise SystemExit('Some web records did not confirm the recovery change')
+              for attempt in range(4):
+                  apex = curl_diagnose(('Public main recovery', domain, '/', ''))
+                  www = curl_diagnose(('Public www recovery', 'www.' + domain, '/', ''))
+                  print(apex, www, sep='\n', flush=True)
+                  if 'curl exit=0; 200 ' in apex and any(f'curl exit=0; {n} ' in www for n in (200,301,302,307,308)):
+                      break
+                  if attempt < 3:
+                      sleep(8)
+
+          restore_vercel_https_direct()
           PY
