@@ -155,6 +155,29 @@ jobs:
                               if kind == 'TXT' else item.get('content') for item in candidates}
                   parity[(name, kind)] = bool(public) and public == imported
                   print(f'Exact {kind} parity for {name}: {parity[(name, kind)]}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
+          from shutil import which
+          from subprocess import run
+          from time import sleep
+
+          if which('dig'):
+              for ns in ('algin.ns.cloudflare.com', 'jo.ns.cloudflare.com'):
+                  answer = run(['dig', '@' + ns, domain, 'SOA', '+norecurse', '+noall',
+                                '+answer', '+comments', '+time=4', '+tries=1'],
+                               capture_output=True, text=True, timeout=10)
+                  authoritative = any(line.strip().startswith(domain + '.') and '\tSOA\t' in line
+                                      for line in answer.stdout.splitlines())
+                  print(f'Assigned server {ns}: authoritative SOA={authoritative}', flush=True)
+
+          for attempt in range(7):
+              observed = probe('Activation monitor', '/zones?name=' + domain)
+              if not isinstance(observed, list) or len(observed) != 1:
+                  break
+              state = observed[0].get('status')
+              print(f'Activation monitor status {attempt + 1}: {state}', flush=True)
+              if state != 'pending' or attempt == 6:
+                  break
+              sleep(20)
+
           def site_check(item):
               label, host, path = item
               url = 'https://' + host + path
