@@ -558,3 +558,23 @@ describe('verification matrix — engine scenarios', () => {
         expect(pending.filter(e => e.status === 'pending' && e.kind !== 'settlement_reconcile')).toHaveLength(0);
     });
 });
+
+test('a rate-limited qualification skips the boundary and recovers on the next grid entry', async () => {
+    const h = harness();
+    const original = h.broker.listActiveSymbols.bind(h.broker);
+    let limited = false;
+    h.broker.listActiveSymbols = async () => {
+        if (limited) throw Object.assign(new Error('HTTP 429'), { brokerRateLimited: true });
+        return original();
+    };
+    const session = await startSession(h.deps(), buildCmd());
+    limited = true;
+    await processDueEvents(h.deps(), session.id);
+    expect(h.broker.stats.buys).toBe(0);
+    const pending = await h.store.listPendingEvents(session.id);
+    expect(pending.some(event => event.kind === 'entry_due' && Date.parse(event.due_utc) === T0 + G15 * 1000)).toBe(true);
+    h.clock.setTo(T0 + G15 * 1000);
+    limited = false;
+    await processDueEvents(h.deps(), session.id);
+    expect(h.broker.stats.buys).toBe(1);
+});

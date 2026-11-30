@@ -176,9 +176,10 @@ const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boo
     }
 };
 
-const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer: RangeLayer): Promise<void> => {
+const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer: RangeLayer, attemptedBoundary?: number): Promise<void> => {
     const now = deps.clock.nowMs();
-    const boundary = nextBoundaryMs(now, layer.boundary_seconds);
+    const earliest = attemptedBoundary == null ? now : Math.max(now, attemptedBoundary + 1);
+    const boundary = nextBoundaryMs(earliest, layer.boundary_seconds);
     const entry = makeEvent({
         id: makeId(),
         sessionId: session.id,
@@ -935,7 +936,7 @@ const entryDue = async (
     if (fresh && !TERMINAL_SESSION_STATUSES.has(fresh.status) && fresh.status !== 'buy_outcome_unknown') {
         const layerFresh = (await deps.store.listLayers(session.id)).find(l => l.id === layer.id);
         if (layerFresh && layerFresh.status !== 'open_contract' && layerFresh.status !== 'bridge_pending') {
-            await scheduleNextEntry(deps, fresh, layerFresh);
+            await scheduleNextEntry(deps, fresh, layerFresh, targetBoundary);
         }
     }
     return { ...base, action: 'purchase_attempted', measured };
