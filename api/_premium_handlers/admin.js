@@ -68,8 +68,6 @@ module.exports = async (req, res) => {
                     supabase.from('system_incidents').select('id,type,severity,status,message,created_at').eq('status', 'open').order('created_at', { ascending: false }).limit(20),
                     getEntitlement(supabase),
                 ]);
-                const { count: tradingEnabled } = await supabase
-                    .from('trading_permissions').select('user_id', { count: 'exact' }).eq('enabled', true);
                 const nowIso = new Date().toISOString();
                 const soon = new Date(Date.now() + 7 * 86400000).toISOString();
                 const { count: expiringSoon } = await supabase
@@ -83,7 +81,6 @@ module.exports = async (req, res) => {
                     active_subscriptions: subs.count,
                     pending_claims: claims.count,
                     active_codes: codes.count,
-                    trading_enabled_clients: tradingEnabled || 0,
                     active_sessions: sessions.count || 0,
                     open_contracts: contracts.count || 0,
                     expiring_in_7_days: expiringSoon || 0,
@@ -100,7 +97,6 @@ module.exports = async (req, res) => {
                 let query = supabase
                     .from('profiles')
                     .select(`id,email,display_name,status,rejection_reason,email:email,created_at,approved_at,last_login_at,
-                             trading_permissions(enabled,updated_at),
                              subscriptions(plan_name,expires_at,status,starts_at)`,
                         { count: 'exact' })
                     .order('created_at', { ascending: false })
@@ -124,15 +120,14 @@ module.exports = async (req, res) => {
                     supabase.from('journal_entries').select('profit,stake,payout').eq('user_id', id).eq('is_deleted', false),
                     supabase.from('session_commands').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(30),
                 ]);
-                const { data: permission } = await supabase
-                    .from('trading_permissions').select('*').eq('user_id', id).maybeSingle();
+                const { data: tradingEnabled } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: id });
                 const agg = (journalAgg.data || []).reduce(
                     (a, e) => ({ trades: a.trades + 1, net_pl: a.net_pl + (Number(e.profit) || 0) }),
                     { trades: 0, net_pl: 0 }
                 );
                 return sendJson(res, 200, {
                     profile: profile.data,
-                    trading_permission: permission,
+                    trading_enabled: tradingEnabled === true,
                     subscriptions: subs.data || [],
                     payment_claims: claims.data || [],
                     sessions: sessions.data || [],
@@ -195,9 +190,7 @@ module.exports = async (req, res) => {
                 }));
 
             case 'set_trading':
-                return sendJson(res, 200, await callRpc('fn_set_trading_permission', {
-                    p_user_id: args.user_id, p_enabled: args.enabled === true, p_actor: 'admin', p_reason: args.reason || null,
-                }));
+                return sendJson(res, 409, { error: 'Trading access follows approved, active Premium membership.' });
 
             case 'extend_subscription':
                 return sendJson(res, 200, await callRpc('fn_extend_subscription', {

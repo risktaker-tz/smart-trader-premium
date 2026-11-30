@@ -67,12 +67,6 @@ module.exports = async (req, res) => {
             if (entitled !== true) {
                 return sendJson(res, 403, { error: 'Premium access required (active subscription + approval)' });
             }
-            const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
-            if (tradingAllowed !== true) {
-                return sendJson(res, 403, {
-                    error: 'Trading is disabled for your account. An administrator must enable trading.',
-                });
-            }
 
             if (!settings.globalNewBuysEnabled) {
                 return sendJson(res, 503, { error: 'New purchases are globally paused by the administrator' });

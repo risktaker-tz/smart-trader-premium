@@ -9,8 +9,8 @@ const MarketingHowItWorks = () => (
             <p className='mkt-eyebrow'>How It Works</p>
             <h1 className='mkt-title'>Access happens in two independent layers.</h1>
             <p className='mkt-lede'>
-                First your membership is verified and approved by the administrator. Only then do you connect
-                your broker account — and even then, trading remains a separate, explicit permission.
+                The administrator verifies and approves your membership. Once it is active, connect your
+                Deriv account to start trading.
             </p>
 
             <div className='mkt-layer'>
@@ -21,11 +21,10 @@ const MarketingHowItWorks = () => (
                 </p>
             </div>
             <div className='mkt-layer'>
-                <h3>Layer 2 — Broker authorization &amp; trading permission</h3>
+                <h3>Layer 2 — Deriv authorization</h3>
                 <p>
-                    After approval you connect your own Deriv account through the official authorization flow.
-                    The administrator must then explicitly enable trading for your account before any purchase
-                    is possible.
+                    Active members can link a Demo or Live account through Deriv’s official authorization flow
+                    and start trading as soon as it is connected.
                 </p>
             </div>
 
@@ -55,10 +54,6 @@ const MarketingHowItWorks = () => (
                     <div className='mkt-step'>
                         <h3>Connect your Deriv account</h3>
                         <p>Approved members link a practice or live account via the official Deriv authorization; your token is encrypted at rest.</p>
-                    </div>
-                    <div className='mkt-step'>
-                        <h3>Trading enabled — separately</h3>
-                        <p>The administrator enables trading for your account explicitly. Approval alone never allows purchases.</p>
                     </div>
                     <div className='mkt-step'>
                         <h3>Configure &amp; run</h3>

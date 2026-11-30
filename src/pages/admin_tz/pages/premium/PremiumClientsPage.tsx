@@ -13,13 +13,12 @@ type TClient = {
     created_at: string;
     approved_at: string | null;
     last_login_at: string | null;
-    trading_permissions: { enabled: boolean; updated_at: string } | null;
     subscriptions: Array<{ plan_name: string; expires_at: string; status: string; starts_at: string }>;
 };
 
 type TClientDetail = {
     profile: TClient;
-    trading_permission: { enabled: boolean; revocation_epoch: number; reason: string | null; updated_by: string | null; updated_at: string } | null;
+    trading_enabled: boolean;
     subscriptions: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string; source: string }>;
     payment_claims: Array<{ id: string; method: string; reference: string | null; note: string | null; status: string; claimed_at: string; reviewed_at: string | null; reviewed_by: string | null; reject_reason: string | null }>;
     sessions: Array<{ id: string; status: string; mode: string; symbol: string; trade_count: number; cumulative_pl: number }>;
@@ -101,7 +100,7 @@ const PremiumClientsPage = () => {
                 <div>
                     <h2>{localize('Clients')}</h2>
                     <p className='premium-page__hint'>
-                        {localize('Directory with onboarding state, subscription and independent trading permission.')}
+                        {localize('Manage approval and subscriptions. Active Premium members can trade.')}
                     </p>
                 </div>
                 <button className='premium-btn premium-btn--ghost' onClick={load} disabled={busy}>
@@ -142,7 +141,11 @@ const PremiumClientsPage = () => {
                         )}
                         {!loading &&
                             clients.map(client => {
-                                const activeSub = client.subscriptions?.find(s => s.status === 'active');
+                                const now = Date.now();
+                                const activeSub = client.subscriptions?.find(s =>
+                                    s.status === 'active' && Date.parse(s.starts_at) <= now && Date.parse(s.expires_at) > now
+                                );
+                                const canTrade = client.status === 'approved' && Boolean(activeSub);
                                 return (
                                     <tr key={client.id}>
                                         <td>{client.email}</td>
@@ -150,8 +153,8 @@ const PremiumClientsPage = () => {
                                             <span className={`premium-chip ${statusChip(client.status)}`}>{client.status}</span>
                                         </td>
                                         <td>
-                                            <span className={`premium-chip ${client.trading_permissions?.enabled ? 'premium-chip--trading-on' : 'premium-chip--trading-off'}`}>
-                                                {client.trading_permissions?.enabled ? 'ENABLED' : 'OFF'}
+                                            <span className={`premium-chip ${canTrade ? 'premium-chip--trading-on' : 'premium-chip--trading-off'}`}>
+                                                {canTrade ? 'ENABLED' : 'OFF'}
                                             </span>
                                         </td>
                                         <td>{activeSub ? activeSub.plan_name : '—'}</td>
@@ -182,9 +185,7 @@ const PremiumClientsPage = () => {
                             <h3 className='premium-card__title'>{selected.profile.email}</h3>
                             <p className='premium-card__subtitle'>
                                 {selected.profile.status} · joined {new Date(selected.profile.created_at).toLocaleDateString()}
-                                {selected.trading_permission
-                                    ? ` · trading ${selected.trading_permission.enabled ? 'ENABLED' : 'OFF'} (epoch ${selected.trading_permission.revocation_epoch})`
-                                    : ''}
+                                {selected.trading_enabled ? ' · Trading enabled' : ' · Trading requires active membership'}
                             </p>
                         </div>
                     </div>
@@ -196,7 +197,7 @@ const PremiumClientsPage = () => {
                             onClick={() =>
                                 act(
                                     () => premiumAdminAction('approve_user', { user_id: selected.profile.id }),
-                                    'Access approved (trading remains OFF until separately enabled).'
+                                    'Access approved. Trading is available when the subscription is active.'
                                 )
                             }
                         >
@@ -225,23 +226,6 @@ const PremiumClientsPage = () => {
                             }
                         >
                             <ShieldOff size={14} /> {localize('Suspend')}
-                        </button>
-                        <button
-                            className={`premium-btn ${selected.trading_permission?.enabled ? 'premium-btn--primary' : 'premium-btn--secondary'}`}
-                            disabled={busy}
-                            onClick={() =>
-                                act(
-                                    () =>
-                                        premiumAdminAction('set_trading', {
-                                            user_id: selected.profile.id,
-                                            enabled: !selected.trading_permission?.enabled,
-                                            reason: selected.trading_permission?.enabled ? 'Trading disabled by admin' : 'Trading enabled by admin',
-                                        }),
-                                    selected.trading_permission?.enabled ? 'Trading disabled — new purchases rejected immediately.' : 'Trading enabled.'
-                                )
-                            }
-                        >
-                            {selected.trading_permission?.enabled ? localize('Disable trading') : localize('Enable trading')}
                         </button>
                     </div>
 

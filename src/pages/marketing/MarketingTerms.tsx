@@ -24,8 +24,8 @@ const Page = () => (
                 <p>
                     Access requires email registration, verification, an independently verified payment,
                     redemption of a one-time code and explicit administrator approval for the agreed
-                    period. Trading (Practice or Live) additionally requires a separate administrator
-                    permission and your own Deriv authorization. We may suspend access that breaches
+                    period. Active Premium membership includes trading access. Demo and Live trading require
+                    authorization from your own Deriv account. We may suspend access that breaches
                     these terms or the platform&apos;s security controls.
                 </p>
                 <h2 style={h2}>4. Your responsibilities</h2>

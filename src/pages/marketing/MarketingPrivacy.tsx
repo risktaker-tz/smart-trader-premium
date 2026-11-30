@@ -34,7 +34,7 @@ const Page = () => (
                 </p>
                 <h2 style={h2}>5. Security and audit</h2>
                 <p>
-                    Administrative actions (approvals, signals, contact channels, trading permission) are
+                    Administrative actions (membership decisions, signals, contact channels, session controls) are
                     recorded in an internal audit trail. Security events and session tokens are protected
                     with row-level security and server-side entitlement checks; the browser never holds
                     service-level credentials.

@@ -12,8 +12,7 @@ const MarketingServices = () => (
             <p className='mkt-eyebrow'>Premium Services</p>
             <h1 className='mkt-title'>What your membership includes</h1>
             <p className='mkt-lede'>
-                Everything below ships with an approved Premium membership. Trading itself is always a separate
-                administrator decision — the platform stays useful, and safe, by default.
+                An approved, active Premium membership includes trading access. Connect your Deriv account to begin.
             </p>
 
             <section className='mkt-section'>
@@ -135,27 +134,23 @@ const MarketingServices = () => (
             <section className='mkt-section'>
                 <h2>Account types &amp; safety gates</h2>
                 <p className='mkt-muted'>
-                    The platform supports practice (virtual) and live (real) accounts, selected explicitly at
-                    connection time and labelled on every session. Live trading requires the same approvals as
-                    any other session — there is no hidden shortcut, and no unattended purchases occur without
-                    trading permission being granted to your account.
+                    Active members can select a Demo or Live Deriv account. Each session shows the selected account
+                    type. Background trading runs after you link that account and start a session.
                 </p>
                 <div className='mkt-grid'>
                     <div className='mkt-card'>
                         <span className='mkt-card__icon'><Wallet size={20} aria-hidden /></span>
                         <h3>Practice &amp; live accounts</h3>
                         <p>
-                            Connect a Deriv account with its own API token, encrypted at rest; the active
-                            account is always visible on the session.
+                            Connect your Deriv account. Your credentials are encrypted at rest, and each session
+                            shows the active account.
                         </p>
                     </div>
                     <div className='mkt-card'>
                         <span className='mkt-card__icon'><ShieldCheck size={20} aria-hidden /></span>
                         <h3>Server-side entitlements</h3>
                         <p>
-                            Subscription validity, trading permission and risk ceilings are re-checked
-                            server-side on every purchase path — the interface cannot grant what the server
-                            denies.
+                            The server checks membership, broker authorization and risk limits before each purchase.
                         </p>
                     </div>
                     <div className='mkt-card'>

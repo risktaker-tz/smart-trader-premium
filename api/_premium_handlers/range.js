@@ -2,8 +2,8 @@
  * Smart Traders Premium — Range Trader API handler (action=range).
  * /premium/api/premium/range
  *
- * Layer-1 (membership + subscription) and the independent trading_enabled
- * permission are re-derived server-side on every protected operation; live
+ * Layer-1 (membership + subscription) and the trading eligibility are
+ * re-derived server-side on every protected operation; live
  * purchases additionally require PRODUCTION_TRADING_ENABLED=true (owner
  * approval flag) — fail closed otherwise. Practice flows run immediately.
  */
@@ -17,7 +17,7 @@ const {
     serviceClient,
 } = require('./_prem');
 const { DerivBroker } = require('./_range_broker');
-const { SupabaseRangeStore, rangeBuysEnabled } = require('./_range_store');
+const { SupabaseRangeStore } = require('./_range_store');
 const {
     startSession,
     stopBot,
@@ -201,14 +201,14 @@ module.exports = async (req, res) => {
             })();
             const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
             if (tradingAllowed !== true)
-                return sendJson(res, 403, { error: 'Trading is disabled for your account. An administrator must enable trading.' });
+                return sendJson(res, 403, { error: 'Trading requires approved, active Premium membership.' });
             if (settings.premium_autonomous_enabled === 'false')
                 return sendJson(res, 503, { error: 'Autonomous trading is currently disabled' });
 
             const conn = await getConnection(supabase, user.id, String(body.deriv_connection_id || ''));
             if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
 
-            if (!rangeBuysEnabled(settings, conn.row.is_virtual)) {
+            if (settings.premium_global_new_buys_enabled === 'false' || settings.premium_global_new_buys_enabled === false) {
                 return sendJson(res, 503, { error: 'New Range Trader purchases are paused for this account type' });
             }
             const strategy = sanitizeStrategy(body.strategy);
@@ -227,7 +227,7 @@ module.exports = async (req, res) => {
 
             // Live accounts require the owner-approved production flag.
             if (liveBlocked(conn.row.is_virtual ? 'practice' : 'live')) {
-                return sendJson(res, 403, { error: 'Live-account trading is not yet enabled (owner approval pending). Practice accounts are fully available.' });
+                return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
             }
 
             const deps = buildDeps(supabase, new DerivBroker(conn.creds));

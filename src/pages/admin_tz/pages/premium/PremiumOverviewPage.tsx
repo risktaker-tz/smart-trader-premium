@@ -10,7 +10,6 @@ type TOverview = {
     active_subscriptions: number;
     pending_claims: number;
     active_codes: number;
-    trading_enabled_clients: number;
     active_sessions: number;
     open_contracts: number;
     expiring_in_7_days: number;
@@ -78,7 +77,6 @@ const PremiumOverviewPage = () => {
               ['Active subscriptions', overview.active_subscriptions],
               ['Pending payment reviews', overview.pending_claims],
               ['Expiring ≤7 days', overview.expiring_in_7_days],
-              ['Trading enabled', overview.trading_enabled_clients],
               ['Active sessions', overview.active_sessions],
               ['Open contracts', overview.open_contracts],
               ['Active codes', overview.active_codes],

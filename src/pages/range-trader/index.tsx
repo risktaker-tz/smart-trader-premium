@@ -267,24 +267,24 @@ const RangeTraderPage = () => {
         setConnections(list.filter((c) => c.status === 'active'));
     }, []);
 
-    const connectDemo = async () => {
-        const token = isPractice && selectedLoginId && client.getToken(selectedLoginId);
+    const connectAccount = async () => {
+        const token = selectedLoginId && client.getToken(selectedLoginId);
         if (!token) {
-            notify('error', localize('Switch to Demo and reconnect to Deriv before linking this account.'));
+            notify('error', localize('Reconnect to Deriv before linking this account.'));
             return;
         }
         setBusy(true);
         try {
             const res = await premiumRequest<{ connection: TConnection }>('/connections', {
                 method: 'POST',
-                body: { api_token: token, loginid: selectedLoginId, practice_only: true },
+                body: { api_token: token, loginid: selectedLoginId, auth_method: 'oauth', practice_only: isPractice },
             });
             if (!res.ok || !res.data?.connection) {
-                notify('error', res.error || localize('Could not connect the Demo account.'));
+                notify('error', res.error || localize('Could not connect the selected Deriv account.'));
                 return;
             }
             await loadConnections();
-            notify('info', localize('Demo account connected.'));
+            notify('info', localize('Deriv account linked.'));
         } finally {
             setBusy(false);
         }
@@ -577,12 +577,12 @@ const RangeTraderPage = () => {
                 </div>
             </div>
 
-            {isPractice && selectedLoginId && !connectionId ? (
+            {selectedLoginId && !connectionId ? (
                 <div className='range-actions'>
-                    <button className='range-btn range-btn--ghost' disabled={busy} onClick={connectDemo}>
-                        {localize('Enable background trading')}
+                    <button className='range-btn range-btn--ghost' disabled={busy} onClick={connectAccount}>
+                        {isPractice ? localize('Link Demo account') : localize('Link Live account')}
                     </button>
-                    <span className='range-actions__note'>{localize('Authorize the selected Demo account to run when you close the browser.')}</span>
+                    <span className='range-actions__note'>{localize('Link the selected Deriv account to run Range Trader in the background.')}</span>
                 </div>
             ) : null}
 

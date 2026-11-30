@@ -109,7 +109,7 @@ const checkStopsAndEntitlement = async (supabase, session, settings) => {
         await Promise.all([
             supabase.from('profiles').select('status').eq('id', session.user_id).maybeSingle(),
             supabase.rpc('fn_has_active_subscription', { p_user_id: session.user_id }),
-            supabase.from('trading_permissions').select('enabled,revocation_epoch').eq('user_id', session.user_id).maybeSingle(),
+            supabase.from('trading_permissions').select('revocation_epoch').eq('user_id', session.user_id).maybeSingle(),
             supabase.from('bot_sessions').select('status,generation,permission_epoch,stop_reason').eq('id', session.id).maybeSingle(),
         ]);
     const fresh = sessionNow?.data || sessionNow;
@@ -117,7 +117,7 @@ const checkStopsAndEntitlement = async (supabase, session, settings) => {
         fresh,
         profileApproved: profile?.status === 'approved',
         subscriptionActive: subOk === true,
-        tradingEnabled: permission?.enabled === true,
+        tradingEnabled: subOk === true,
         epochChanged: (permission?.revocation_epoch || 0) !== (fresh?.permission_epoch ?? session.permission_epoch),
         stopRequested: fresh?.status === 'stop_requested' || fresh?.status === 'stopped',
         generation: fresh?.generation ?? session.generation,

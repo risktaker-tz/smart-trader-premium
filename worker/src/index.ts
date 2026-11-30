@@ -30,6 +30,7 @@ export interface Env {
     RANGE_ALIGNMENT_TOLERANCE_MS: string;
     COORDINATOR_SECRET: string;
     RANGE_COORDINATOR_ENABLED?: string;
+    PRODUCTION_TRADING_ENABLED?: string;
     LEGACY_MONITOR_ENABLED?: string;
     MONITOR_SECRET?: string;
 }
@@ -69,6 +70,7 @@ export default {
                 ok: true,
                 runtime: 'cloudflare-worker',
                 rangeCoordinatorEnabled: env.RANGE_COORDINATOR_ENABLED === 'true',
+                liveRangeTradingEnabled: env.PRODUCTION_TRADING_ENABLED === 'true',
                 time: new Date().toISOString(),
             });
         }

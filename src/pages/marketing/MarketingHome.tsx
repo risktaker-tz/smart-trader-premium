@@ -112,7 +112,7 @@ const MarketingHome = () => {
                         <p className='mkt-lede'>
                             Smart Traders Premium brings automated Deriv trading, six purpose-built strategy
                             tools and a disciplined journal into one membership — with administrator-verified
-                            access and independent trading permission on every account.
+                            access and immediate trading eligibility for active members.
                         </p>
                         <div className='mkt-hero__ctas'>
                             <a className='mkt-btn mkt-btn--primary' href={`${BASE}/apply`}>
@@ -151,7 +151,7 @@ const MarketingHome = () => {
                             </li>
                         </ul>
                         <div className='mkt-hero__panel-foot'>
-                            Each member trades with independent permission under their own Deriv account.
+                            Members trade through their own authorized Deriv account.
                         </div>
                     </div>
                 </section>

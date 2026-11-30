@@ -65,8 +65,9 @@ module.exports = async (req, res) => {
             const body = await readJsonBody(req);
             const apiToken = String(body?.api_token || '').trim();
             const practiceOnly = body?.practice_only === true;
+            const oauth = practiceOnly || body?.auth_method === 'oauth';
             // OAuth bearer credentials may be JWTs or opaque and longer than a PAT.
-            const validToken = practiceOnly
+            const validToken = oauth
                 ? apiToken.length >= 8 && apiToken.length <= 4096 && /^[A-Za-z0-9._~+/-]+=*$/.test(apiToken)
                 : /^[A-Za-z0-9_-]{8,128}$/.test(apiToken);
             if (!validToken) {
@@ -77,9 +78,9 @@ module.exports = async (req, res) => {
             if (!Array.isArray(accounts) || accounts.length === 0) {
                 return sendJson(res, 400, { error: 'No Deriv accounts found for this token' });
             }
-            const chosenLoginid = String(body?.loginid || (practiceOnly ? '' : accounts[0]?.loginid) || '').trim();
-            if (practiceOnly && !chosenLoginid) {
-                return sendJson(res, 400, { error: 'Choose a Demo account first' });
+            const chosenLoginid = String(body?.loginid || (oauth ? '' : accounts[0]?.loginid) || '').trim();
+            if (oauth && !chosenLoginid) {
+                return sendJson(res, 400, { error: 'Choose a Deriv account first' });
             }
             const account = accounts.find(a => String(a.loginid || '').toLowerCase() === chosenLoginid.toLowerCase());
             if (!account) return sendJson(res, 400, { error: 'Account not found under this token' });
@@ -102,7 +103,7 @@ module.exports = async (req, res) => {
                         encrypted_token: enc.encrypted,
                         token_iv: enc.iv,
                         token_tag: enc.tag,
-                        auth_method: practiceOnly ? 'oauth' : 'api_token',
+                        auth_method: oauth ? 'oauth' : 'api_token',
                         status: 'active',
                         revoked_at: null,
                         updated_at: new Date().toISOString(),

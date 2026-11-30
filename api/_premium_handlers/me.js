@@ -82,9 +82,9 @@ module.exports = async (req, res) => {
             subscription: activeSub || (subscription || [])[0] || null,
             subscription_history: subscription || [],
             trading: {
-                enabled: hasActive && permission?.enabled === true,
+                enabled: hasActive,
                 permission: permission
-                    ? { enabled: permission.enabled, updated_at: permission.updated_at }
+                    ? { enabled: hasActive, updated_at: permission.updated_at }
                     : null,
             },
             payment_claims: claims || [],
