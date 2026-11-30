@@ -7,7 +7,7 @@
   },
   "scripts": {
     "start": "rsbuild dev -o",
-    "build": "npm run build:range-core && rsbuild build",
+    "build": "npm run build:range-core && rsbuild build && node scripts/write-worker-release.cjs",
     "postinstall": "node scripts/patch-js-interpreter.js",
     "watch": "rsbuild build --watch",
     "serve": "http-server dist -p 8443 -a localhost -o",
