@@ -421,6 +421,7 @@ const RangeTraderPage = () => {
 
     const bridgePreview = useMemo(() => {
         return planBridge({
+            preferImmediate: true,
             nowMs,
             boundaryMs: boundary,
             supportedUnits: (['m', 'h', 'd', 's'] as const).filter(unit => caps[unit]),
@@ -517,20 +518,23 @@ const RangeTraderPage = () => {
 
     const forceSync = async () => {
         if (!active || !canExtendSession || !(await guard())) return;
+        run_panel.setActiveTabIndex(0);
+        run_panel.toggleDrawer(true);
         try {
             const layer = active.layers.find((l) => !l.is_bridge && !l.suppress_auto_replace);
             if (!layer) {
                 notify('error', 'No eligible layer for Force Sync.');
                 return;
             }
-            const res = await premiumRequest<{ planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }>('/range', {
+            const res = await premiumRequest<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }>('/range', {
                 method: 'POST',
                 body: { op: 'force_sync', session_id: active.session.id, layer_id: layer.id },
             });
             if (res.ok && res.data) {
                 notify(
                     'info',
-                    res.data.planned
+                    res.data.queued ? localize('Force Sync sent. Check the Journal for the entry result.')
+                        : res.data.planned
                         ? `Bridge planned: wait ${Math.round(res.data.waitMs / 1000)}s, then a ${res.data.durationUnits}${res.data.unit} contract to land on the boundary.`
                         : `Bridge skipped: ${res.data.reason}`
                 );

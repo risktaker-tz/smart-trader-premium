@@ -43,7 +43,13 @@ type TDrawerHeader = {
     onClearStatClick: () => void;
 };
 
-type Activity = { summary: React.ReactNode; transactions: React.ReactNode; journal: React.ReactNode };
+type Activity = {
+    summary: React.ReactNode;
+    transactions: React.ReactNode;
+    journal: React.ReactNode;
+    statistics?: Pick<TStatisticsSummary, 'currency' | 'total_stake' | 'total_payout' | 'total_profit' |
+        'number_of_runs' | 'won_contracts' | 'lost_contracts'>;
+};
 
 type TDrawerContent = {
     activity?: Activity;
@@ -171,7 +177,10 @@ const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTab
                     {activity ? activity.journal : <Journal />}
                 </div>
             </Tabs>
-            {!activity && ((is_drawer_open && active_index !== 2) || active_tour) && <StatisticsSummary {...props} />}
+            {((is_drawer_open && active_index !== 2) || active_tour) &&
+                (activity
+                    ? activity.statistics && <StatisticsSummary {...props} {...activity.statistics} />
+                    : <StatisticsSummary {...props} />)}
         </>
     );
 };

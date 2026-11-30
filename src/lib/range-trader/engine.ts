@@ -404,15 +404,19 @@ export const forceSyncLayer = async (
     deps: EngineDeps,
     sessionId: string,
     layerId: string,
-    actor: string
-): Promise<{ planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }> => {
+    actor: string,
+    options: { queue?: boolean } = {}
+): Promise<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }> => {
     const session = await deps.store.loadSession(sessionId);
     if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
-    if (TERMINAL_SESSION_STATUSES.has(session.status))
-        throw new EngineError('Session is stopped/completed — Force Sync unavailable.', 'TERMINAL');
+    if (TERMINAL_SESSION_STATUSES.has(session.status) || session.status === 'stop_requested' || session.status === 'buy_outcome_unknown')
+        throw new EngineError('Session cannot accept a Force Sync entry in its current state.', 'TERMINAL');
     const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
     if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
-    if (layer.is_bridge) throw new EngineError('This leg is already a Force Sync bridge.', 'ALREADY_BRIDGE');
+    if (layer.is_bridge) throw new EngineError('A Force Sync entry is already pending for this layer.', 'ALREADY_BRIDGE');
+    if (layer.suppress_auto_replace || ['stopped', 'manually_sold', 'completed'].includes(layer.status)) {
+        throw new EngineError('Force Sync requires an active layer.', 'LAYER_INACTIVE');
+    }
     // Never double-count an already-open contract: a leg with an open or
     // unresolved contract cannot bridge-buy another one on top.
     const openForLayer = (await deps.store.listOpenContracts(sessionId)).filter(c => c.layer_id === layerId);
@@ -425,6 +429,20 @@ export const forceSyncLayer = async (
 
     const now = deps.clock.nowMs();
     const boundary = nextBoundaryMs(now, layer.boundary_seconds);
+    if (options.queue) {
+        await deps.store.putEvent(makeEvent({
+            id: makeId(),
+            sessionId,
+            layerId,
+            kind: 'bridge_due',
+            dueMs: now,
+            dedupeKey: buildDedupeKey(layer.id, 'bridge_due', boundary),
+            nowMs: now,
+            payload: { boundary_ms: boundary, prefer_immediate: true },
+        }));
+        await deps.store.putCommandAudit(sessionId, actor, 'force_sync', { boundary_ms: boundary });
+        return { queued: true, planned: false, reason: 'Cloud coordinator is checking the bridge contract now.', waitMs: 0, durationUnits: 0, unit: '' };
+    }
     const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);
     const caps = capsFromFamilies(families, layer.config.contract_type);
     if (!caps) throw new EngineError('Contract family unsupported — bridge refused.', 'NO_FAMILY');
@@ -492,7 +510,7 @@ const attemptPurchase = async (
     session: RangeSession,
     layer: RangeLayer,
     boundaryMs: number,
-    opts: { isBridge: boolean; durationOverride?: { value: number; unit: import('./types').DurationUnit } }
+    opts: { isBridge: boolean; durationOverride?: { value: number; unit: import('./types').DurationUnit }; qualification?: Awaited<ReturnType<typeof requalify>> }
 ): Promise<ProcessedEventResult['measured']> => {
     const now = deps.clock.nowMs();
     const measured: Record<string, number> = { planned_boundary_ms: boundaryMs };
@@ -552,7 +570,7 @@ const attemptPurchase = async (
     }
 
     // Fresh qualification of symbol/family/duration.
-    const q = await requalify(deps, layer);
+    const q = opts.qualification ?? await requalify(deps, layer);
     if (!q.ok || !q.caps) {
         intent.status = 'aborted';
         intent.error = q.reason ?? 'Qualification failed';
@@ -833,6 +851,36 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
             results.push(r);
             await deps.store.markEvent(event.id, 'done');
         } catch (e) {
+            if (event.kind === 'bridge_due' && event.layer_id) {
+                const session = await deps.store.loadSession(event.session_id);
+                const layer = (await deps.store.listLayers(event.session_id)).find(item => item.id === event.layer_id);
+                if (session && layer?.status === 'bridge_pending' && layer.generation === session.generation &&
+                    !layer.suppress_auto_replace && session.status !== 'stop_requested' && session.status !== 'buy_outcome_unknown' &&
+                    !TERMINAL_SESSION_STATUSES.has(session.status)) {
+                    const nowMs = deps.clock.nowMs();
+                    const boundary = Number(event.payload?.boundary_ms);
+                    const retryAt = isBrokerRateLimit(e) ? brokerRetryAt(nowMs, e) : null;
+                    if (retryAt !== null && retryAt < boundary) {
+                        await deps.store.putEvent(makeEvent({
+                            id: makeId(), sessionId: session.id, layerId: layer.id, kind: 'bridge_due',
+                            dueMs: retryAt, dedupeKey: buildDedupeKey(layer.id, 'bridge_due', retryAt), nowMs,
+                            payload: event.payload ?? undefined,
+                        }));
+                        await journal(deps, session.id, layer.id, 'bridge_planned', {
+                            detail: { reason: 'Deriv requested a cooldown. Force Sync will recheck the same target boundary.', retry_at: toUtcIso(retryAt) },
+                        });
+                    } else {
+                        layer.is_bridge = false;
+                        layer.bridge_target_boundary_utc = null;
+                        await scheduleNextEntry(deps, session, layer, retryAt === null ? undefined : retryAt - 1);
+                        await journal(deps, session.id, layer.id, 'bridge_skipped', {
+                            detail: { reason: isBrokerRateLimit(e)
+                                ? 'Deriv cooldown ran past the Force Sync target.'
+                                : 'The broker check failed before sending the Force Sync buy.' },
+                        });
+                    }
+                }
+            }
             if (isBrokerRateLimit(e) && event.layer_id && ['pre_expiry', 'settlement_reconcile'].includes(event.kind)) {
                 const retryAt = brokerRetryAt(deps.clock.nowMs(), e);
                 await deps.store.putEvent(makeEvent({
@@ -1003,8 +1051,19 @@ const bridgeDue = async (
     if (layer.suppress_auto_replace || layer.status === 'manually_sold' || layer.status === 'stopped') {
         return { ...base, action: 'bridge_suppressed' };
     }
-    const payload = (event.payload ?? {}) as { boundary_ms?: number };
+    const payload = (event.payload ?? {}) as { boundary_ms?: number; prefer_immediate?: boolean };
     const boundaryMs = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
+    if (session.status === 'buy_outcome_unknown' ||
+        (await deps.store.listOpenContracts(session.id)).some(contract => contract.layer_id === layer.id)) {
+        return { ...base, action: 'bridge_previous_trade_pending' };
+    }
+    if (payload.prefer_immediate && !layer.is_bridge) {
+        layer.is_bridge = true;
+        layer.status = 'bridge_pending';
+        layer.bridge_target_boundary_utc = toUtcIso(boundaryMs);
+        await deps.store.saveLayer(layer);
+        await deps.store.cancelEvents({ session_id: session.id, layer_id: layer.id, kinds: ['entry_due', 'prepare_entry'] });
+    }
 
     // Recompute the plan NOW (never trust the earlier countdown).
     const qualification = await requalify(deps, layer);
@@ -1018,6 +1077,7 @@ const bridgeDue = async (
         return { ...base, action: 'bridge_skipped_next_boundary' };
     }
     const plan = planBridge({
+        preferImmediate: payload.prefer_immediate,
         nowMs: deps.clock.nowMs(),
         boundaryMs,
         supportedUnits: Object.keys(caps) as Array<keyof typeof caps & import('./types').DurationUnit>,
@@ -1033,7 +1093,8 @@ const bridgeDue = async (
         await scheduleNextEntry(deps, session, layer);
         return { ...base, action: 'bridge_skipped_next_boundary', measured: { reason_ms: deps.clock.nowMs() } };
     }
-    if (!plan.exactMultiple && plan.waitMs > 0) {
+    if (plan.waitMs > 0) {
+        const dueMs = deps.clock.nowMs() + plan.waitMs;
         // Owner-approved policy: wait the sub-unit remainder, then purchase the
         // exact whole units — the alarm loop reschedules itself until the
         // remaining time is an exact whole-unit multiple.
@@ -1043,16 +1104,27 @@ const bridgeDue = async (
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'bridge_due',
-                dueMs: deps.clock.nowMs() + plan.waitMs,
-                dedupeKey: buildDedupeKey(layer.id, 'bridge_due', boundaryMs),
+                dueMs,
+                dedupeKey: buildDedupeKey(layer.id, 'bridge_due', dueMs),
                 nowMs: deps.clock.nowMs(),
-                payload: { boundary_ms: boundaryMs },
+                payload: { ...payload, boundary_ms: boundaryMs },
             })
         );
+        await journal(deps, session.id, layer.id, 'bridge_planned', {
+            planned_entry_utc: toUtcIso(dueMs),
+            detail: { reason: plan.reason },
+        });
         return { ...base, action: `bridge_wait_${Math.round(plan.waitMs / 1000)}s`, measured: { wait_ms: plan.waitMs, boundary_ms: boundaryMs } };
+    }
+    if (payload.prefer_immediate) {
+        await journal(deps, session.id, layer.id, 'bridge_planned', {
+            planned_entry_utc: toUtcIso(deps.clock.nowMs()),
+            detail: { reason: plan.reason, duration_units: plan.durationUnits, duration_unit: plan.durationUnit },
+        });
     }
     const measured = await attemptPurchase(deps, session, layer, boundaryMs, {
         isBridge: true,
+        qualification,
         durationOverride: { value: plan.durationUnits, unit: plan.durationUnit },
     });
     const currentSession = await deps.store.loadSession(session.id);

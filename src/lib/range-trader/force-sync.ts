@@ -13,7 +13,7 @@
  * flagged `is_bridge` so audits and limits can distinguish it.
  */
 
-import { DurationUnit } from './types';
+import { DurationUnit, UNIT_MS } from './types';
 import { decomposeRemaining, RemainingDecomposition } from './clock';
 
 export interface BrokerDurationCaps {
@@ -29,6 +29,7 @@ export const supportsDuration = (caps: BrokerDurationCaps | undefined, value: nu
     !!caps && (caps.ranges ?? [caps]).some(range => value >= range.min && value <= range.max);
 
 export interface BridgePlanInput {
+    preferImmediate?: boolean;
     /** Broker/server-aligned epoch ms at planning time. */
     nowMs: number;
     /** Target grid boundary epoch ms. */
@@ -83,6 +84,27 @@ export const planBridge = (input: BridgePlanInput): BridgePlan => {
     }
     if (supportedUnits.length === 0) {
         return SKIP('Contract family reports no supported duration units.');
+    }
+
+    if (input.preferImmediate) {
+        const candidates = [...supportedUnits]
+            .sort((left, right) => UNIT_MS[left] - UNIT_MS[right]);
+        for (const unit of candidates) {
+            const duration = Math.round((remainingMs - executionLatencyMs) / UNIT_MS[unit]);
+            if (!supportsDuration(caps[unit], duration)) continue;
+            const drift = Math.abs(duration * UNIT_MS[unit] + executionLatencyMs - remainingMs);
+            if (drift <= alignmentToleranceMs) {
+                return {
+                    feasible: true, reason: 'Broker duration fits the target boundary within alignment tolerance.',
+                    waitMs: 0, durationUnits: duration, durationUnit: unit,
+                    targetBoundaryMs: boundaryMs, isBridge: true, exactMultiple: remainingMs % UNIT_MS[unit] === 0,
+                };
+            }
+        }
+        const legal = candidates.map(unit => planBridge({ ...input, preferImmediate: false, supportedUnits: [unit] }))
+            .filter(plan => plan.feasible)
+            .sort((left, right) => left.waitMs - right.waitMs);
+        return legal[0] ?? SKIP('No supported duration can align with the requested boundary.');
     }
 
     // Prefer the largest unit that can encode the remainder exactly, with the

@@ -645,3 +645,57 @@ test('a connection rate limit leaves the Demo session scheduled after the broker
     await processDueEvents(deps, session.id);
     expect(h.broker.stats.buys).toBe(1);
 });
+
+test('Force Sync queues a server check and buys at once when Deriv offers an aligned seconds contract', async () => {
+    const h = harness({
+        families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
+            { duration_unit: 'm', min: 1, max: 365 },
+            { duration_unit: 's', min: 15, max: 600 },
+        ] }],
+    });
+    h.clock.setTo(T0 - 280_000);
+    const deps = { ...h.deps(), skipBrokerPreparation: true };
+    const session = await startSession(deps, buildCmd());
+    const [layer] = await h.store.listLayers(session.id);
+
+    const command = await forceSyncLayer(deps, session.id, layer.id, 'user:u1', { queue: true });
+    expect(command.queued).toBe(true);
+    expect(h.broker.stats.buys).toBe(0);
+    await processDueEvents(deps, session.id);
+    expect(h.broker.stats.buys).toBe(1);
+    const [contract] = await h.store.listOpenContracts(session.id);
+    expect(Math.abs(Date.parse(contract.expiry_time_utc!) - T0)).toBeLessThanOrEqual(5000);
+    await processDueEvents(deps, session.id);
+    expect(h.broker.stats.buys).toBe(1);
+});
+
+test('Force Sync waits out a temporary broker connection limit and checks the original boundary', async () => {
+    const h = harness({ families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
+        { duration_unit: 's', min: 15, max: 600 },
+    ] }] });
+    h.clock.setTo(T0 - 280_000);
+    const deps = { ...h.deps(), skipBrokerPreparation: true };
+    const session = await startSession(deps, buildCmd());
+    const [layer] = await h.store.listLayers(session.id);
+    const getSymbols = h.broker.listActiveSymbols.bind(h.broker);
+    let limited = true;
+    const broker: EngineDeps['broker'] = h.broker;
+    broker.getCatalog = async symbol => {
+        if (limited) {
+            limited = false;
+            throw Object.assign(new Error('HTTP 429'), { brokerRateLimited: true, retryAfterSeconds: 14 });
+        }
+        return {
+            symbols: await getSymbols(),
+            families: await h.broker.getContractsFor(symbol),
+        };
+    };
+    await forceSyncLayer(deps, session.id, layer.id, 'user:u1', { queue: true });
+    await processDueEvents(deps, session.id);
+    expect(h.broker.stats.buys).toBe(0);
+    const retry = (await h.store.listPendingEvents(session.id)).find(event => event.kind === 'bridge_due')!;
+    expect(Date.parse(retry.due_utc)).toBe(T0 - 266_000);
+    h.clock.advance(14_000);
+    await processDueEvents(deps, session.id);
+    expect(h.broker.stats.buys).toBe(1);
+});

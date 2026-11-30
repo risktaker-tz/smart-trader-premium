@@ -20,32 +20,6 @@ const retryAfterSeconds = response => {
     return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : null;
 };
 
-const checkOptionsAccount = async ({ token, loginid, is_virtual }) => {
-    const response = await fetch(`${DERIV_REST_BASE_URL}/trading/v1/options/accounts`, {
-        headers: { Authorization: `Bearer ${token}`, 'Deriv-App-ID': DERIV_APP_ID },
-    });
-    if (!response.ok) {
-        await response.body?.cancel().catch(() => {});
-        throw Object.assign(new Error('Deriv account verification could not complete.'), {
-            brokerStage: 'deriv_accounts',
-            statusCode: [401, 403].includes(response.status) ? 401 : response.status === 429 ? 429 : 502,
-            brokerRateLimited: response.status === 429,
-            retryAfterSeconds: retryAfterSeconds(response),
-        });
-    }
-    const payload = await response.json();
-    const accounts = Array.isArray(payload.data) ? payload.data : payload.data?.accounts ?? payload.accounts;
-    const account = Array.isArray(accounts) && accounts.find(item =>
-        (item.loginid || item.login_id || item.account_id || item.id) === loginid
-    );
-    const demo = account && (String(account.is_virtual) === '1' || account.is_virtual === true ||
-        ['demo', 'virtual'].includes(String(account.account_type || account.type || account.group).toLowerCase()));
-    if (!account || demo !== is_virtual) {
-        throw Object.assign(new Error('Deriv did not authorize the selected account.'), { statusCode: 401, brokerStage: 'account_binding' });
-    }
-    return { currency: account.currency || account.currency_code };
-};
-
 const openNodeDerivSocket = websocketUrl =>
     new Promise((resolve, reject) => {
         const socket = new globalThis.WebSocket(websocketUrl);
@@ -315,7 +289,6 @@ const listRecentOpenContracts = async (creds, socketPromise) =>
 
 module.exports = {
     DERIV_APP_ID,
-    checkOptionsAccount,
     getAuthenticatedWebSocketUrl,
     openDerivSocket,
     sendDeriv,

@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import RunPanel from '@/components/run-panel';
-import Money from '@/components/shared_ui/money';
+import { JournalItem } from '@/components/journal/journal-components';
+import { MessageTypes } from '@/external/bot-skeleton';
 import TransactionRow from '@/components/transactions/transaction';
 import type { TContractInfo } from '@/components/summary/summary-card.types';
 import { useStore } from '@/hooks/useStore';
@@ -33,7 +34,10 @@ type Transaction = {
     purchase_time_utc: string | null;
 };
 
-type JournalEntry = { id: string; kind: string; at_utc: string; symbol: string | null; profit: number | null };
+type JournalEntry = {
+    id: string; kind: string; at_utc: string; symbol: string | null; profit: number | null;
+    detail: Record<string, unknown> | null;
+};
 type Props = {
     session: Session | null;
     journal: JournalEntry[];
@@ -51,7 +55,7 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
 
     useEffect(() => setHost(document.getElementById('range-run-panel-host')), []);
     useEffect(() => {
-        if (!sessionId || !run_panel.is_drawer_open || run_panel.active_index !== 1) return;
+        if (!sessionId || !run_panel.is_drawer_open) return;
         let current = true;
         const refresh = async () => {
             const response = await premiumRequest<{ transactions: Transaction[] }>('/range', {
@@ -64,26 +68,36 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
         void refresh();
         const timer = window.setInterval(() => void refresh(), 10000);
         return () => { current = false; window.clearInterval(timer); };
-    }, [sessionId, run_panel.is_drawer_open, run_panel.active_index]);
+    }, [sessionId, run_panel.is_drawer_open]);
 
     if (!host) return null;
     const current = activity?.id === sessionId ? activity : null;
     const empty = localize('Start a Range Trader session to see activity.');
     return createPortal(
         <RunPanel activity={{
-            summary: <div className='run-panel-tab__content'>
+            statistics: session && current && !current.error ? {
+                currency: session.currency,
+                total_stake: current.trades.reduce((sum, trade) => sum + Number(trade.stake), 0),
+                total_payout: current.trades.reduce((sum, trade) =>
+                    trade.profit === null ? sum : sum + Number(trade.stake) + Number(trade.profit), 0),
+                total_profit: Number(session.cumulative_pl),
+                number_of_runs: session.trade_count,
+                won_contracts: session.win_count,
+                lost_contracts: session.loss_count,
+            } : undefined,
+            summary: <div className='run-panel-tab__content range-run-summary'>
                 {(notice || busy) && <p role='status'>{notice?.text ?? localize('Checking Range Trader…')}</p>}
                 {onReconnect && <button type='button' className='range-btn range-btn--primary' disabled={busy} onClick={onReconnect}>
                     {localize('Reconnect to Deriv')}
                 </button>}
                 {session ? <>
-                    <p><strong>{session.name}</strong> · {session.status.replace(/_/g, ' ')}</p>
+                    <h3>{session.name}</h3>
+                    <p>{session.status.replace(/_/g, ' ')}</p>
                     {session.last_error && <p role='status'>{session.last_error}</p>}
-                    <p>{localize('Trades')} {session.trade_count} · {localize('Won')} {session.win_count} · {localize('Lost')} {session.loss_count}</p>
-                    <p>{localize('Profit / loss')} <Money amount={session.cumulative_pl} currency={session.currency} show_currency /></p>
+                    {current?.error && <p role='status'>{current.error}</p>}
                 </> : <p>{empty}</p>}
             </div>,
-            transactions: <div className='transactions run-panel-tab__content'>
+            transactions: <div className='transactions run-panel-tab__content range-run-transactions'>
                 <div className='transactions__header'>
                     <span className='transactions__header-column transactions__header-type'>{localize('Type')}</span>
                     <span className='transactions__header-column transactions__header-spot'>{localize('Entry/Exit spot')}</span>
@@ -106,14 +120,22 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                     ))}
                 </div>
             </div>,
-            journal: <div className='journal run-panel-tab__content--no-stat'>
+            journal: <div className='journal run-panel-tab__content--no-stat range-run-journal'>
                 <div className='journal__item-list'>
                     {journal.length === 0 && <p>{localize('No journal entries for this session yet.')}</p>}
-                    {journal.map(entry => <p key={entry.id}>
-                        {new Date(entry.at_utc).toLocaleString()} · {entry.kind.replace(/_/g, ' ')}
-                        {entry.symbol && ` · ${entry.symbol}`}
-                        {entry.profit !== null && session && <> · <Money amount={entry.profit} currency={session.currency} show_currency /></>}
-                    </p>)}
+                    {journal.map(entry => {
+                        const date = new Date(entry.at_utc);
+                        const reason = typeof entry.detail?.reason === 'string' ? entry.detail.reason : null;
+                        const retryAt = typeof entry.detail?.retry_at === 'string' ? new Date(entry.detail.retry_at).toLocaleTimeString() : null;
+                        const message = [entry.kind.replace(/_/g, ' '), entry.symbol, reason,
+                            retryAt && `Next check ${retryAt}`, entry.profit !== null && session && `${entry.profit} ${session.currency}`]
+                            .filter(Boolean).join(' · ');
+                        return <JournalItem key={entry.id} is_new_row={false} measure={() => {}} row={{
+                            unique_id: entry.id, date: date.toLocaleDateString(), time: date.toLocaleTimeString(),
+                            message, message_type: entry.kind === 'error' ? MessageTypes.ERROR : MessageTypes.NOTIFY,
+                            className: '', extra: { currency: session?.currency ?? '', profit: entry.profit ?? 0 },
+                        }} />;
+                    })}
                 </div>
             </div>,
         }} />, host

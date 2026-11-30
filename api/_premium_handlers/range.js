@@ -17,7 +17,6 @@ const {
     serviceClient,
 } = require('./_prem');
 const { DerivBroker } = require('./_range_broker');
-const { checkOptionsAccount } = require('./_deriv');
 const { SupabaseRangeStore } = require('./_range_store');
 const {
     startSession,
@@ -188,7 +187,7 @@ module.exports = async (req, res) => {
                     .eq('range_sessions.user_id', user.id)
                     .eq('session_id', sessionId)
                     .order('created_at', { ascending: false })
-                    .limit(100);
+                    .limit(500);
                 if (error) throw error;
                 return sendJson(res, 200, { transactions: data || [] });
             }
@@ -260,7 +259,6 @@ module.exports = async (req, res) => {
 
             const broker = new DerivBroker(conn.creds);
             const deps = buildDeps(supabase, broker);
-            const identity = await checkOptionsAccount(conn.creds);
             const session = await startSession(deps, {
                 name: String(body.name || 'Range session').slice(0, 80),
                 user_id: user.id,
@@ -269,7 +267,7 @@ module.exports = async (req, res) => {
                 deriv_connection_id: conn.row.id,
                 loginid: conn.row.loginid,
                 is_virtual: conn.row.is_virtual,
-                currency: conn.row.currency || identity.currency || 'USD',
+                currency: conn.row.currency || 'USD',
                 layers: layers.map((l) => ({
                     symbol: String(l.symbol || ''),
                     contract_type: String(l.contract_type || ''),
@@ -301,7 +299,7 @@ module.exports = async (req, res) => {
             const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds));
-            const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor);
+            const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor, { queue: true });
             req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, result);
         }
@@ -412,8 +410,8 @@ module.exports = async (req, res) => {
             return sendJson(res, 429, {
                 code: 'DERIV_BUSY',
                 error: Number.isSafeInteger(seconds) && seconds > 0
-                    ? `Deriv is limiting account verification. Try again in ${seconds} seconds.`
-                    : 'Deriv is limiting account verification. Wait briefly and try again.',
+                    ? `Deriv is limiting connections. Try again in ${seconds} seconds.`
+                    : 'Deriv is limiting connections. Wait briefly and try again.',
             });
         }
         return sendJson(res, error?.statusCode === 502 ? 502 : 500, { error: String((error && error.message) || error) });
