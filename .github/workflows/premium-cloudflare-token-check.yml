@@ -197,4 +197,17 @@ jobs:
           with ThreadPoolExecutor(max_workers=7) as pool:
               for result in pool.map(site_check, endpoints):
                   print(result, flush=True)
+          from shutil import which
+          from subprocess import run
+
+          if which('dig'):
+              parent = run(['dig', '@a.gtld-servers.net', domain, 'NS', '+norecurse', '+noall',
+                            '+answer', '+authority', '+time=4', '+tries=1'],
+                           capture_output=True, text=True, timeout=10)
+              answers = [line.split()[-1].rstrip('.') for line in parent.stdout.splitlines()
+                         if len(line.split()) > 4 and line.split()[-2] == 'NS']
+              print('Parent .com delegation: ' + (', '.join(sorted(set(answers))) or 'not observable'), flush=True)
+          zone_recheck = probe('Follow-up Cloudflare zone status', '/zones?name=' + domain)
+          if isinstance(zone_recheck, list) and zone_recheck:
+              print('Follow-up zone state: ' + str(zone_recheck[0].get('status')), flush=True)
           PY
