@@ -158,7 +158,7 @@ const PopoverContent = ({ contract }: TPopoverContent) => (
     </div>
 );
 
-const Transaction = ({ contract, active_transaction_id, onClickTransaction }: TTransaction) => {
+const Transaction = ({ contract, active_transaction_id, onClickTransaction, show_unavailable_spots }: TTransaction & { show_unavailable_spots?: boolean }) => {
     return (
         <Popover
             zIndex={popover_zindex.TRANSACTION.toString()}
@@ -207,14 +207,14 @@ const Transaction = ({ contract, active_transaction_id, onClickTransaction }: TT
                     <TransactionIconWithText
                         icon={<LegacyRadioOnIcon height={10} width={10} />}
                         title={localize('Entry spot')}
-                        message={contract?.entry_spot ?? <TransactionFieldLoader />}
+                        message={contract?.entry_spot ?? (show_unavailable_spots ? '—' : <TransactionFieldLoader />)}
                     />
                 </div>
                 <div className='transactions__cell transactions__exit-spot'>
                     <TransactionIconWithText
                         icon={<LegacyRadioOffIcon height={10} width={10} />}
                         title={localize('Exit spot')}
-                        message={contract?.exit_spot ?? <TransactionFieldLoader />}
+                        message={contract?.exit_spot ?? (show_unavailable_spots ? '—' : <TransactionFieldLoader />)}
                     />
                 </div>
                 <div className='transactions__cell transactions__stake'>

@@ -621,3 +621,27 @@ test('After Losses waits for the configured number of confirmed Demo settlements
     }
     expect(h.broker.stats.buys).toBe(3);
 });
+
+test('a connection rate limit leaves the Demo session scheduled after the broker cooldown', async () => {
+    const h = harness();
+    const getAccount = h.store.getAccount.bind(h.store);
+    let blocked = true;
+    h.store.getAccount = async loginid => {
+        if (!blocked) return getAccount(loginid);
+        blocked = false;
+        throw Object.assign(new Error('WebSocket handshake HTTP 429'), {
+            brokerRateLimited: true, retryAfterSeconds: G15 + 14,
+        });
+    };
+    const deps = { ...h.deps(), skipBrokerPreparation: true };
+    const session = await startSession(deps, buildCmd());
+
+    const result = await processDueEvents(deps, session.id);
+    expect(result.some(item => item.action === 'broker_rate_limited_next_boundary')).toBe(true);
+    expect(h.broker.stats.buys).toBe(0);
+    const entry = (await h.store.listPendingEvents(session.id)).find(event => event.kind === 'entry_due')!;
+    expect(Date.parse(entry.due_utc)).toBe(T0 + 2 * G15 * 1000);
+    h.clock.setTo(Date.parse(entry.due_utc));
+    await processDueEvents(deps, session.id);
+    expect(h.broker.stats.buys).toBe(1);
+});

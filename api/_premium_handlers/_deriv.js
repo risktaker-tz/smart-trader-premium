@@ -9,6 +9,43 @@
 const DERIV_REST_BASE_URL = process.env.DERIV_REST_BASE_URL || 'https://api.derivws.com';
 const DERIV_APP_ID = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
 
+const retryAfterSeconds = response => {
+    const value = response.headers.get('retry-after')?.trim();
+    if (!value) return null;
+    if (/^\d+$/.test(value)) {
+        const seconds = Number(value);
+        return Number.isSafeInteger(seconds) && seconds < 2147483647 ? seconds : null;
+    }
+    const date = Date.parse(value);
+    return Number.isFinite(date) ? Math.max(0, Math.ceil((date - Date.now()) / 1000)) : null;
+};
+
+const checkOptionsAccount = async ({ token, loginid, is_virtual }) => {
+    const response = await fetch(`${DERIV_REST_BASE_URL}/trading/v1/options/accounts`, {
+        headers: { Authorization: `Bearer ${token}`, 'Deriv-App-ID': DERIV_APP_ID },
+    });
+    if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        throw Object.assign(new Error('Deriv account verification could not complete.'), {
+            brokerStage: 'deriv_accounts',
+            statusCode: [401, 403].includes(response.status) ? 401 : response.status === 429 ? 429 : 502,
+            brokerRateLimited: response.status === 429,
+            retryAfterSeconds: retryAfterSeconds(response),
+        });
+    }
+    const payload = await response.json();
+    const accounts = Array.isArray(payload.data) ? payload.data : payload.data?.accounts ?? payload.accounts;
+    const account = Array.isArray(accounts) && accounts.find(item =>
+        (item.loginid || item.login_id || item.account_id || item.id) === loginid
+    );
+    const demo = account && (String(account.is_virtual) === '1' || account.is_virtual === true ||
+        ['demo', 'virtual'].includes(String(account.account_type || account.type || account.group).toLowerCase()));
+    if (!account || demo !== is_virtual) {
+        throw Object.assign(new Error('Deriv did not authorize the selected account.'), { statusCode: 401, brokerStage: 'account_binding' });
+    }
+    return { currency: account.currency || account.currency_code };
+};
+
 const openNodeDerivSocket = websocketUrl =>
     new Promise((resolve, reject) => {
         const socket = new globalThis.WebSocket(websocketUrl);
@@ -55,9 +92,8 @@ const openDerivSocket = async websocketUrl => {
     if (response.status !== 101 || !response.webSocket) {
         let retryMessage = '';
         if (response.status === 429) {
-            const retryAfter = response.headers.get('retry-after')?.trim();
             const ray = response.headers.get('cf-ray')?.trim();
-            const retrySeconds = /^\d{1,9}$/.test(retryAfter || '') ? Number(retryAfter) : null;
+            const retrySeconds = retryAfterSeconds(response);
             // Only allowlisted header formats are logged. The URL contains a single-use credential.
             console.warn('Deriv WebSocket upgrade rate limited', {
                 retryAfterSeconds: retrySeconds,
@@ -68,7 +104,7 @@ const openDerivSocket = async websocketUrl => {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(
             new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})${retryMessage}`),
-            { statusCode: response.status === 429 ? 429 : 502, brokerRateLimited: response.status === 429 },
+            { statusCode: response.status === 429 ? 429 : 502, brokerRateLimited: response.status === 429, brokerStage: 'deriv_websocket', retryAfterSeconds: retryAfterSeconds(response) },
         );
     }
     response.webSocket.accept();
@@ -94,6 +130,7 @@ const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
         error.code = upstreamError?.code || 'WebSocketOtpFailed';
         error.brokerStage = 'deriv_otp';
         error.brokerRateLimited = response.status === 429;
+        error.retryAfterSeconds = retryAfterSeconds(response);
         error.statusCode = response.status === 401 || response.status === 403 ? 401
             : response.status === 429 ? 429 : 502;
         throw error;
@@ -278,6 +315,7 @@ const listRecentOpenContracts = async (creds, socketPromise) =>
 
 module.exports = {
     DERIV_APP_ID,
+    checkOptionsAccount,
     getAuthenticatedWebSocketUrl,
     openDerivSocket,
     sendDeriv,

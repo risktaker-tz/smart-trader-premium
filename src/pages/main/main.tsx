@@ -721,6 +721,7 @@ const AppWrapper = observer(() => {
                     />
                 </div>
             </div>
+            {is_range_trader_focused && <div id='range-run-panel-host' className={isDesktop ? 'main__run-strategy-wrapper' : undefined} />}
             <DesktopWrapper>
                 {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && !is_range_trader_focused && (
                     <div className='main__run-strategy-wrapper'>

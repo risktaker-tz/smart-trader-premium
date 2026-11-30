@@ -43,7 +43,10 @@ type TDrawerHeader = {
     onClearStatClick: () => void;
 };
 
+type Activity = { summary: React.ReactNode; transactions: React.ReactNode; journal: React.ReactNode };
+
 type TDrawerContent = {
+    activity?: Activity;
     active_index: number;
     is_drawer_open: boolean;
     active_tour: string;
@@ -139,7 +142,7 @@ const DrawerHeader = ({ is_clear_stat_disabled, is_mobile, is_drawer_open, onCle
         />
     );
 
-const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTabIndex, ...props }: TDrawerContent) => {
+const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTabIndex, activity, ...props }: TDrawerContent) => {
     const { isDesktop } = useDevice();
     // Use the useBlockScroll hook to prevent body scrolling when drawer is open on mobile
 
@@ -159,16 +162,16 @@ const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTab
         <>
             <Tabs active_index={active_index} onTabItemClick={setActiveTabIndex} top>
                 <div id='db-run-panel-tab__summary' label={<Localize i18n_default_text='Summary' />}>
-                    <Summary is_drawer_open={is_drawer_open} />
+                    {activity ? activity.summary : <Summary is_drawer_open={is_drawer_open} />}
                 </div>
                 <div id='db-run-panel-tab__transactions' label={<Localize i18n_default_text='Transactions' />}>
-                    <Transactions is_drawer_open={is_drawer_open} />
+                    {activity ? activity.transactions : <Transactions is_drawer_open={is_drawer_open} />}
                 </div>
                 <div id='db-run-panel-tab__journal' label={<Localize i18n_default_text='Journal' />}>
-                    <Journal />
+                    {activity ? activity.journal : <Journal />}
                 </div>
             </Tabs>
-            {((is_drawer_open && active_index !== 2) || active_tour) && <StatisticsSummary {...props} />}
+            {!activity && ((is_drawer_open && active_index !== 2) || active_tour) && <StatisticsSummary {...props} />}
         </>
     );
 };
@@ -257,11 +260,12 @@ const StatisticsInfoModal = ({
     );
 };
 
-const RunPanel = observer(() => {
+const RunPanel = observer(({ activity }: { activity?: Activity }) => {
     const { run_panel, dashboard, transactions } = useStore();
     const { client } = useStore();
     const { isDesktop } = useDevice();
     const { currency } = client;
+    const isRangeActivity = Boolean(activity);
     const {
         active_index,
         is_drawer_open,
@@ -280,9 +284,10 @@ const RunPanel = observer(() => {
     const { BOT_BUILDER, ANALYSIS_TOOL, ANALYSIS, CHART, DIGIT_TRADING_LAB, AUTO_PATTERN_DETECTOR } = DBOT_TABS;
 
     React.useEffect(() => {
+        if (isRangeActivity) return;
         onMount();
         return () => onUnmount();
-    }, [onMount, onUnmount]);
+    }, [isRangeActivity, onMount, onUnmount]);
 
     React.useEffect(() => {
         if (!isDesktop) {
@@ -294,6 +299,7 @@ const RunPanel = observer(() => {
     const content = (
         <DrawerContent
             active_index={active_index}
+            activity={activity}
             currency={currency}
             is_drawer_open={is_drawer_open}
             is_mobile={!isDesktop}
@@ -328,7 +334,7 @@ const RunPanel = observer(() => {
         DIGIT_TRADING_LAB,
         AUTO_PATTERN_DETECTOR,
     ].includes(active_tab) || active_tour;
-    if ((!show_run_panel && isDesktop) || active_tour === 'bot_builder') return null;
+    if (!activity && ((!show_run_panel && isDesktop) || active_tour === 'bot_builder')) return null;
 
     return (
         <>
@@ -342,8 +348,8 @@ const RunPanel = observer(() => {
                         'run-panel__container--tour-active': isDesktop && active_tour,
                     })}
                     contentClassName='run-panel__content'
-                    header={header}
-                    footer={(isDesktop && footer) as unknown as JSX.Element | undefined}
+                    header={activity ? undefined : header}
+                    footer={(!activity && isDesktop && footer) as unknown as JSX.Element | undefined}
                     is_open={is_drawer_open}
                     toggleDrawer={toggleDrawer}
                     width={366}
@@ -355,7 +361,7 @@ const RunPanel = observer(() => {
                 >
                     {content}
                 </Drawer>
-                {!isDesktop && <MobileDrawerFooter />}
+                {!isDesktop && !activity && <MobileDrawerFooter />}
             </div>
 
             <StatisticsInfoModal

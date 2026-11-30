@@ -1,6 +1,12 @@
-import { useEffect, useId, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
+import RunPanel from '@/components/run-panel';
+import Money from '@/components/shared_ui/money';
+import TransactionRow from '@/components/transactions/transaction';
+import type { TContractInfo } from '@/components/summary/summary-card.types';
+import { useStore } from '@/hooks/useStore';
 import { localize } from '@deriv-com/translations';
+import { observer } from 'mobx-react-lite';
 import { premiumRequest } from '@/utils/premium/api';
 
 type Session = {
@@ -33,130 +39,85 @@ type Props = {
     journal: JournalEntry[];
     busy: boolean;
     notice: { tone: 'info' | 'error'; text: string } | null;
-    onClose: () => void;
     onReconnect?: () => void;
 };
 
-const sections = [
-    { id: 'summary', label: 'Summary' },
-    { id: 'transactions', label: 'Transactions' },
-    { id: 'journal', label: 'Journal' },
-] as const;
 
-const formatMoney = (value: number, currency: string) =>
-    `${Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${currency}`;
-
-const formatTime = (value: string) => new Date(value).toLocaleString();
-
-const RangeActivityDrawer = ({ session, journal, busy, notice, onClose, onReconnect }: Props) => {
-    const dialog = useRef<HTMLDialogElement>(null);
-    const titleId = useId();
-    const [section, setSection] = useState<(typeof sections)[number]['id']>('summary');
-    const [transactions, setTransactions] = useState<Transaction[] | null>(null);
-    const [error, setError] = useState('');
+const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconnect }: Props) => {
+    const { run_panel } = useStore();
+    const [host, setHost] = useState<HTMLElement | null>(null);
+    const [activity, setActivity] = useState<{ id: string; trades: Transaction[]; error?: string } | null>(null);
     const sessionId = session?.id;
 
+    useEffect(() => setHost(document.getElementById('range-run-panel-host')), []);
     useEffect(() => {
-        if (dialog.current && !dialog.current.open) dialog.current.showModal();
-    }, []);
-
-    useEffect(() => {
-        if (!sessionId || section !== 'transactions') return;
+        if (!sessionId || !run_panel.is_drawer_open || run_panel.active_index !== 1) return;
         let current = true;
         const refresh = async () => {
             const response = await premiumRequest<{ transactions: Transaction[] }>('/range', {
                 query: { op: 'transactions', session_id: sessionId },
             });
             if (!current) return;
-            if (response.ok && response.data) {
-                setTransactions(response.data.transactions);
-                setError('');
-            } else {
-                setError(response.error || localize('Could not load Range Trader transactions.'));
-            }
+            if (response.ok && response.data) setActivity({ id: sessionId, trades: response.data.transactions });
+            else setActivity({ id: sessionId, trades: [], error: response.error || localize('Could not load transactions.') });
         };
         void refresh();
-        const interval = window.setInterval(() => void refresh(), 10000);
-        return () => {
-            current = false;
-            window.clearInterval(interval);
-        };
-    }, [section, sessionId]);
+        const timer = window.setInterval(() => void refresh(), 10000);
+        return () => { current = false; window.clearInterval(timer); };
+    }, [sessionId, run_panel.is_drawer_open, run_panel.active_index]);
 
-    return (
-        <dialog ref={dialog} className='range-activity' aria-labelledby={titleId} onClose={onClose}>
-            <header className='range-activity__header'>
-                <h2 id={titleId}>{localize('Range Trader Activity')}</h2>
-                <form method='dialog'>
-                    <button type='submit' className='range-btn range-btn--ghost' aria-label={localize('Close activity drawer')}>
-                        <X size={20} aria-hidden='true' />
-                    </button>
-                </form>
-            </header>
-            <nav className='range-activity__sections' aria-label={localize('Activity views')}>
-                {sections.map(({ id, label }) => (
-                    <button type='button' key={id} aria-pressed={section === id}
-                        className={`range-btn range-btn--${section === id ? 'primary' : 'ghost'}`}
-                        onClick={() => setSection(id)}>
-                        {localize(label)}
-                    </button>
-                ))}
-            </nav>
-            <div className='range-activity__content'>
-                {busy && !notice && <p role='status'>{localize('Checking Range Trader…')}</p>}
-                {notice && <p role='status' className={`range-message range-message--${notice.tone}`}>{notice.text}</p>}
-                {onReconnect && (
-                    <button type='button' className='range-btn range-btn--primary' disabled={busy} onClick={onReconnect}>
-                        {localize('Reconnect to Deriv')}
-                    </button>
-                )}
-                {!session && <p>{localize('Start a Range Trader session to see activity for the selected account.')}</p>}
-                {session && section === 'summary' && (
-                    <>
-                        <p><strong>{session.name}</strong> · {session.status.replace(/_/g, ' ')}</p>
-                        {session.last_error && <p className='range-message range-message--error'>{session.last_error}</p>}
-                        <dl className='range-activity__stats'>
-                            <div><dt>{localize('Trades')}</dt><dd>{session.trade_count}</dd></div>
-                            <div><dt>{localize('Won')}</dt><dd>{session.win_count}</dd></div>
-                            <div><dt>{localize('Lost')}</dt><dd>{session.loss_count}</dd></div>
-                            <div><dt>{localize('Profit / loss')}</dt><dd>{formatMoney(session.cumulative_pl, session.currency)}</dd></div>
-                        </dl>
-                    </>
-                )}
-                {session && section === 'transactions' && (
-                    <>
-                        {error && <p role='status' className='range-message range-message--error'>{error}</p>}
-                        {!error && transactions === null && <p role='status'>{localize('Loading transactions…')}</p>}
-                        {!error && transactions?.length === 0 && <p>{localize('No transactions for this session yet.')}</p>}
-                        <ul className='range-activity__list'>
-                            {transactions?.map(trade => (
-                                <li key={trade.id}>
-                                    <strong>{trade.symbol} · {trade.contract_type}</strong>
-                                    <span>{trade.status} · {formatMoney(trade.stake, trade.currency)}</span>
-                                    {trade.profit !== null && <span>{localize('Profit / loss')}: {formatMoney(trade.profit, trade.currency)}</span>}
-                                    <small>{trade.broker_contract_id}{trade.purchase_time_utc && ` · ${formatTime(trade.purchase_time_utc)}`}</small>
-                                </li>
-                            ))}
-                        </ul>
-                    </>
-                )}
-                {session && section === 'journal' && (
-                    <>
-                        {journal.length === 0 && <p>{localize('No journal entries for this session yet.')}</p>}
-                        <ul className='range-activity__list'>
-                            {journal.map(entry => (
-                                <li key={entry.id}>
-                                    <strong>{entry.kind.replace(/_/g, ' ')}</strong>
-                                    <span>{formatTime(entry.at_utc)}{entry.symbol && ` · ${entry.symbol}`}</span>
-                                    {entry.profit !== null && <span>{formatMoney(entry.profit, session.currency)}</span>}
-                                </li>
-                            ))}
-                        </ul>
-                    </>
-                )}
-            </div>
-        </dialog>
+    if (!host) return null;
+    const current = activity?.id === sessionId ? activity : null;
+    const empty = localize('Start a Range Trader session to see activity.');
+    return createPortal(
+        <RunPanel activity={{
+            summary: <div className='run-panel-tab__content'>
+                {(notice || busy) && <p role='status'>{notice?.text ?? localize('Checking Range Trader…')}</p>}
+                {onReconnect && <button type='button' className='range-btn range-btn--primary' disabled={busy} onClick={onReconnect}>
+                    {localize('Reconnect to Deriv')}
+                </button>}
+                {session ? <>
+                    <p><strong>{session.name}</strong> · {session.status.replace(/_/g, ' ')}</p>
+                    {session.last_error && <p role='status'>{session.last_error}</p>}
+                    <p>{localize('Trades')} {session.trade_count} · {localize('Won')} {session.win_count} · {localize('Lost')} {session.loss_count}</p>
+                    <p>{localize('Profit / loss')} <Money amount={session.cumulative_pl} currency={session.currency} show_currency /></p>
+                </> : <p>{empty}</p>}
+            </div>,
+            transactions: <div className='transactions run-panel-tab__content'>
+                <div className='transactions__header'>
+                    <span className='transactions__header-column transactions__header-type'>{localize('Type')}</span>
+                    <span className='transactions__header-column transactions__header-spot'>{localize('Entry/Exit spot')}</span>
+                    <span className='transactions__header-column transactions__header-profit'>{localize('Buy price and P/L')}</span>
+                </div>
+                <div className='transactions__scrollbar'>
+                    {!sessionId && <p>{empty}</p>}
+                    {sessionId && !current && <p role='status'>{localize('Loading transactions…')}</p>}
+                    {current?.error && <p role='status'>{current.error}</p>}
+                    {current && !current.error && current.trades.length === 0 && <p>{localize('No transactions for this session yet.')}</p>}
+                    {current?.trades.map(trade => (
+                        <TransactionRow key={trade.id} show_unavailable_spots contract={{
+                            underlying: trade.symbol,
+                            contract_type: trade.contract_type,
+                            buy_price: Number(trade.stake),
+                            profit: trade.profit === null ? undefined : Number(trade.profit),
+                            currency: trade.currency,
+                            is_completed: ['won', 'lost', 'sold', 'cancelled'].includes(trade.status),
+                        } as TContractInfo} />
+                    ))}
+                </div>
+            </div>,
+            journal: <div className='journal run-panel-tab__content--no-stat'>
+                <div className='journal__item-list'>
+                    {journal.length === 0 && <p>{localize('No journal entries for this session yet.')}</p>}
+                    {journal.map(entry => <p key={entry.id}>
+                        {new Date(entry.at_utc).toLocaleString()} · {entry.kind.replace(/_/g, ' ')}
+                        {entry.symbol && ` · ${entry.symbol}`}
+                        {entry.profit !== null && session && <> · <Money amount={entry.profit} currency={session.currency} show_currency /></>}
+                    </p>)}
+                </div>
+            </div>,
+        }} />, host
     );
-};
+});
 
 export default RangeActivityDrawer;

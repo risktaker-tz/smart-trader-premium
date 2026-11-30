@@ -171,7 +171,7 @@ const Chip = ({ tone, children }: { tone: string; children: React.ReactNode }) =
 /* Page                                                               */
 /* ================================================================== */
 const RangeTraderPage = () => {
-    const { client } = useStore();
+    const { client, run_panel } = useStore();
     const selectedLoginId = client.loginid;
     const isPractice = Boolean(client.is_virtual);
     /* connections + catalog */
@@ -258,7 +258,6 @@ const RangeTraderPage = () => {
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
     const [reconnectRequired, setReconnectRequired] = useState(false);
-    const [drawerOpen, setDrawerOpen] = useState(false);
     useEffect(() => setReconnectRequired(false), [selectedLoginId]);
 
     const accountSessions = sessions.filter(({ session }) => session.loginid === selectedLoginId &&
@@ -440,7 +439,8 @@ const RangeTraderPage = () => {
 
     const startSession = async () => {
         if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || !(await guard())) return;
-        setDrawerOpen(true);
+        run_panel.setActiveTabIndex(0);
+        run_panel.toggleDrawer(true);
         setMessage(null);
         try {
             if (connection?.auth_method !== 'api_token' && isDerivOAuthExpired()) {
@@ -625,17 +625,13 @@ const RangeTraderPage = () => {
     /* ================================================================== */
     return (
         <div className='range-trader'>
-            {drawerOpen && (
-                <RangeActivityDrawer
-                    key={active?.session.id ?? selectedLoginId}
+            <RangeActivityDrawer
                     session={active?.session ?? null}
                     journal={active ? journal.filter(entry => entry.session_id === active.session.id) : []}
                     busy={busy}
                     notice={message}
-                    onClose={() => setDrawerOpen(false)}
                     onReconnect={reconnectRequired ? reconnectDeriv : undefined}
-                />
-            )}
+            />
             <div className='range-trader__topbar'>
                 <div>
                     <h2 className='range-trader__title'>{localize('Premium Range Trader')}</h2>
@@ -644,10 +640,6 @@ const RangeTraderPage = () => {
                     </p>
                 </div>
                 <div className='range-trader__topchips'>
-                    <button type='button' className='range-btn range-btn--ghost' aria-haspopup='dialog'
-                        onClick={() => setDrawerOpen(true)}>
-                        <ListChecks size={16} /> {localize('Open activity drawer')}
-                    </button>
                     {active ? <Chip tone={active.session.status === 'stopped' || active.session.status === 'completed' ? 'settled' : 'trading-on'}>{active.session.status.replace(/_/g, ' ')}</Chip> : null}
                 </div>
             </div>

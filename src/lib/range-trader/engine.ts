@@ -41,6 +41,7 @@ import { advanceManagedStake, evaluateRisk, nextManagedStake, nextRecoveryStake 
 import { makeId, RangeStore } from './store';
 
 export interface EngineDeps {
+    skipBrokerPreparation?: boolean;
     store: RangeStore;
     broker: Broker;
     clock: { nowMs(): number };
@@ -157,6 +158,11 @@ const isBrokerRateLimit = (error: unknown): boolean =>
     typeof error === 'object' && error !== null &&
     (error as { brokerRateLimited?: boolean }).brokerRateLimited === true;
 
+const brokerRetryAt = (now: number, error: unknown): number => {
+    const seconds = (error as { retryAfterSeconds?: number }).retryAfterSeconds;
+    return now + Math.max(1, seconds ?? 30) * 1000;
+};
+
 const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boolean; reason?: string; caps?: Record<string, BrokerDurationCaps> }> => {
     const { symbol, currency, contract_type } = layer.config;
     try {
@@ -171,7 +177,7 @@ const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boo
         if (!caps) return { ok: false, reason: `Contract family ${contract_type} is not offered for ${symbol}.` };
         return { ok: true, caps };
     } catch (error) {
-        if (!isBrokerRateLimit(error)) throw error;
+        if (!isBrokerRateLimit(error) || deps.skipBrokerPreparation) throw error;
         return { ok: false, reason: 'Deriv rate-limited the market check. This entry was skipped.' };
     }
 };
@@ -193,7 +199,7 @@ const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer:
     await deps.store.putEvent(entry);
     // Optional prepare horizon: only when there is a meaningful gap to fill
     // (auth/quote warming). It NEVER delays an entry that is already due.
-    if (boundary - now > PREPARE_HORIZON_MS) {
+    if (!deps.skipBrokerPreparation && boundary - now > PREPARE_HORIZON_MS) {
         const prep = makeEvent({
             id: makeId(),
             sessionId: session.id,
@@ -507,7 +513,8 @@ const attemptPurchase = async (
     const percentage = management?.system === 'percentage' &&
         (!management.activation || (layer.config.money_management?.active_steps ?? 0) > 0)
         ? management.parameter : null;
-    const balanceSnapshot = percentage === null ? null : await deps.store.getAccount(session.loginid);
+    const entitlement = await deps.store.getEntitlement(session.user_id);
+    const balanceSnapshot = await deps.store.getAccount(session.loginid);
     const stake = percentage !== null && balanceSnapshot
         ? Math.floor(balanceSnapshot.balance * percentage) / 100
         : layer.config.money_management?.next_stake ?? fresh.strategy.base_stake;
@@ -533,9 +540,7 @@ const attemptPurchase = async (
     await deps.store.putIntent(intent);
 
     // Entitlement + risk gates, server-derived, immediately before dispatch.
-    const entitlement = await deps.store.getEntitlement(session.user_id);
-    const account = balanceSnapshot ?? await deps.store.getAccount(session.loginid);
-    const decision = evaluateRisk(fresh, { stake: intent.stake, is_bridge: opts.isBridge, layer, nowMs: now }, entitlement, account);
+    const decision = evaluateRisk(fresh, { stake: intent.stake, is_bridge: opts.isBridge, layer, nowMs: now }, entitlement, balanceSnapshot);
     if (!decision.ok) {
         intent.status = 'rejected';
         intent.error = decision.violations.map(x => `${x.code}: ${x.message}`).join(' | ');
@@ -613,6 +618,7 @@ const attemptPurchase = async (
         intent.status = 'rejected';
         intent.error = `Proposal failed: ${(e as Error).message}`;
         await deps.store.saveIntent(intent);
+        if (isBrokerRateLimit(e)) throw e;
         return measured;
     }
     intent.status = 'proposal_ok';
@@ -827,6 +833,21 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
             results.push(r);
             await deps.store.markEvent(event.id, 'done');
         } catch (e) {
+            if (isBrokerRateLimit(e) && event.layer_id && ['pre_expiry', 'settlement_reconcile'].includes(event.kind)) {
+                const retryAt = brokerRetryAt(deps.clock.nowMs(), e);
+                await deps.store.putEvent(makeEvent({
+                    id: makeId(),
+                    sessionId: event.session_id,
+                    layerId: event.layer_id,
+                    kind: 'settlement_reconcile',
+                    dueMs: retryAt,
+                    dedupeKey: buildDedupeKey(event.layer_id, 'settlement_reconcile', retryAt),
+                    nowMs: deps.clock.nowMs(),
+                    payload: event.payload ?? undefined,
+                }));
+                await deps.store.markEvent(event.id, 'done');
+                continue;
+            }
             await deps.store.markEvent(event.id, 'failed', 1);
             results.push({
                 event_id: event.id,
@@ -861,6 +882,7 @@ const handleEvent = async (deps: EngineDeps, event: RangeEvent): Promise<Process
 
     switch (event.kind) {
         case 'prepare_entry': {
+            if (deps.skipBrokerPreparation) return { ...base, action: 'prepare_skipped_to_conserve_connections' };
             // Optional preparation: refresh broker timing/availability only if
             // the entry is still meaningful. Never a forced wait.
             const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
@@ -942,7 +964,21 @@ const entryDue = async (
         return { ...base, action: 'skipped_offgrid_next_boundary' };
     }
 
-    const measured = await attemptPurchase(deps, session, layer, targetBoundary, { isBridge: false });
+    let measured;
+    try {
+        measured = await attemptPurchase(deps, session, layer, targetBoundary, { isBridge: false });
+    } catch (error) {
+        if (!isBrokerRateLimit(error)) throw error;
+        const retryAt = brokerRetryAt(deps.clock.nowMs(), error);
+        const current = await deps.store.loadSession(session.id);
+        if (!current || current.generation !== session.generation || current.status === 'stop_requested' ||
+            TERMINAL_SESSION_STATUSES.has(current.status)) return { ...base, action: 'halted_by_stop' };
+        await scheduleNextEntry(deps, current, layer, retryAt - 1);
+        await journal(deps, current.id, layer.id, 'entry_skipped_offgrid', {
+            detail: { reason: 'Deriv rate-limited the connection. Entry moved to the next eligible boundary.', retry_at: toUtcIso(retryAt) },
+        });
+        return { ...base, action: 'broker_rate_limited_next_boundary' };
+    }
     // After a purchase (or skip), schedule the next eligible boundary only if
     // the session continues. If no contract was opened, the settlement path
     // (or a later sweep) keeps the cadence alive.

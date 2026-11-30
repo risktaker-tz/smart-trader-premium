@@ -17,6 +17,7 @@ const {
     serviceClient,
 } = require('./_prem');
 const { DerivBroker } = require('./_range_broker');
+const { checkOptionsAccount } = require('./_deriv');
 const { SupabaseRangeStore } = require('./_range_store');
 const {
     startSession,
@@ -40,6 +41,7 @@ const buildDeps = (supabase, broker) => ({
     executionLatencyMs: Number(process.env.RANGE_EXECUTION_LATENCY_MS || 700),
     alignmentToleranceMs: Number(process.env.RANGE_ALIGNMENT_TOLERANCE_MS || 5000),
     reconcilePollMs: 20000,
+    skipBrokerPreparation: true,
 });
 
 const getConnection = async (supabase, userId, connectionId) => {
@@ -258,25 +260,23 @@ module.exports = async (req, res) => {
 
             const broker = new DerivBroker(conn.creds);
             const deps = buildDeps(supabase, broker);
-            const session = await broker.run(async () => {
-                const identity = await broker.identity();
-                return startSession(deps, {
-                    name: String(body.name || 'Range session').slice(0, 80),
-                    user_id: user.id,
-                    strategy,
-                    account_kind: conn.row.is_virtual ? 'practice' : 'live',
-                    deriv_connection_id: conn.row.id,
-                    loginid: conn.row.loginid,
-                    is_virtual: conn.row.is_virtual,
-                    currency: conn.row.currency || identity.currency || 'USD',
-                    layers: layers.map((l) => ({
-                        symbol: String(l.symbol || ''),
-                        contract_type: String(l.contract_type || ''),
-                        direction: String(l.direction || 'call'),
-                        barrier: l.barrier ?? null,
-                        barrier_offset: l.barrier_offset ?? null,
-                    })),
-                });
+            const identity = await checkOptionsAccount(conn.creds);
+            const session = await startSession(deps, {
+                name: String(body.name || 'Range session').slice(0, 80),
+                user_id: user.id,
+                strategy,
+                account_kind: conn.row.is_virtual ? 'practice' : 'live',
+                deriv_connection_id: conn.row.id,
+                loginid: conn.row.loginid,
+                is_virtual: conn.row.is_virtual,
+                currency: conn.row.currency || identity.currency || 'USD',
+                layers: layers.map((l) => ({
+                    symbol: String(l.symbol || ''),
+                    contract_type: String(l.contract_type || ''),
+                    direction: String(l.direction || 'call'),
+                    barrier: l.barrier ?? null,
+                    barrier_offset: l.barrier_offset ?? null,
+                })),
             });
             req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
@@ -407,7 +407,14 @@ module.exports = async (req, res) => {
             return sendJson(res, 401, { code: 'DERIV_REAUTH_REQUIRED', error: 'Reconnect your Deriv account and try again.' });
         }
         if (error?.brokerRateLimited) {
-            return sendJson(res, 429, { code: 'DERIV_BUSY', error: 'Deriv is limiting connections. Wait briefly and try again.' });
+            const seconds = error.retryAfterSeconds;
+            if (Number.isSafeInteger(seconds) && seconds >= 0) res.setHeader('Retry-After', String(seconds));
+            return sendJson(res, 429, {
+                code: 'DERIV_BUSY',
+                error: Number.isSafeInteger(seconds) && seconds > 0
+                    ? `Deriv is limiting account verification. Try again in ${seconds} seconds.`
+                    : 'Deriv is limiting account verification. Wait briefly and try again.',
+            });
         }
         return sendJson(res, error?.statusCode === 502 ? 502 : 500, { error: String((error && error.message) || error) });
     }
