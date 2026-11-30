@@ -143,8 +143,7 @@ jobs:
                                                (domain, 'A', 1), ('www.' + domain, 'CNAME', 5)):
                   reply = dns.get((name, kind))
                   if not reply or reply[0] != 0:
-                      parity[(name, kind)] = bool(public) and public == imported
-                  print(f'Exact {kind} parity for {name}: public lookup unavailable', flush=True)
+                      print(f'Exact {kind} parity for {name}: public lookup unavailable', flush=True)
                       continue
                   public = {str(item['data']).rstrip('.').lower() if kind in ('MX','CNAME')
                             else normalize_txt(item['data']) if kind == 'TXT' else item['data']
