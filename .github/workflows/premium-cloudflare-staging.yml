@@ -52,6 +52,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      - name: Use the Worker’s native SPA fallback
+        run: rm -f dist/_redirects
       - name: Bundle the staging Worker
         run: npx --no-install wrangler deploy --config worker/wrangler.staging.toml --dry-run
       - name: Deploy the staging Worker
