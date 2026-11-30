@@ -374,8 +374,8 @@ const RangeTraderPage = () => {
         return planBridge({
             nowMs,
             boundaryMs: boundary,
-            supportedUnits: ['m', 'h', 'd', 's'].filter((u) => caps[u]) as never,
-            caps: caps as never,
+            supportedUnits: (['m', 'h', 'd', 's'] as const).filter(unit => caps[unit]),
+            caps,
             executionLatencyMs: 700,
             alignmentToleranceMs: 5000,
         });

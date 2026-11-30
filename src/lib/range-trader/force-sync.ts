@@ -36,7 +36,7 @@ export interface BridgePlanInput {
     /** Which duration unit the selected contract family supports. */
     supportedUnits: DurationUnit[];
     /** Verified caps per unit for the (symbol, family, account) combination. */
-    caps: Record<DurationUnit, BrokerDurationCaps>;
+    caps: Partial<Record<DurationUnit, BrokerDurationCaps>>;
     /** Measured quote+network+broker processing latency budget (ms). */
     executionLatencyMs: number;
     /** Documented alignment tolerance (ms) — bridge must land within it. */
