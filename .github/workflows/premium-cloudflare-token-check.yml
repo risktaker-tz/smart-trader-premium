@@ -155,43 +155,4 @@ jobs:
                               if kind == 'TXT' else item.get('content') for item in candidates}
                   parity[(name, kind)] = bool(public) and public == imported
                   print(f'Exact {kind} parity for {name}: {parity[(name, kind)]}; public={len(public)}, Cloudflare={len(imported)}', flush=True)
-          import secrets
-
-          if not isinstance(zones, list) or len(zones) != 1 or zones[0].get('name') != domain or zones[0].get('status') != 'pending':
-              raise SystemExit('Expected the exact Premium zone to remain pending')
-          route_patterns = {row.get('pattern') for row in routes if row.get('script') == 'smart-traders-premium'} if isinstance(routes, list) else set()
-          if not {domain + '/premium', domain + '/premium/*'}.issubset(route_patterns):
-              raise SystemExit('The intended Premium Worker must own both exact routes')
-          worker_path = base + '/workers/scripts/smart-traders-premium'
-          settings = probe('Check Premium production Worker', worker_path + '/settings')
-          if not isinstance(settings, dict) or not isinstance(settings.get('bindings'), list):
-              raise SystemExit('Cannot verify the production Premium Worker')
-          bindings = {binding.get('name'): binding.get('type') for binding in settings['bindings']}
-          if bindings.get('COORDINATOR_SECRET') != 'secret_text' or 'RANGE_COORDINATOR' not in bindings:
-              raise SystemExit('The targeted Worker is missing the verified coordinator binding')
-          if 'PREMIUM_ENCRYPTION_KEY' not in bindings:
-              if 'COPY_TRADING_ENCRYPTION_KEY' in bindings:
-                  raise SystemExit('Unexpected fallback encryption key exists; preserving the current configuration')
-              new_binding = {'name': 'PREMIUM_ENCRYPTION_KEY', 'text': secrets.token_hex(32), 'type': 'secret_text'}
-              request = Request('https://api.cloudflare.com/client/v4' + worker_path + '/secrets',
-                                method='PUT', data=json.dumps(new_binding).encode(),
-                                headers={'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'})
-              try:
-                  with urlopen(request, timeout=15) as response:
-                      outcome = json.load(response)
-              except HTTPError as error:
-                  try:
-                      outcome = json.load(error)
-                  except ValueError:
-                      outcome = {}
-                  codes = [entry.get('code') for entry in outcome.get('errors', []) if isinstance(entry.get('code'), int)]
-                  raise SystemExit(f'Cloudflare rejected the secret binding: HTTP {error.code}, error_codes={codes}')
-              if outcome.get('success') is not True:
-                  raise SystemExit('Cloudflare did not confirm the secret binding')
-              print('Cloudflare accepted a new Premium encryption key', flush=True)
-          final = probe('Verify Premium production Worker after setting key', worker_path + '/settings')
-          if not any(b.get('name') == 'PREMIUM_ENCRYPTION_KEY' and b.get('type') == 'secret_text'
-                     for b in final.get('bindings', [])):
-              raise SystemExit('Could not verify the secret binding')
-          print('Verified Premium encryption key binding on the production Worker', flush=True)
           PY
