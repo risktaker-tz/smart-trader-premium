@@ -1,6 +1,6 @@
 const TOKEN_ENDPOINT = 'https://auth.deriv.com/oauth2/token';
 const { consumeRateLimit, isOriginAllowed, readJsonBody, sendJson } = require('./_security');
-const ALLOWED_CLIENT_IDS = new Set(['33Iv4avyjrjcCHpv0zWZi', process.env.APP_ID].filter(Boolean));
+const ALLOWED_CLIENT_IDS = new Set([process.env.APP_ID?.trim() || '3558zVCzEQFe4ptsXiUHR']);
 const MAX_BODY_BYTES = 16 * 1024;
 const OAUTH_CODE_PATTERN = /^[A-Za-z0-9._~-]{10,2048}$/;
 const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
@@ -80,9 +80,8 @@ module.exports = async (request, response) => {
             return;
         }
 
-        // Premium base path (/premium/callback) and legacy root /callback both allowed.
         const premiumCallbackPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`;
-        if (parsedRedirect.pathname !== premiumCallbackPath && parsedRedirect.pathname !== '/callback') {
+        if (normalizedRedirectUri !== `${parsedRedirect.origin}${premiumCallbackPath}`) {
             sendJson(response, 403, { error: 'Unsupported redirect_uri' });
             return;
         }
