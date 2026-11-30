@@ -99,7 +99,14 @@ jobs:
               assert error.code == 404 and error.headers.get_content_type() == 'application/json'
           else:
               raise AssertionError('Malformed API URL returned a successful response')
-          print('Premium HTML, bundle, deep link, health JSON and malformed API checks passed.')
+          for path in ('me', 'connections', 'range'):
+              try:
+                  get('/premium/api/premium/' + path)
+              except HTTPError as error:
+                  assert error.code == 401 and error.headers.get_content_type() == 'application/json'
+              else:
+                  raise AssertionError(path + ' must reject a request without a bearer token')
+          print('Premium route, asset, health, malformed URL and anonymous access checks passed.')
           PY
       - name: Deploy the staging Worker
         env:
