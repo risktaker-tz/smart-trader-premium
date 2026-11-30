@@ -67,5 +67,24 @@ jobs:
           if isinstance(zones, list) and zones:
               zone = zones[0].get('id', '')
               if isinstance(zone, str) and re.fullmatch(r'[0-9a-fA-F]{32}', zone):
-                  probe('Production Worker route inventory', '/zones/' + zone + '/workers/routes')
+                  zone_state = zones[0].get('status')
+                  print('Production zone status: ' + str(zone_state if zone_state in ('active', 'pending', 'initializing', 'moved') else 'unknown'), flush=True)
+                  routes = probe('Production Worker route inventory', '/zones/' + zone + '/workers/routes')
+                  if isinstance(routes, list):
+                      expected = {'dsmarttraders.com/premium', 'dsmarttraders.com/premium/*'}
+                      matched = {row.get('pattern') for row in routes if row.get('script') == 'smart-traders-premium'}
+                      print(f'Exact Premium production routes on intended Worker: {len(expected & matched)}/2', flush=True)
+                  records = probe('Production zone DNS records', '/zones/' + zone + '/dns_records?per_page=100')
+                  if isinstance(records, list):
+                      apex = 'dsmarttraders.com'
+                      root = [r for r in records if r.get('name') == apex and r.get('type') in ('A', 'AAAA', 'CNAME')]
+                      www = [r for r in records if r.get('name') == 'www.' + apex and r.get('type') in ('A', 'AAAA', 'CNAME')]
+                      mx = [r for r in records if r.get('name') == apex and r.get('type') == 'MX']
+                      txt = [str(r.get('content', '')).strip('"') for r in records if r.get('name') == apex and r.get('type') == 'TXT']
+                      print(f'Zone inventory: apex origin records={len(root)}, www origin records={len(www)}, apex MX records={len(mx)}, SPF={any(s.startswith("v=spf1 ") for s in txt)}, Deriv verification={any(s.startswith("deriv-site-verification=") for s in txt)}', flush=True)
+                      expected_apex = {'216.198.79.1', '64.29.17.1'}
+                      expected_www = 'b3ae3630f1f9aad2.vercel-dns-017.com'
+                      apex_match = {r.get('content') for r in root if r.get('type') == 'A'} == expected_apex
+                      www_match = any(r.get('type') == 'CNAME' and r.get('content', '').rstrip('.') == expected_www for r in www)
+                      print(f'Documented Vercel origin parity: apex={apex_match}, www={www_match}, proxied={bool(root and www) and all(r.get("proxied") is True for r in root + www)}', flush=True)
           PY
