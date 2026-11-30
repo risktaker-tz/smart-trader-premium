@@ -41,8 +41,8 @@ const CtaSection = () => {
                 <div className="cta-section__band">
                     <h2 className="cta-section__title">Ready to trade smarter?</h2>
                     <p className="cta-section__subtitle">
-                        Join thousands of traders automating their trades today. Free to get
-                        started — no credit card required.
+                        Sign in with your Deriv account and continue trading as a Smart Traders
+                        Premium member — your workspace is ready.
                     </p>
                     <div className="cta-section__buttons">
                         <button
@@ -57,7 +57,7 @@ const CtaSection = () => {
                             className="cta-section__button cta-section__button--signup"
                             onClick={handleSignUp}
                         >
-                            Create free account
+                            Create Deriv account
                         </button>
                     </div>
                 </div>

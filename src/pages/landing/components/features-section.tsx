@@ -3,9 +3,9 @@ import './features-section.scss';
 
 const features = [
     {
-        name: 'Free Automated Bots',
+        name: 'Approved Strategy Tools',
         description:
-            'Access to premium trading bots at no cost. Our platform provides a collection of professionally developed trading bots that can execute trades automatically based on predefined strategies. No coding required - just select and deploy.',
+            'Professionally developed trading bots included with your membership. They execute trades automatically on your own authorized Deriv account, based on predefined strategies. No coding required - just select and deploy.',
         icon: (
             <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <rect x="12" y="16" width="24" height="20" rx="4" stroke="currentColor" strokeWidth="2" />
@@ -40,7 +40,7 @@ const features = [
     {
         name: 'Virtual Hook',
         description:
-            'Enhanced virtual trading environment. Practice and test your strategies in a risk-free virtual environment with realistic market conditions before trading with real funds.',
+            'Enhanced virtual trading environment. Practice and test your strategies in a simulated virtual environment with realistic market conditions before trading with real funds.',
         icon: (
             <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <circle cx="24" cy="24" r="12" stroke="currentColor" strokeWidth="2" />
@@ -59,9 +59,9 @@ const features = [
         ),
     },
     {
-        name: 'Free Strategies',
+        name: 'Member Strategies',
         description:
-            'Access to professional trading strategies. A library of professionally developed trading strategies across multiple markets and timeframes, completely free for all users.',
+            'Access to professional trading strategies. A library of professionally developed trading strategies across multiple markets and timeframes, included with every membership.',
         icon: (
             <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <path d="M14 14H30V22H14V14Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
@@ -152,10 +152,10 @@ const FeaturesSection = () => {
         >
             <div className="features-section__container">
                 <span className="features-section__eyebrow">The platform</span>
-                <h2 className="features-section__title">Professional tools. Zero cost.</h2>
+                <h2 className="features-section__title">Professional tools. One membership.</h2>
                 <p className="features-section__subtitle">
-                    Everything you need to research, automate and manage your trading — free for
-                    every Smart Traders account.
+                    Everything you need to research, automate and manage your trading — included
+                    with every Smart Traders Premium membership.
                 </p>
                 <div className="features-section__grid">
                     {features.map((feature, index) => (

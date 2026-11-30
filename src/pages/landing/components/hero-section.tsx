@@ -7,10 +7,10 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 const BRAND_MARK_SRC = `${BASE}/custom-logos/128X128-TST.png`;
 
 const panelItems = [
-    'Free automated bots',
-    'Copytrading from proven traders',
-    'Real-time analysis tools',
-    'Built-in risk management',
+    'Six approved strategy tools',
+    'Automated trading on your own Deriv account',
+    'Journal with broker-confirmed results',
+    'Administrator-verified access',
 ];
 
 const HeroSection = () => {
@@ -20,16 +20,16 @@ const HeroSection = () => {
         <section className="hero-section" data-section="hero">
             <div className="hero-section__inner">
                 <div className="hero-section__copy">
-                    <span className="hero-section__eyebrow">Automated Deriv trading</span>
+                    <span className="hero-section__eyebrow">Automated Deriv trading · Members-only</span>
                     <h1 className="hero-section__title">
                         Trade smarter.
                         <br />
                         Automate every move.
                     </h1>
                     <p className="hero-section__lead">
-                        Experience the future of trading with our advanced automated platform.
-                        Access professional-grade bots, real-time analysis tools, and proven
-                        strategies designed to maximize your trading potential — all at no cost.
+                        Your Smart Traders Premium membership brings automated Deriv trading, six
+                        purpose-built strategy tools and a disciplined journal into one workspace —
+                        with administrator-verified access and immediate trading eligibility.
                     </p>
                     <div className="hero-section__actions">
                         <button
@@ -44,7 +44,7 @@ const HeroSection = () => {
                             className="hero-section__button hero-section__button--ghost"
                             onClick={handleSignUp}
                         >
-                            Create free account
+                            Create Deriv account
                         </button>
                     </div>
                     <ul className="hero-section__points">
@@ -59,7 +59,7 @@ const HeroSection = () => {
                                     strokeLinejoin="round"
                                 />
                             </svg>
-                            Free to start — no subscription
+                            Full access included with membership
                         </li>
                         <li>
                             <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -85,7 +85,7 @@ const HeroSection = () => {
                                     strokeLinejoin="round"
                                 />
                             </svg>
-                            Bots, copytrading and analytics included
+                            Strategy tools, automation and journal included
                         </li>
                     </ul>
                 </div>
@@ -99,10 +99,10 @@ const HeroSection = () => {
                                 aria-hidden="true"
                             />
                             <div className="hero-section__panel-id">
-                                <strong>Smart Traders</strong>
-                                <span>Trade Smarter</span>
+                                <strong>Smart Traders Premium</strong>
+                                <span>Members-only trading workspace</span>
                             </div>
-                            <span className="hero-section__panel-chip">Free</span>
+                            <span className="hero-section__panel-chip">Members</span>
                         </div>
                         <ul className="hero-section__panel-list">
                             {panelItems.map((item) => (
@@ -122,7 +122,7 @@ const HeroSection = () => {
                             ))}
                         </ul>
                         <div className="hero-section__panel-foot">
-                            No credit card required — sign in and start.
+                            Members trade through their own authorized Deriv account.
                         </div>
                     </div>
                 </div>

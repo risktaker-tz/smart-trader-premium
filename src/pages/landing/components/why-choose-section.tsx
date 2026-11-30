@@ -3,9 +3,9 @@ import './why-choose-section.scss';
 
 const reasons = [
     {
-        title: '100% Free Access',
+        title: 'Full Member Access',
         description:
-            'All premium features, bots, and strategies are completely free. No hidden fees, no subscription costs—just powerful trading tools at your fingertips.',
+            'Every premium feature, bot, and strategy is included with your membership. Administrator-verified access, no add-on purchases—just powerful trading tools at your fingertips.',
         icon: (
             <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <circle cx="24" cy="24" r="12" stroke="currentColor" strokeWidth="2" />
@@ -46,9 +46,9 @@ const reasons = [
         ),
     },
     {
-        title: 'Risk-Free Practice',
+        title: 'Practice Without Risk',
         description:
-            'Test strategies in our virtual environment before risking real capital. Perfect for beginners and experienced traders alike.',
+            'Test strategies in our simulated virtual environment before risking real capital. Perfect for beginners and experienced traders alike.',
         icon: (
             <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
                 <circle cx="24" cy="24" r="12" stroke="currentColor" strokeWidth="2" />

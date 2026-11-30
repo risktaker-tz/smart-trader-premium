@@ -18,7 +18,7 @@ const LandingHeader = () => {
                         src={BRAND_MARK_SRC}
                         alt="Smart Traders Premium logo"
                     />
-                    <span className="landing-header__name">Smart Traders</span>
+                    <span className="landing-header__name">Smart Traders Premium</span>
                 </div>
                 <nav className="landing-header__nav" aria-label="Account">
                     <button
