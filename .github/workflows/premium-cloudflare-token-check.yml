@@ -179,9 +179,18 @@ jobs:
               print(f'{label}: HTTP {status}; success={data.get("success") is True}; error_codes={codes}', flush=True)
               return data.get('result') or {}
 
-          live_ns = dns.get((domain, 'NS'))
-          ns_values = {r['data'].rstrip('.').lower() for r in (live_ns[1] if live_ns and live_ns[0] == 0 else [])
-                       if r.get('type') == 2}
+          from shutil import which
+          from subprocess import run
+
+          ns_values = set()
+          if which('dig'):
+              delegation = run(['dig', '@a.gtld-servers.net', domain, 'NS', '+norecurse', '+noall',
+                                '+answer', '+authority', '+time=4', '+tries=1'],
+                               capture_output=True, text=True, timeout=10)
+              ns_values = {line.split()[-1].rstrip('.').lower() for line in delegation.stdout.splitlines()
+                           if len(line.split()) > 4 and line.split()[-2] == 'NS'}
+          print('Activation guard: parent nameservers verified=' +
+                str(ns_values == {'algin.ns.cloudflare.com', 'jo.ns.cloudflare.com'}), flush=True)
           if (isinstance(zones, list) and len(zones) == 1 and zones[0].get('name') == domain
               and zones[0].get('status') == 'pending'
               and ns_values == {'algin.ns.cloudflare.com', 'jo.ns.cloudflare.com'}
