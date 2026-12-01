@@ -145,6 +145,19 @@ class SupabaseRangeStore {
         return data || [];
     }
 
+    // Buys transmitted but not yet reconciled for one layer — they reserve
+    // the layer's individual max-trades capacity (§4).
+    async countLayerInFlight(sessionId, layerId) {
+        const { count, error } = await this.supabase
+            .from('range_trade_intents')
+            .select('id', { count: 'exact', head: true })
+            .eq('session_id', sessionId)
+            .eq('layer_id', layerId)
+            .in('status', ['submitted', 'outcome_unknown']);
+        if (error) throw error;
+        return count || 0;
+    }
+
     async saveContract(c) {
         const { error } = await this.supabase.from('range_contracts').upsert({ ...c, updated_at: nowIso() }, { onConflict: 'id' });
         if (error) throw error;

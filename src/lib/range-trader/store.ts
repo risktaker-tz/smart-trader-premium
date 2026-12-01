@@ -54,6 +54,11 @@ export interface RangeStore {
     saveIntent(intent: RangeTradeIntent): Promise<void>;
     claimSubmission?(intent: RangeTradeIntent, generation: number): Promise<boolean>;
     listStuckIntents(olderThanUtc: string): Promise<RangeTradeIntent[]>;
+    /**
+     * Buys for a layer transmitted but not yet reconciled (submitted or
+     * outcome_unknown) — they reserve individual max-trades capacity (§4).
+     */
+    countLayerInFlight?(sessionId: string, layerId: string): Promise<number>;
 
     /* contracts + settlements — one terminal ledger effect per broker contract */
     saveContract(contract: RangeContract): Promise<void>;

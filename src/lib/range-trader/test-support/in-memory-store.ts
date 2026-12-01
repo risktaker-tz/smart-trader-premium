@@ -103,6 +103,10 @@ export class InMemoryRangeStore implements RangeStore {
         const t = Date.parse(olderThanUtc);
         return this.intents.filter(i => Date.parse(i.created_at) < t && (i.status === 'outcome_unknown' || i.status === 'persisted')).map(i => ({ ...i }));
     }
+    async countLayerInFlight(sessionId: string, layerId: string): Promise<number> {
+        return this.intents.filter(i => i.session_id === sessionId && i.layer_id === layerId &&
+            (i.status === 'submitted' || i.status === 'outcome_unknown')).length;
+    }
     async saveContract(c: RangeContract): Promise<void> {
         const idx = this.contracts.findIndex(x => x.id === c.id);
         if (idx >= 0) this.contracts[idx] = { ...c };

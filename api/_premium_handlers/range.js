@@ -19,11 +19,13 @@ const {
 const { DerivBroker } = require('./_range_broker');
 const { LEAD_MS, warmRangeEntry } = require('./_range_entry_warmup');
 const { SupabaseRangeStore } = require('./_range_store');
-const { RANGE_DEFAULT_SECONDS } = require('../_range_core/types');
+const { RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, UNIT_MS } = require('../_range_core/types');
 const {
     startSession,
     stopBot,
     stopLayer,
+    resumeLayer,
+    editLayerSettings,
     addLayer,
     forceSyncLayer,
     sellContracts,
@@ -143,6 +145,17 @@ const resolveDeadline = (seconds, nowMs) => {
     return Number.isFinite(deadline.getTime()) ? deadline.toISOString() : null;
 };
 
+// §6: the persisted Reset baseline for one user's Range display views.
+const getDisplayBaseline = async (supabase, userId) => {
+    const { data } = await supabase
+        .from('app_settings')
+        .select('value')
+        .eq('key', `range_display_baseline:${userId}`)
+        .maybeSingle();
+    const value = data && typeof data.value === 'string' ? data.value : null;
+    return value && Number.isFinite(Date.parse(value)) ? value : null;
+};
+
 const sanitizeMoneyManagement = (raw) => {
     if (raw == null) return undefined;
     const { system } = raw;
@@ -182,6 +195,55 @@ const sanitizeStrategy = (raw) => ({
     trading_deadline_utc: raw && raw.trading_deadline_utc ? String(raw.trading_deadline_utc) : null,
     allow_sub_15m_supervised: (raw && raw.allow_sub_15m_supervised) === true,
 });
+
+// §3: validate a per-layer settings snapshot. Absent → undefined (legacy
+// inherit); malformed → null (the op is rejected with a field-specific
+// explanation — an explicitly chosen value is never silently replaced).
+const sanitizeLayerSettings = (raw, sessionStrategy, accountKind) => {
+    if (raw == null) return undefined;
+    const durationValue = Number(raw.duration_value);
+    const durationUnit = raw.duration_unit;
+    if (!Number.isSafeInteger(durationValue) || durationValue < 1 ||
+        !['s', 'm', 'h', 'd'].includes(durationUnit)) {
+        return { error: 'Duration must be a positive whole number of seconds, minutes, hours or days.' };
+    }
+    if (durationValue * UNIT_MS[durationUnit] / 1000 < RANGE_MIN_SECONDS) {
+        return { error: `Offline scheduled contracts require at least ${RANGE_MIN_SECONDS / 60} minutes.` };
+    }
+    const baseStake = Number(raw.base_stake);
+    if (!Number.isFinite(baseStake) || baseStake < 0.35) {
+        return { error: 'Base stake must be at least 0.35.' };
+    }
+    const maxTrades = Number(raw.max_trades);
+    if (!Number.isSafeInteger(maxTrades) || maxTrades < 0 || maxTrades > 500) {
+        return { error: 'Max trades must be 0 (inherit the session limit) or between 1 and 500.' };
+    }
+    const stopLoss = raw.stop_loss != null && Number(raw.stop_loss) > 0 ? Number(raw.stop_loss) : null;
+    const takeProfit = raw.take_profit != null && Number(raw.take_profit) > 0 ? Number(raw.take_profit) : null;
+    // Mixed-version rollout (§3.4): a settings block without a method falls
+    // back to the session's method (initial default), never to a silent guess.
+    const managementSource = raw.money_management ?? sessionStrategy?.money_management ?? { system: 'none', parameter: 0 };
+    const management = sanitizeMoneyManagement(managementSource);
+    if (management === null) {
+        return { error: 'Check the Money Management method and amount.' };
+    }
+    // Supervised-mode rule (MASTER BRIEF): sub-15-minute terms are Demo-only.
+    if (accountKind === 'live' && durationValue * UNIT_MS[durationUnit] / 1000 < 900) {
+        return { error: 'Contracts under 15 minutes are available on Demo accounts only.' };
+    }
+    return {
+        duration_value: durationValue,
+        duration_unit: durationUnit,
+        base_stake: Math.round(baseStake * 100) / 100,
+        // Persist the explicit choice — 'none' must not silently inherit a
+        // session-level method.
+        money_management: management,
+        max_trades: maxTrades,
+        stop_loss: stopLoss,
+        take_profit: takeProfit,
+        settings_revision: 1,
+    };
+};
 
 module.exports = async (req, res) => {
     prepareCors(req, res);
@@ -251,24 +313,34 @@ module.exports = async (req, res) => {
                 if (!allowed) return sendJson(res, 429, { error: 'Too many requests' });
                 const sessionId = url.searchParams.get('session_id');
                 if (!sessionId) return sendJson(res, 400, { error: 'Choose a Range Trader session' });
-                const { data, error } = await supabase.from('range_contracts')
-                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,expiry_time_utc,range_sessions!inner()')
+                // §6: a persisted display baseline keeps cleared history from
+                // repopulating; actionable open positions stay visible.
+                const baseline = await getDisplayBaseline(supabase, user.id);
+                const orFilter = baseline
+                    ? `or(purchase_time_utc.gte.${baseline},status.in.(open,unknown))`
+                    : null;
+                let q = supabase.from('range_contracts')
+                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,expiry_time_utc,layer_id,range_layers(status,suppress_auto_replace),range_sessions!inner()')
                     .eq('range_sessions.user_id', user.id)
                     .eq('session_id', sessionId)
                     .order('created_at', { ascending: false })
                     .limit(500);
+                if (orFilter) q = q.or(orFilter);
+                const { data, error } = await q;
                 if (error) throw error;
                 return sendJson(res, 200, { transactions: data || [] });
             }
 
             if (op === 'journal') {
                 const sessionId = url.searchParams.get('session_id');
+                const baseline = await getDisplayBaseline(supabase, user.id);
                 let q = supabase
                     .from('range_journal_entries')
                     .select('*,range_sessions!inner()')
                     .eq('range_sessions.user_id', user.id)
                     .order('at_utc', { ascending: false })
                     .limit(200);
+                if (baseline) q = q.gte('at_utc', baseline);
                 if (sessionId) q = q.eq('session_id', sessionId);
                 const { data, error } = await q;
                 if (error) throw error;
@@ -337,13 +409,20 @@ module.exports = async (req, res) => {
                 loginid: conn.row.loginid,
                 is_virtual: conn.row.is_virtual,
                 currency: conn.row.currency || 'USD',
-                layers: layers.map((l) => ({
-                    symbol: String(l.symbol || ''),
-                    contract_type: String(l.contract_type || ''),
-                    direction: String(l.direction || 'call'),
-                    barrier: l.barrier ?? null,
-                    barrier_offset: l.barrier_offset ?? null,
-                })),
+                layers: layers.map((l) => {
+                    const settings = sanitizeLayerSettings(l.settings, strategy, conn.row.is_virtual ? 'practice' : 'live');
+                    if (settings && settings.error) {
+                        throw Object.assign(new Error(settings.error), { code: 'BAD_SETTINGS' });
+                    }
+                    return {
+                        symbol: String(l.symbol || ''),
+                        contract_type: String(l.contract_type || ''),
+                        direction: String(l.direction || 'call'),
+                        barrier: l.barrier ?? null,
+                        barrier_offset: l.barrier_offset ?? null,
+                        ...(settings ? { settings } : {}),
+                    };
+                }),
             });
             const armed = await req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
@@ -388,6 +467,16 @@ module.exports = async (req, res) => {
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
             const conn = await resolveSessionConnection(supabase, session);
             if (!conn) return sendJson(res, 400, { code: 'DERIV_CONNECTION_RELINK_REQUIRED', error: 'This session has no active Deriv connection for its login — reconnect the account and try again.' });
+            // §3: the new layer snapshots the CURRENT form — an explicit 5
+            // minutes is validated and persisted, never replaced by 15.
+            const settings = sanitizeLayerSettings(
+                body.layer && body.layer.settings,
+                session.strategy,
+                session.account_kind
+            );
+            if (settings && settings.error) {
+                return sendJson(res, 400, { code: 'BAD_SETTINGS', error: settings.error });
+            }
             const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const layer = await addLayer(deps, session.id, {
                 symbol: String(body.layer && body.layer.symbol || ''),
@@ -395,6 +484,7 @@ module.exports = async (req, res) => {
                 direction: String(body.layer && body.layer.direction || 'call'),
                 barrier: body.layer && body.layer.barrier,
                 barrier_offset: body.layer && body.layer.barrier_offset,
+                ...(settings ? { settings } : {}),
             }, actor);
             const armed = await req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, { layer, scheduler_armed: armed !== false });
@@ -405,8 +495,72 @@ module.exports = async (req, res) => {
             const session = await store.loadSession(String(body.session_id || ''));
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
             const deps = buildDeps(supabase, null);
-            await stopLayer(deps, session.id, String(body.layer_id || ''), actor);
-            return sendJson(res, 200, { stopped: true });
+            const { layer, openContract } = await stopLayer(deps, session.id, String(body.layer_id || ''), actor);
+            return sendJson(res, 200, {
+                stopped: true,
+                layer_id: layer.id,
+                repeat_ack: false,
+                open_contract_kept: openContract ? openContract.broker_contract_id : null,
+                message: openContract
+                    ? 'Stop is in force for this layer. Its current contract remains open and keeps reconciling.'
+                    : 'Stop is in force for this layer.',
+            });
+        }
+
+        if (op === 'resume_layer') {
+            const store = new SupabaseRangeStore(supabase);
+            const session = await store.loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const deps = buildDeps(supabase, null);
+            const layer = await resumeLayer(deps, session.id, String(body.layer_id || ''), actor);
+            const armed = await req.rangeScheduler?.arm(session.id);
+            return sendJson(res, 200, {
+                resumed: true,
+                layer_id: layer.id,
+                scheduler_armed: armed !== false,
+                message: 'Layer resumed under its own settings and limits.',
+            });
+        }
+
+        if (op === 'edit_layer') {
+            const store = new SupabaseRangeStore(supabase);
+            const session = await store.loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const input = body.settings && typeof body.settings === 'object' ? body.settings : null;
+            if (!input) return sendJson(res, 400, { code: 'BAD_SETTINGS', error: 'Layer settings payload is required.' });
+            const management = sanitizeMoneyManagement(input.money_management ?? { system: 'none', parameter: 0 });
+            if (management === null) return sendJson(res, 400, { code: 'BAD_SETTINGS', error: 'Check the Money Management method and amount.' });
+            const deps = buildDeps(supabase, null);
+            const saved = await editLayerSettings(deps, session.id, String(body.layer_id || ''), actor, {
+                duration_value: Number(input.duration_value),
+                duration_unit: String(input.duration_unit || 'm'),
+                base_stake: Number(input.base_stake),
+                money_management: management,
+                max_trades: Number(input.max_trades),
+                stop_loss: input.stop_loss != null && Number(input.stop_loss) > 0 ? Number(input.stop_loss) : null,
+                take_profit: input.take_profit != null && Number(input.take_profit) > 0 ? Number(input.take_profit) : null,
+                expected_revision: input.expected_revision != null ? Number(input.expected_revision) : undefined,
+            });
+            const armed = await req.rangeScheduler?.arm(session.id);
+            return sendJson(res, 200, {
+                settings: saved,
+                scheduler_armed: armed !== false,
+                message: `Saved. Revision ${saved.settings_revision} governs the layer's next eligible purchase.`,
+            });
+        }
+
+        if (op === 'reset_display') {
+            // §6: persist a display baseline so server polling cannot
+            // repopulate cleared history for this account's Range views.
+            // Broker records, reconciliation, risk counters and active
+            // settings are untouched; open positions stay visible.
+            const key = `range_display_baseline:${user.id}`;
+            const stamp = new Date().toISOString();
+            const { error } = await supabase
+                .from('app_settings')
+                .upsert({ key, value: stamp }, { onConflict: 'key' });
+            if (error) throw error;
+            return sendJson(res, 200, { reset: true, baseline: stamp });
         }
 
         if (op === 'sell') {
@@ -471,8 +625,13 @@ module.exports = async (req, res) => {
 
         return sendJson(res, 400, { error: 'Unknown range op' });
     } catch (error) {
-        if (['BAD_GRID', 'BAD_DURATION', 'SUB_GRID_MIN'].includes(error?.code)) {
+        if (['BAD_GRID', 'BAD_DURATION', 'SUB_GRID_MIN', 'BAD_SETTINGS', 'MIN_STAKE',
+            'BAD_MAX_TRADES', 'BAD_LIMIT', 'STALE_SETTINGS', 'NOT_STOPPED',
+            'SESSION_STOPPED', 'TERMINAL', 'LAYER_CAP'].includes(error?.code)) {
             return sendJson(res, 400, { code: error.code, error: error.message });
+        }
+        if (error?.code === 'NOT_FOUND') {
+            return sendJson(res, 404, { code: error.code, error: error.message });
         }
         if (error?.code === 'BROKER_CREDENTIAL_UNREADABLE') {
             console.warn('Range Trader broker connection failed', { stage: 'stored_credential' });

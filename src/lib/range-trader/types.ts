@@ -176,8 +176,37 @@ export interface RangeStrategyConfig {
     allow_sub_15m_supervised: boolean;
 }
 
+/**
+ * Per-layer settings snapshot (§3): the authoritative policy owner for this
+ * layer's FUTURE purchases. Distinguishes persisted policy (here), mutable
+ * progression (`RangeLayerConfig.money_management`) and immutable per-purchase
+ * facts (intents/contracts). Legacy layers without a snapshot derive policy
+ * from the session strategy — the read path supports both.
+ */
+export interface LayerSettings {
+    /** Contract term for this layer's ordinary entries and continuations. */
+    duration_value: number;
+    duration_unit: DurationUnit;
+    base_stake: number;
+    money_management?: RangeStrategyConfig['money_management'];
+    /** Individual purchase cap for this layer (0 = inherit session scope). */
+    max_trades: number;
+    stop_loss: number | null;
+    take_profit: number | null;
+    max_recovery_rounds?: number;
+    recovery_enabled?: boolean;
+    recovery_multiplier?: number;
+    /** Bumped on every saved edit; stale editors reject against it. */
+    settings_revision: number;
+}
+
 export interface RangeLayerConfig {
     money_management?: RangeManagementProgress;
+    /**
+     * Per-layer settings snapshot — see LayerSettings. Absent on legacy
+     * layers, which inherit the session strategy at read time.
+     */
+    settings?: LayerSettings;
     symbol: string;
     contract_type: string;
     /** 'CALL'/'PUT' for rise/fall style families; barrier fields where relevant. */
@@ -337,6 +366,10 @@ export type RangeJournalKind =
     | 'deadline_reached'
     | 'stop_requested'
     | 'stopped'
+    | 'layer_stopped'
+    | 'layer_resumed'
+    | 'settings_updated'
+    | 'scheduler_suspended'
     | 'suspended'
     | 'error'
     | 'incident';

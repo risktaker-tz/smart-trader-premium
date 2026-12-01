@@ -61,6 +61,21 @@ const evaluateRisk = (session, plan, entitlement, account) => {
         v.push({ code: 'TAKE_PROFIT', message: 'Session take-profit reached.' });
     if (session.strategy.stop_loss != null && session.cumulative_pl <= -session.strategy.stop_loss)
         v.push({ code: 'STOP_LOSS', message: 'Session stop-loss reached.' });
+    // Layer-scoped gates (§4): each layer's own limits pause THAT layer only.
+    // Session/account-wide protections above keep their original scope.
+    const layerSettings = plan.layer.config.settings;
+    if (layerSettings?.max_trades != null && layerSettings.max_trades > 0 &&
+        plan.layer.trade_count + (plan.layerInFlightCount ?? 0) >= layerSettings.max_trades)
+        v.push({
+            code: 'LAYER_MAX_TRADES',
+            message: `This layer's trade limit (${layerSettings.max_trades}) reached — its future purchases pause; other layers continue.`,
+        });
+    if (layerSettings?.take_profit != null && layerSettings.take_profit > 0 &&
+        plan.layer.cumulative_pl >= layerSettings.take_profit)
+        v.push({ code: 'LAYER_TAKE_PROFIT', message: 'This layer’s take-profit reached — its future purchases pause; other layers continue.' });
+    if (layerSettings?.stop_loss != null && layerSettings.stop_loss > 0 &&
+        plan.layer.cumulative_pl <= -layerSettings.stop_loss)
+        v.push({ code: 'LAYER_STOP_LOSS', message: 'This layer’s stop-loss reached — its future purchases pause; other layers continue.' });
     if (session.session_end_utc) {
         const endMs = (0, clock_1.fromUtcIso)(session.session_end_utc);
         if (Number.isFinite(endMs) && nowMs >= endMs)

@@ -15,6 +15,7 @@
 import {
     AccountSnapshot,
     EntitlementSnapshot,
+    LayerSettings,
     ProcessedEventResult,
     RangeContract,
     RangeEvent,
@@ -31,6 +32,7 @@ import {
     boundaryId,
     fromUtcIso,
     nextBoundaryMs,
+    round2,
     toUtcIso,
 } from './clock';
 import { BrokerDurationCaps, planBridge, supportsDuration } from './force-sync';
@@ -73,9 +75,33 @@ export interface StartCommand {
         direction: RangeLayer['config']['direction'];
         barrier?: string | null;
         barrier_offset?: number | null;
+        /** Per-layer settings snapshot (§3) — the layer becomes its own policy owner. */
+        settings?: Partial<import('./types').LayerSettings>;
     }>;
     nowMs?: number;
 }
+
+/**
+ * Resolve the policy view a layer executes under (§3/§4): the layer's saved
+ * settings snapshot when present, session defaults for every genuinely
+ * missing legacy field. Grid and term stay independent — boundary_seconds
+ * (grid) is never derived from duration here.
+ */
+export const layerPolicyStrategy = (
+    session: RangeSession,
+    layer: RangeLayer
+): RangeSession['strategy'] => ({
+    ...session.strategy,
+    ...(layer.config.settings ?? {}),
+    // Grid and account caps remain session-scoped facts.
+    grid_seconds: session.strategy.grid_seconds,
+    max_stake: session.strategy.max_stake,
+    max_layer_stake: session.strategy.max_layer_stake,
+    max_open_exposure: session.strategy.max_open_exposure,
+    max_daily_loss: session.strategy.max_daily_loss,
+    max_layers: session.strategy.max_layers,
+    trading_deadline_utc: session.strategy.trading_deadline_utc,
+});
 
 export class EngineError extends Error {
     constructor(message: string, public readonly code: string) {
@@ -361,6 +387,22 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
                 deriv_connection_id: cmd.deriv_connection_id,
                 loginid: cmd.loginid,
                 currency: cmd.currency,
+                ...(layerCmd.settings ? {
+                    settings: {
+                        duration_value: cmd.strategy.duration_value,
+                        duration_unit: cmd.strategy.duration_unit,
+                        base_stake: cmd.strategy.base_stake,
+                        money_management: cmd.strategy.money_management,
+                        max_trades: cmd.strategy.max_trades_per_session,
+                        stop_loss: cmd.strategy.stop_loss,
+                        take_profit: cmd.strategy.take_profit,
+                        max_recovery_rounds: cmd.strategy.max_recovery_rounds,
+                        recovery_enabled: cmd.strategy.recovery_enabled,
+                        recovery_multiplier: cmd.strategy.recovery_multiplier,
+                        settings_revision: 1,
+                        ...layerCmd.settings,
+                    } as import('./types').LayerSettings,
+                } : {}),
             },
             status: 'waiting_boundary',
             is_bridge: false,
@@ -577,16 +619,20 @@ const attemptPurchase = async (
     if ((existing && !canRetry) || (legacyBridge?.is_bridge && legacyBridge.submitted_utc)) {
         return measured;
     }
-    const management = fresh.strategy.money_management;
+    // §4: the layer's own policy (settings snapshot) governs stake and
+    // management; session strategy supplies legacy defaults and caps.
+    const policyStrategy = layerPolicyStrategy(fresh, layer);
+    const management = policyStrategy.money_management;
     const percentage = management?.system === 'percentage' &&
         (!management.activation || (layer.config.money_management?.active_steps ?? 0) > 0)
         ? management.parameter : null;
-    const [entitlement, balanceSnapshot] = await Promise.all([
+    const [entitlement, balanceSnapshot, layerInFlightCount] = await Promise.all([
         deps.store.getEntitlement(session.user_id), deps.store.getAccount(session.loginid),
+        deps.store.countLayerInFlight?.(session.id, layer.id) ?? Promise.resolve(0),
     ]);
     const stake = percentage !== null && balanceSnapshot
         ? Math.floor(balanceSnapshot.balance * percentage) / 100
-        : layer.config.money_management?.next_stake ?? fresh.strategy.base_stake;
+        : layer.config.money_management?.next_stake ?? policyStrategy.base_stake;
     const intent: RangeTradeIntent = {
         id: existing?.id ?? makeId(),
         session_id: session.id,
@@ -610,7 +656,7 @@ const attemptPurchase = async (
     else await deps.store.putIntent(intent);
 
     // Entitlement + risk gates, server-derived, immediately before dispatch.
-    const decision = evaluateRisk(fresh, { stake: intent.stake, is_bridge: opts.isBridge, layer, nowMs: now }, entitlement, balanceSnapshot);
+    const decision = evaluateRisk(fresh, { stake: intent.stake, is_bridge: opts.isBridge, layer, nowMs: now, layerInFlightCount }, entitlement, balanceSnapshot);
     if (!decision.ok) {
         intent.status = 'rejected';
         intent.error = decision.violations.map(x => `${x.code}: ${x.message}`).join(' | ');
@@ -640,9 +686,11 @@ const attemptPurchase = async (
         return measured;
     }
 
-    // Duration: full-grid config, or the bridge override recomputed NOW.
-    let durationValue = opts.durationOverride?.value ?? fresh.strategy.duration_value;
-    let durationUnit = opts.durationOverride?.unit ?? fresh.strategy.duration_unit;
+    // Duration: the LAYER's configured term (§3) — full-grid entries and
+    // continuations use it; only an eligible Force Sync bridge uses its
+    // one-time computed override, recomputed NOW.
+    let durationValue = opts.durationOverride?.value ?? policyStrategy.duration_value;
+    let durationUnit = opts.durationOverride?.unit ?? policyStrategy.duration_unit;
 
     // Quote the remaining duration after qualification and the intent write.
     if (opts.isBridge && (!opts.durationOverride || opts.refreshBridgeDuration)) {
@@ -1537,16 +1585,28 @@ const reconcileEvent = async (
     if (layer.config.money_management?.contract_id !== brokerContractId) {
         const won = outcome.status === 'won';
         const lost = outcome.status === 'lost';
-        const management = fresh.strategy.money_management;
+        // §4: progression advances under the LAYER's own policy, with
+        // activation triggers evaluated against THIS layer's counters — a
+        // delayed settlement under an old method cannot corrupt a sibling's
+        // or a newly selected progression.
+        const policyStrategy = layerPolicyStrategy(fresh, layer);
+        const layerView = {
+            ...fresh,
+            strategy: policyStrategy,
+            cumulative_pl: layer.cumulative_pl,
+            win_count: layer.trade_count,
+            loss_count: 0,
+        };
+        const management = policyStrategy.money_management;
         const triggered = management?.activation && (won || lost)
-            ? advanceManagedStake(fresh, layer.config.money_management, brokerContractId, won, outcome.profit ?? 0)
+            ? advanceManagedStake(layerView, layer.config.money_management, brokerContractId, won, outcome.profit ?? 0)
             : null;
         const system = management?.system;
         const advances = system === 'compound_win' ? won : lost;
         const level = triggered ? triggered.active_steps ?? 0 : advances ? layer.recovery_level + 1 : 0;
         const nextStake = triggered ? triggered.next_stake : system
-            ? (won || lost ? nextManagedStake(fresh.strategy, level, contract.stake, outcome.profit ?? 0, won) : null)
-            : (lost ? nextRecoveryStake(fresh, contract.stake, level) : null);
+            ? (won || lost ? nextManagedStake(policyStrategy, level, contract.stake, outcome.profit ?? 0, won) : null)
+            : (lost ? nextRecoveryStake(layerView, contract.stake, level) : null);
         layer.recovery_level = triggered ? level : nextStake === null ? 0 : level;
         layer.config.money_management = triggered ?? { contract_id: brokerContractId, next_stake: nextStake };
         await deps.store.saveLayer(layer);
@@ -1785,6 +1845,24 @@ export const addLayer = async (
             deriv_connection_id: session.deriv_connection_id,
             loginid: session.loginid,
             currency: session.currency,
+            // §3: a new layer snapshots the user's actual form at activation
+            // and becomes the owner of its own policy from then on.
+            ...(layerCmd.settings ? {
+                settings: {
+                    duration_value: session.strategy.duration_value,
+                    duration_unit: session.strategy.duration_unit,
+                    base_stake: session.strategy.base_stake,
+                    money_management: session.strategy.money_management,
+                    max_trades: session.strategy.max_trades_per_session,
+                    stop_loss: session.strategy.stop_loss,
+                    take_profit: session.strategy.take_profit,
+                    max_recovery_rounds: session.strategy.max_recovery_rounds,
+                    recovery_enabled: session.strategy.recovery_enabled,
+                    recovery_multiplier: session.strategy.recovery_multiplier,
+                    settings_revision: 1,
+                    ...layerCmd.settings,
+                } as import('./types').LayerSettings,
+            } : {}),
         },
         status: 'waiting_boundary',
         is_bridge: false,
@@ -1807,19 +1885,172 @@ export const addLayer = async (
     return layer;
 };
 
-/** Stop one layer only — its future entries are cancelled; open contract reconciles. */
-export const stopLayer = async (deps: EngineDeps, sessionId: string, layerId: string, actor: string): Promise<void> => {
+/**
+ * Stop one layer only (Addendum): its future purchases are blocked —
+ * scheduled entry, Force Sync, recovery, retry, replacement and
+ * post-settlement continuation — and its queued purchase work is cancelled.
+ * The fence is persisted BEFORE the caller acknowledges, and it is enforced
+ * again in the final submission path (attemptPurchase re-checks the stored
+ * layer after proposal). An open broker contract keeps its accepted terms and
+ * continues reconciling through its settlement event. Sibling layers and the
+ * session are untouched.
+ */
+export const stopLayer = async (
+    deps: EngineDeps,
+    sessionId: string,
+    layerId: string,
+    actor: string
+): Promise<{ layer: RangeLayer; openContract: RangeContract | null }> => {
     const session = await deps.store.loadSession(sessionId);
     if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (TERMINAL_SESSION_STATUSES.has(session.status))
+        throw new EngineError('Session is terminal.', 'TERMINAL');
     const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
     if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
+    const alreadyStopped = layer.suppress_auto_replace || layer.status === 'stopped';
     layer.suppress_auto_replace = true;
     layer.status = 'stopped';
     layer.updated_at = toUtcIso(deps.clock.nowMs());
     await deps.store.saveLayer(layer);
     await deps.store.cancelEvents({ session_id: sessionId, layer_id: layerId, kinds: ['entry_due', 'prepare_entry', 'bridge_due'] });
-    await journal(deps, sessionId, layerId, 'stopped', { detail: { scope: 'layer' } });
+    // Prepared proposals are invalidated by fence + intent re-check; queued
+    // purchase events are cancelled above. Settlement reconciliation for an
+    // already-transmitted buy is intentionally kept — the outcome is
+    // reconciled and recorded exactly once, then the layer stays stopped.
+    const openContract = (await deps.store.listOpenContracts(sessionId))
+        .find(c => c.layer_id === layerId) ?? null;
+    await journal(deps, sessionId, layerId, 'layer_stopped', {
+        detail: {
+            scope: 'layer',
+            repeat_ack: alreadyStopped,
+            open_contract_kept: openContract ? openContract.broker_contract_id : null,
+            message: openContract
+                ? 'Future trades stopped. Current contract remains open.'
+                : 'Future trades stopped for this layer.',
+        },
+    });
     await deps.store.putCommandAudit(sessionId, actor, 'stop_layer', { layer_id: layerId });
+    return { layer, openContract };
+};
+
+/**
+ * Explicit user Resume for one stopped layer (Addendum §6). Nothing else —
+ * not a win, loss, settings save, reset, reconnect, restart or delayed
+ * callback — may clear a layer Stop. If an existing contract is still open,
+ * the resume restores future scheduling only; the open position keeps its
+ * terms and the normal open-position guard still governs Force Sync.
+ */
+export const resumeLayer = async (
+    deps: EngineDeps,
+    sessionId: string,
+    layerId: string,
+    actor: string
+): Promise<RangeLayer> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (TERMINAL_SESSION_STATUSES.has(session.status) || session.status === 'stop_requested')
+        throw new EngineError('The session is stopped — resume the session first.', 'SESSION_STOPPED');
+    const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
+    if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
+    if (!layer.suppress_auto_replace && layer.status !== 'stopped')
+        throw new EngineError('This layer is not stopped.', 'NOT_STOPPED');
+    layer.suppress_auto_replace = false;
+    layer.status = 'waiting_boundary';
+    layer.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveLayer(layer);
+    await journal(deps, sessionId, layerId, 'layer_resumed', { detail: { scope: 'layer' } });
+    await deps.store.putCommandAudit(sessionId, actor, 'resume_layer', { layer_id: layerId });
+    const openContract = (await deps.store.listOpenContracts(sessionId))
+        .find(c => c.layer_id === layerId) ?? null;
+    if (!openContract) await scheduleNextEntry(deps, session, layer);
+    // With an open contract the next entry is scheduled by the settlement
+    // continuation — the normal open-position guard applies.
+    return layer;
+};
+
+/**
+ * Save one layer's future-purchase settings (§5): validated, revision-bumped,
+ * race-safe against stale editors, and never touching sibling layers or the
+ * session template. An open broker contract keeps its accepted terms; the
+ * saved revision governs the next eligible purchase. A stopped layer stays
+ * stopped after an edit.
+ */
+export const editLayerSettings = async (
+    deps: EngineDeps,
+    sessionId: string,
+    layerId: string,
+    actor: string,
+    settingsInput: {
+        duration_value: number;
+        duration_unit: import('./types').DurationUnit;
+        base_stake: number;
+        money_management?: RangeSession['strategy']['money_management'];
+        max_trades: number;
+        stop_loss: number | null;
+        take_profit: number | null;
+        expected_revision?: number;
+    }
+): Promise<LayerSettings> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
+    if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
+    const current = layer.config.settings;
+    if (settingsInput.expected_revision != null && current &&
+        settingsInput.expected_revision !== current.settings_revision)
+        throw new EngineError('This layer’s settings changed elsewhere — reload the latest before saving.', 'STALE_SETTINGS');
+    if (!(settingsInput.duration_value > 0) || !Number.isSafeInteger(settingsInput.duration_value))
+        throw new EngineError('Duration must be a positive whole number of units.', 'BAD_DURATION');
+    if (!(settingsInput.duration_value * UNIT_MS[settingsInput.duration_unit] / 1000 >= RANGE_MIN_SECONDS))
+        throw new EngineError(
+            `Offline scheduled contracts require at least ${RANGE_MIN_SECONDS / 60} minutes.`,
+            'SUB_GRID_MIN'
+        );
+    if (!(settingsInput.base_stake >= 0.35))
+        throw new EngineError('Base stake must be at least 0.35.', 'MIN_STAKE');
+    if (settingsInput.max_trades < 0 || !Number.isSafeInteger(settingsInput.max_trades))
+        throw new EngineError('Max trades must be zero (inherit session) or a positive whole number.', 'BAD_MAX_TRADES');
+    if (settingsInput.stop_loss != null && settingsInput.stop_loss <= 0)
+        throw new EngineError('Stop loss must be positive.', 'BAD_LIMIT');
+    if (settingsInput.take_profit != null && settingsInput.take_profit <= 0)
+        throw new EngineError('Take profit must be positive.', 'BAD_LIMIT');
+    const saved: LayerSettings = {
+        duration_value: settingsInput.duration_value,
+        duration_unit: settingsInput.duration_unit,
+        base_stake: round2(settingsInput.base_stake),
+        money_management: settingsInput.money_management ?? current?.money_management,
+        max_trades: settingsInput.max_trades,
+        stop_loss: settingsInput.stop_loss,
+        take_profit: settingsInput.take_profit,
+        max_recovery_rounds: current?.max_recovery_rounds ?? session.strategy.max_recovery_rounds,
+        recovery_enabled: current?.recovery_enabled ?? session.strategy.recovery_enabled,
+        recovery_multiplier: current?.recovery_multiplier ?? session.strategy.recovery_multiplier,
+        settings_revision: (current?.settings_revision ?? 0) + 1,
+    };
+    layer.config.settings = saved;
+    // An incompatible method change starts a fresh progression sequence:
+    // drop the stored progression so a delayed settlement under the old
+    // method cannot advance the newly selected one.
+    const systemChanged = (current?.money_management?.system ?? undefined) !== (saved.money_management?.system ?? undefined);
+    if (systemChanged) layer.config.money_management = { contract_id: '', next_stake: null };
+    layer.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveLayer(layer);
+    await journal(deps, sessionId, layerId, 'settings_updated', {
+        detail: {
+            settings_revision: saved.settings_revision,
+            duration: `${saved.duration_value}${saved.duration_unit}`,
+            base_stake: saved.base_stake,
+            money_management: saved.money_management?.system ?? 'none',
+            max_trades: saved.max_trades,
+            governs: 'next eligible purchase',
+            layer_stopped: layer.suppress_auto_replace || layer.status === 'stopped',
+        },
+    });
+    await deps.store.putCommandAudit(sessionId, actor, 'edit_layer', {
+        layer_id: layerId,
+        settings_revision: saved.settings_revision,
+    });
+    return saved;
 };
 
 export const sessionSnapshot = async (

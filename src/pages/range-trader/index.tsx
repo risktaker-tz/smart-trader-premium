@@ -12,7 +12,7 @@
  * construction. No gains or exact-fill promises anywhere in this UI.
  */
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { ChevronDown, Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2 } from 'lucide-react';
+import { ChevronDown, Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2, Pencil } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useStore } from '@/hooks/useStore';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
@@ -44,7 +44,14 @@ type TFamily = { contract_type: string; duration_ranges: { duration_unit: string
 type TLayer = {
     id: string; session_id: string; seq: number; label: string; status: string; is_bridge: boolean;
     suppress_auto_replace: boolean; boundary_seconds: number; next_boundary_utc: string | null;
-    trade_count: number; cumulative_pl: number; config: { symbol: string; contract_type: string; direction: string; loginid: string; account_kind: string };
+    trade_count: number; cumulative_pl: number; config: { symbol: string; contract_type: string; direction: string; loginid: string; account_kind: string; settings?: TLayerSettings | null };
+};
+type TLayerSettings = {
+    duration_value: number; duration_unit: string; base_stake: number;
+    money_management?: { system: string; parameter: number; activation?: { trigger: string; threshold: number } } | null;
+    max_trades: number; stop_loss: number | null; take_profit: number | null;
+    max_recovery_rounds?: number; recovery_enabled?: boolean; recovery_multiplier?: number;
+    settings_revision: number;
 };
 type TContract = {
     id: string; layer_id: string; broker_contract_id: string; symbol: string; contract_type: string;
@@ -277,6 +284,27 @@ const RangeTraderPage = () => {
     const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
     const [busy, setBusy] = useState(false);
+    const [stoppingLayerId, setStoppingLayerId] = useState<string | null>(null);
+    const [editingLayerId, setEditingLayerId] = useState<string | null>(null);
+    // Compact layer editor (§5) — populated from the layer's saved settings
+    // snapshot, falling back to session defaults for legacy layers.
+    const [editorDuration, setEditorDuration] = useState('15');
+    const [editorUnit, setEditorUnit] = useState<DurationUnit>('m');
+    const [editorStake, setEditorStake] = useState('1');
+    const [editorManagement, setEditorManagement] = useState<MoneyManagementSystem>('none');
+    const [editorParameterInput, setEditorParameterInput] = useState('1');
+    const [editorActivation, setEditorActivation] = useState<RangeActivationTrigger>('loss');
+    const [editorThreshold, setEditorThreshold] = useState('1');
+    const [editorAdjusts, setEditorAdjusts] = useState(false);
+    const [editorMaxTrades, setEditorMaxTrades] = useState('0');
+    const [editorStopLoss, setEditorStopLoss] = useState('');
+    const [editorTakeProfit, setEditorTakeProfit] = useState('');
+    const editorParameter = editorManagement === 'martingale' || editorManagement === 'add' || editorManagement === 'percentage'
+        ? Number(editorParameterInput) : 0;
+    const editorManagementValid = (editorManagement !== 'martingale' || (editorParameter >= 1 && editorParameter <= 5)) &&
+        (editorManagement !== 'add' || (Number.isFinite(editorParameter) && editorParameter > 0)) &&
+        (editorManagement !== 'percentage' || (editorParameter > 0 && editorParameter <= 100)) &&
+        (!editorAdjusts || Number(editorThreshold) > 0);
     const [reconnectRequired, setReconnectRequired] = useState(false);
     useEffect(() => setReconnectRequired(false), [selectedLoginId]);
 
@@ -290,6 +318,26 @@ const RangeTraderPage = () => {
         !TERMINAL_SESSION_STATUSES.has(active.session.status) && active.session.status !== 'stop_requested');
 
     const notify = (tone: 'info' | 'error', text: string) => setMessage({ tone, text });
+
+    const editingLayer = active?.layers.find(l => l.id === editingLayerId) ?? null;
+    const editingLayerRevision = editingLayer?.config.settings?.settings_revision ?? null;
+    const openLayerEditor = (l: TLayer) => {
+        setEditingLayerId(l.id);
+        const s = l.config.settings;
+        const sessionStrategy = active?.session.strategy as Record<string, unknown> | undefined;
+        setEditorDuration(String(s?.duration_value ?? (Number(sessionStrategy?.duration_value) || 15)));
+        setEditorUnit((s?.duration_unit ?? 'm') as DurationUnit);
+        setEditorStake(String(s?.base_stake ?? (Number(sessionStrategy?.base_stake) || 1)));
+        setEditorManagement((s?.money_management?.system ?? 'none') as MoneyManagementSystem);
+        setEditorParameterInput(String(s?.money_management?.parameter ?? 1));
+        setEditorAdjusts(Boolean(s?.money_management?.activation));
+        setEditorActivation((s?.money_management?.activation?.trigger ?? 'loss') as RangeActivationTrigger);
+        setEditorThreshold(String(s?.money_management?.activation?.threshold ?? 1));
+        setEditorMaxTrades(String(s?.max_trades ?? 0));
+        setEditorStopLoss(s?.stop_loss ? String(s.stop_loss) : '');
+        setEditorTakeProfit(s?.take_profit ? String(s.take_profit) : '');
+    };
+
 
     /* -------- data loading -------- */
     const loadConnections = useCallback(async () => {
@@ -351,6 +399,24 @@ const RangeTraderPage = () => {
         const res = await premiumRequest<{ entries: TJournalEntry[] }>('/range', { query: { op: 'journal' } });
         if (res.ok && res.data) setJournal(res.data.entries || []);
     }, []);
+
+    // §6: scoped display Reset — clears the visible Range Summary,
+    // Transactions and Journal for this account via a persisted server
+    // baseline; polling cannot repopulate cleared history, open positions
+    // stay visible, and broker records/risk counters are untouched.
+    const resetRangeDisplay = async () => {
+        if (!window.confirm(localize('Reset the Range Summary statistics, Transactions and Journal history for this account? Open positions stay manageable; broker records and risk counters are untouched.'))) return;
+        if (!(await guard())) return;
+        try {
+            const res = await premiumRequest<{ reset?: boolean }>('/range', { method: 'POST', body: { op: 'reset_display' } });
+            if (res.ok && res.data?.reset) notify('info', localize('Range display reset. Events after this point appear normally; open positions stay visible.'));
+            else notify('error', res.error || localize('Reset failed.'));
+            setJournal([]);
+            await Promise.all([loadSessions(), loadJournal()]);
+        } finally {
+            setBusy(false);
+        }
+    };
 
     const refreshActivity = useCallback(async () => {
         await Promise.all([loadSessions(), loadJournal()]);
@@ -437,6 +503,22 @@ const RangeTraderPage = () => {
         contract_type: selectedSide.code,
         direction: selectedSide.direction,
         barrier: barrierType ? barrier.trim() : null,
+        // §3: the layer snapshots THIS form — its own term, stake and money
+        // management govern its purchases instead of inheriting the
+        // session's. An explicitly chosen five minutes stays five minutes.
+        settings: {
+            duration_value: Number(durationValue),
+            duration_unit: durationUnit,
+            base_stake: Number(baseStake) || 0,
+            money_management: {
+                system: management,
+                parameter,
+                ...(adjustsAfterSettlement && activationValid ? { activation: { trigger: activation, threshold: triggerValue } } : {}),
+            },
+            max_trades: Number(maxTrades) || 0,
+            stop_loss: stopLoss ? Number(stopLoss) : null,
+            take_profit: takeProfit ? Number(takeProfit) : null,
+        },
     } : null;
 
     const bridgePreview = useMemo(() => {
@@ -619,11 +701,62 @@ const RangeTraderPage = () => {
     const stopLayer = async (layerId: string) => {
         const target = active;
         if (!target || !(await guard())) return;
+        setStoppingLayerId(layerId);
         try {
-            const res = await premiumRequest<{ stopped?: boolean }>('/range', { method: 'POST', body: { op: 'stop_layer', session_id: target.session.id, layer_id: layerId } });
-            if (res.ok) notify('info', localize('Layer stopped — its future entries are cancelled; an open contract on it keeps reconciling.'));
+            const res = await premiumRequest<{ stopped?: boolean; open_contract_kept?: string | null; message?: string }>('/range', { method: 'POST', body: { op: 'stop_layer', session_id: target.session.id, layer_id: layerId } });
+            if (res.ok && res.data?.stopped) notify('info', res.data.message ||
+                localize('Layer stopped — its future purchases are blocked; an open contract on it keeps reconciling.'));
             else notify('error', res.error || localize('Layer Stop failed — the layer is unchanged.'));
             await loadSessions();
+        } finally {
+            setStoppingLayerId(null);
+            setBusy(false);
+        }
+    };
+
+    const resumeLayer = async (layerId: string) => {
+        const target = active;
+        if (!target || !(await guard())) return;
+        try {
+            const res = await premiumRequest<{ resumed?: boolean; message?: string }>('/range', { method: 'POST', body: { op: 'resume_layer', session_id: target.session.id, layer_id: layerId } });
+            if (res.ok && res.data?.resumed) notify('info', res.data.message || localize('Layer resumed under its own settings and limits.'));
+            else notify('error', res.error || localize('Resume failed — the layer is unchanged.'));
+            await loadSessions();
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const saveLayerSettings = async (layerId: string, expectedRevision: number | null) => {
+        const target = active;
+        if (!target || !(await guard())) return;
+        try {
+            const res = await premiumRequest<{ settings?: TLayerSettings; message?: string }>('/range', {
+                method: 'POST',
+                body: {
+                    op: 'edit_layer',
+                    session_id: target.session.id,
+                    layer_id: layerId,
+                    settings: {
+                        duration_value: Number(editorDuration),
+                        duration_unit: editorUnit,
+                        base_stake: Number(editorStake) || 0,
+                        money_management: {
+                            system: editorManagement,
+                            parameter: editorParameter,
+                            ...(editorAdjusts ? { activation: { trigger: editorActivation, threshold: Number(editorThreshold) || 1 } } : {}),
+                        },
+                        max_trades: Number(editorMaxTrades) || 0,
+                        stop_loss: editorStopLoss ? Number(editorStopLoss) : null,
+                        take_profit: editorTakeProfit ? Number(editorTakeProfit) : null,
+                        expected_revision: expectedRevision ?? undefined,
+                    },
+                },
+            });
+            if (res.ok && res.data?.settings) notify('info', res.data.message || localize('Settings saved — they govern the next eligible purchase.'));
+            else notify('error', res.error || localize('Could not save the layer settings.'));
+            await loadSessions();
+            setEditingLayerId(null);
         } finally {
             setBusy(false);
         }
@@ -699,6 +832,8 @@ const RangeTraderPage = () => {
                         run_panel.toggleDrawer(false);
                         setTradeToManage({ id });
                     }}
+                    onStopLayer={layerId => { void stopLayer(layerId); }}
+                    onReset={() => { void resetRangeDisplay(); }}
             />
             <div className='range-trader__topbar'>
                 <div>
@@ -926,25 +1061,150 @@ const RangeTraderPage = () => {
 
                 <div className='range-layers'>
                     <h4>{localize('Independent layers')}</h4>
-                    {(active?.layers ?? []).map((l) => (
-                        <div className='range-layer-row' key={l.id}>
-                            <strong>{l.label}</strong>
-                            <span>{l.config.symbol} · {l.config.contract_type}</span>
-                            {l.is_bridge && l.status !== 'waiting_boundary' ? <Chip tone='restricted'>{localize('Bridge')}</Chip> : null}
-                            <Chip tone={l.suppress_auto_replace ? 'settled' : 'open'}>{l.status.replace(/_/g, ' ')}</Chip>
-                            <span>{localize('next')}: {localTime(l.next_boundary_utc)}</span>
-                            <span className={signed(l.cumulative_pl)}>{money(l.cumulative_pl)}</span>
-                            <button className='range-btn range-btn--ghost' disabled={busy || !active}
-                                aria-label={localize('Force Sync {{layer}}', { layer: l.label })}
-                                onClick={() => void forceSync(l)}>
-                                <TimerReset size={15} /> {localize('Force Sync')}
-                            </button>
-                            <button className='range-btn range-btn--ghost' onClick={() => stopLayer(l.id)}>{localize('Stop layer')}</button>
-                        </div>
-                    ))}
+                    {(active?.layers ?? []).map((l) => {
+                        const layerStopped = l.suppress_auto_replace || l.status === 'stopped';
+                        const layerOpen = (active?.open_contracts ?? []).some(c => c.layer_id === l.id);
+                        const stopping = stoppingLayerId === l.id;
+                        return (
+                            <div className='range-layer-row' key={l.id}>
+                                <strong>{l.label}</strong>
+                                <span>{l.config.symbol} · {l.config.contract_type}</span>
+                                {l.is_bridge && l.status !== 'waiting_boundary' ? <Chip tone='restricted'>{localize('Bridge')}</Chip> : null}
+                                {stopping ? <Chip tone='restricted'>{localize('Stopping…')}</Chip>
+                                    : layerStopped ? <Chip tone='restricted'>{localize('Stopped')}</Chip>
+                                    : <Chip tone='open'>{l.status.replace(/_/g, ' ')}</Chip>}
+                                {layerStopped && layerOpen ? <Chip tone='open'>{localize('Contract open')}</Chip> : null}
+                                <span>{localize('next')}: {localTime(l.next_boundary_utc)}</span>
+                                <span className={signed(l.cumulative_pl)}>{money(l.cumulative_pl)}</span>
+                                {!layerStopped ? (
+                                    <button className='range-btn range-btn--ghost' disabled={busy || !active}
+                                        aria-label={localize('Force Sync {{layer}}', { layer: l.label })}
+                                        onClick={() => void forceSync(l)}>
+                                        <TimerReset size={15} /> {localize('Force Sync')}
+                                    </button>
+                                ) : null}
+                                <button className='range-btn range-btn--ghost' disabled={busy || !active}
+                                    aria-label={localize('Edit {{layer}} settings', { layer: l.label })}
+                                    onClick={() => openLayerEditor(l)}>
+                                    <Pencil size={14} /> {localize('Edit')}
+                                </button>
+                                {layerStopped ? (
+                                    <button className='range-btn range-btn--ghost' disabled={busy || !active}
+                                        aria-label={localize('Resume {{layer}}', { layer: l.label })}
+                                        onClick={() => void resumeLayer(l.id)}>
+                                        {localize('Resume')}
+                                    </button>
+                                ) : (
+                                    <button className='range-btn range-btn--ghost' disabled={busy || stopping || !active}
+                                        onClick={() => void stopLayer(l.id)}>{stopping ? localize('Stopping…') : localize('Stop layer')}</button>
+                                )}
+                                {layerStopped && layerOpen ? (
+                                    <span className='range-actions__note'>{localize('Future trades stopped. Current contract remains open.')}</span>
+                                ) : null}
+                                {layerStopped && !layerOpen && l.status === 'stopped' ? (
+                                    <span className='range-actions__note'>{localize('Stopped — use Resume to re-enable future purchases under its own limits.')}</span>
+                                ) : null}
+                            </div>
+                        );
+                    })}
                     <button className='range-btn range-btn--ghost' disabled={busy || !active} onClick={addLayer}>
                         {localize(`Add layer on ${symbol} · ${gridLabel(gridSeconds)}`)}
                     </button>
+                    {editingLayerId && active ? (
+                        <div className='range-editor' role='dialog' aria-label={localize('Layer settings editor')}
+                            onKeyDown={event => { if (event.key === 'Escape') setEditingLayerId(null); }}>
+                            <h4>{localize('Edit layer — future purchases')}</h4>
+                            <p className='range-actions__note'>{localize('An open contract keeps its accepted stake, duration and expiry. These settings govern the next eligible purchase.')}</p>
+                            <div className='range-grid range-grid--3'>
+                                <Field label={localize('Duration')}>
+                                    <div className='range-inline'>
+                                        <input type='number' min={1} value={editorDuration} autoFocus
+                                            onChange={e => setEditorDuration(e.target.value)} />
+                                        <select value={editorUnit} onChange={e => setEditorUnit(e.target.value as DurationUnit)}>
+                                            <option value='s'>{localize('Seconds')}</option>
+                                            <option value='m'>{localize('Minutes')}</option>
+                                            <option value='h'>{localize('Hours')}</option>
+                                        </select>
+                                    </div>
+                                    {editorUnit !== 'd' && Number(editorDuration) * UNIT_MS[editorUnit] / 1000 < 300 ? (
+                                        <p className='range-actions__note'>{localize('Offline scheduled contracts require at least 5 minutes.')}</p>
+                                    ) : null}
+                                </Field>
+                                <Field label={localize('Base stake')}>
+                                    <input type='number' min={0.35} step={0.01} value={editorStake}
+                                        onChange={e => setEditorStake(e.target.value)} />
+                                </Field>
+                                <Field label={localize('Max trades (0 = session limit)')}>
+                                    <input type='number' min={0} value={editorMaxTrades}
+                                        onChange={e => setEditorMaxTrades(e.target.value)} />
+                                </Field>
+                            </div>
+                            <div className='range-grid range-grid--3'>
+                                <Field label={localize('Money management')}>
+                                    <select value={editorManagement} onChange={e => setEditorManagement(e.target.value as MoneyManagementSystem)}>
+                                        <option value='none'>{localize('None')}</option>
+                                        <option value='martingale'>{localize('Martingale')}</option>
+                                        <option value='add'>{localize('Add Fixed')}</option>
+                                        <option value='percentage'>{localize('Account %')}</option>
+                                        <option value='compound_win'>{localize('Compound Win')}</option>
+                                        <option value='compound_loss'>{localize('Compound Loss')}</option>
+                                    </select>
+                                </Field>
+                                {['martingale', 'add', 'percentage'].includes(editorManagement) ? (
+                                    <Field label={editorManagement === 'martingale' ? localize('Multiplier') : editorManagement === 'add' ? localize('Fixed amount') : localize('% of balance')}>
+                                        <input type='number' min={0} step={0.01} value={editorParameterInput}
+                                            onChange={e => setEditorParameterInput(e.target.value)} />
+                                    </Field>
+                                ) : null}
+                                {editorManagement !== 'none' ? (
+                                    <>
+                                        <Field label={localize('Adjusts after settlement')}>
+                                            <input type='checkbox' checked={editorAdjusts}
+                                                onChange={e => setEditorAdjusts(e.target.checked)} />
+                                        </Field>
+                                        {editorAdjusts ? (
+                                            <>
+                                                <Field label={localize('Trigger')}>
+                                                    <select value={editorActivation} onChange={e => setEditorActivation(e.target.value as RangeActivationTrigger)}>
+                                                        <option value='loss'>{localize('After Loss(es)')}</option>
+                                                        <option value='win'>{localize('After Win(s)')}</option>
+                                                        <option value='recovery_win'>{localize('After Recovery Win(s)')}</option>
+                                                        <option value='drawdown'>{localize('After Drawdown')}</option>
+                                                        <option value='total_trades'>{localize('After N Trades')}</option>
+                                                        <option value='profit_target'>{localize('After Profit Target')}</option>
+                                                    </select>
+                                                </Field>
+                                                <Field label={localize('Threshold')}>
+                                                    <input type='number' min={0} step={0.01} value={editorThreshold}
+                                                        onChange={e => setEditorThreshold(e.target.value)} />
+                                                </Field>
+                                            </>
+                                        ) : null}
+                                    </>
+                                ) : null}
+                                <Field label={localize('Stop loss')}>
+                                    <input type='number' min={0} step={0.01} value={editorStopLoss}
+                                        onChange={e => setEditorStopLoss(e.target.value)} />
+                                </Field>
+                                <Field label={localize('Take profit')}>
+                                    <input type='number' min={0} step={0.01} value={editorTakeProfit}
+                                        onChange={e => setEditorTakeProfit(e.target.value)} />
+                                </Field>
+                            </div>
+                            <div className='range-actions'>
+                                <button className='range-btn range-btn--primary' disabled={busy || !editorManagementValid ||
+                                    (editorUnit !== 'd' && Number(editorDuration) * UNIT_MS[editorUnit] / 1000 < 300) ||
+                                    !(Number(editorStake) >= 0.35)}
+                                    onClick={() => void saveLayerSettings(editingLayerId, editingLayerRevision)}>
+                                    {localize('Save')}
+                                </button>
+                                <button className='range-btn range-btn--ghost' onClick={() => setEditingLayerId(null)}>
+                                    {localize('Cancel')}
+                                </button>
+                                <span className='range-actions__note'>{localize('Escape dismisses without saving.')}</span>
+                            </div>
+                        </div>
+                    ) : null}
                 </div>
             </RangeCard>
 
