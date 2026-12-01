@@ -158,19 +158,25 @@ export default {
             or: `(due_utc.lte.${now},and(kind.eq.entry_due,due_utc.lte.${horizon}))`,
             order: 'due_utc.asc', limit: '100',
         });
-        const res = await fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, {
-            headers: {
-                apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-                Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-            },
-        });
+        const headers = {
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        };
+        const stoppingParams = new URLSearchParams({ select: 'id', status: 'eq.stop_requested' });
+        const [res, stopping] = await Promise.all([
+            fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, { headers }),
+            fetch(`${env.SUPABASE_URL}/rest/v1/range_sessions?${stoppingParams}`, { headers }),
+        ]);
         if (!res.ok) throw new Error('Range event sweep query failed');
+        if (!stopping.ok) throw new Error('Range Stop sweep query failed');
         const events = await res.json() as Array<{
             session_id: string; due_utc: string; range_sessions: { account_kind: string };
         }>;
         const sessionsToWake = events
             .filter(event => Date.parse(event.due_utc) <= Date.parse(now) || event.range_sessions.account_kind === 'practice')
             .map(event => event.session_id);
+        const stoppingSessions = await stopping.json() as Array<{ id: string }>;
+        sessionsToWake.push(...stoppingSessions.map(session => session.id));
         for (const sessionId of new Set(sessionsToWake)) {
             try {
                 const response = await wakeRangeCoordinator(env, sessionId);
