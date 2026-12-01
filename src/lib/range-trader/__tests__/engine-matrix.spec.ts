@@ -134,16 +134,36 @@ describe('verification matrix — engine scenarios', () => {
         expect(contract?.purchase_time_utc).toBeTruthy();
     });
 
-    test('a late initial alarm does not purchase outside the grid tolerance', async () => {
-        const h = harness();
+    test('a 5M alarm that misses the boundary queues Force Sync before the next grid', async () => {
+        const h = harness({ families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
+            { duration_unit: 'm', min: 1, max: 365 },
+            { duration_unit: 's', min: 15, max: 600 },
+        ] }] });
+        const cmd = buildCmd();
+        cmd.strategy.grid_seconds = 300;
+        cmd.strategy.duration_value = 5;
         h.clock.setTo(T0 - 1000);
-        const session = await startSession(h.deps(), buildCmd());
-        h.clock.setTo(T0 + 6000);
-        const events = await processDueEvents(h.deps(), session.id);
-        expect(events.some(event => event.action === 'skipped_offgrid_next_boundary')).toBe(true);
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, cmd);
+        const late = T0 + 2079;
+        h.clock.setTo(late);
+
+        const events = await processDueEvents(deps, session.id);
+
+        expect(events.some(event => event.action === 'missed_entry_bridge_queued')).toBe(true);
         expect(h.broker.stats.buys).toBe(0);
-        const [next] = (await h.store.listPendingEvents(session.id)).filter(event => event.kind === 'entry_due');
-        expect(Date.parse(next.due_utc)).toBe(T0 + G15 * 1000);
+        const [bridge] = await h.store.listPendingEvents(session.id);
+        expect(bridge.kind).toBe('bridge_due');
+        expect(Date.parse(bridge.due_utc)).toBe(late);
+        expect(bridge.payload?.boundary_ms).toBe(T0 + 300_000);
+
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(1);
+        const [contract] = await h.store.listOpenContracts(session.id);
+        expect(Date.parse(contract.purchase_time_utc!)).toBeLessThanOrEqual(T0 + 300_000 - 1);
+        expect(Math.abs(Date.parse(contract.expiry_time_utc!) - T0 - 300_000)).toBeLessThanOrEqual(5000);
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(1);
     });
 
     test('S3: start 12 minutes before → preparation scheduled only when useful; executes next boundary', async () => {
@@ -216,7 +236,9 @@ describe('verification matrix — engine scenarios', () => {
         const bridge = await forceSyncLayer(h.deps(), session.id, layerId, 'user:u1');
         expect(bridge.planned).toBe(false);
         expect(bridge.reason).toMatch(/below one whole|skip/i);
-        await processDueEvents(h.deps());
+        h.clock.advance(6000); // Neither whole-minute alignment nor a seconds contract can fit now.
+        await processDueEvents(h.deps()); // The missed entry queues the worker's own Force Sync.
+        await processDueEvents(h.deps()); // Qualification rejects a contract shorter than the supported duration.
         expect(h.broker.stats.buys).toBe(0);
         const events = await h.store.listPendingEvents(session.id);
         const entry = events.find(e => e.kind === 'entry_due')!;

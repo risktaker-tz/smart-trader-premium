@@ -504,7 +504,7 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
         // due bridge. Drain those steps on the same socket before rearming.
         for (let step = 0; step < 3 && !signal?.aborted; step++) {
             const processed = await processDueEvents(deps, sessionId);
-            if (!processed.some(event => ['settled_next_scheduled', 'continuation_bridge_queued'].includes(event.action))) break;
+            if (!processed.some(event => ['settled_next_scheduled', 'continuation_bridge_queued', 'missed_entry_bridge_queued'].includes(event.action))) break;
         }
     });
     return true;

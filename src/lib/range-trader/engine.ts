@@ -426,7 +426,7 @@ export const forceSyncLayer = async (
     sessionId: string,
     layerId: string,
     actor: string,
-    options: { queue?: boolean; afterSettlement?: boolean } = {}
+    options: { queue?: boolean; strictlyFuture?: boolean } = {}
 ): Promise<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }> => {
     const session = await deps.store.loadSession(sessionId);
     if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
@@ -451,7 +451,7 @@ export const forceSyncLayer = async (
     }
 
     const now = deps.clock.nowMs();
-    const boundary = nextBoundaryMs(now + (options.afterSettlement ? 1 : 0), layer.boundary_seconds);
+    const boundary = nextBoundaryMs(now + (options.strictlyFuture ? 1 : 0), layer.boundary_seconds);
     if (options.queue) {
         await deps.store.putEvent(makeEvent({
             id: makeId(),
@@ -1118,15 +1118,14 @@ const entryDue = async (
     const targetBoundary = payload.boundary_ms ?? nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
     const now = deps.clock.nowMs();
     if (previousExpiryMs !== undefined && now - previousExpiryMs >= CONTINUATION_SYNC_AFTER_MS) {
-        return queueContinuationBridge(deps, session, layer, base, now - previousExpiryMs);
+        return queueRecoveryBridge(deps, session, layer, base, 'settlement', now - previousExpiryMs);
     }
     if (!payload.previous_contract && now - targetBoundary > deps.onBoundaryToleranceMs) {
         // Boundary passed beyond tolerance: do NOT buy late — schedule next.
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },
         });
-        await scheduleNextEntry(deps, session, layer);
-        return { ...base, action: 'skipped_offgrid_next_boundary' };
+        return queueRecoveryBridge(deps, session, layer, base, 'missed_entry', now - targetBoundary);
     }
 
     let measured;
@@ -1166,7 +1165,7 @@ const entryDue = async (
         return { ...base, action: 'broker_rate_limited_next_boundary' };
     }
     if (measured?.continuation_late_ms !== undefined) {
-        return queueContinuationBridge(deps, session, layer, base, measured.continuation_late_ms);
+        return queueRecoveryBridge(deps, session, layer, base, 'settlement', measured.continuation_late_ms);
     }
     // After a purchase (or skip), schedule the next eligible boundary only if
     // the session continues. If no contract was opened, the settlement path
@@ -1182,30 +1181,37 @@ const entryDue = async (
     return { ...base, action: 'purchase_attempted', measured };
 };
 
-const queueContinuationBridge = async (
+const queueRecoveryBridge = async (
     deps: EngineDeps,
     session: RangeSession,
     layer: RangeLayer,
     base: Omit<ProcessedEventResult, 'action'>,
+    trigger: 'settlement' | 'missed_entry',
     delayMs: number
 ): Promise<ProcessedEventResult> => {
+    const continuation = trigger === 'settlement';
+    const action = continuation ? 'continuation_bridge' : 'missed_entry_bridge';
     const entitlement = await deps.store.getEntitlement(session.user_id);
     if (!entitlement.subscription_active || !entitlement.trading_enabled ||
         !entitlement.global_new_buys_enabled || !entitlement.autonomous_enabled || !entitlement.deriv_token_valid) {
-        return { ...base, action: 'continuation_bridge_blocked' };
+        return { ...base, action: `${action}_blocked` };
     }
     try {
-        await forceSyncLayer(deps, session.id, layer.id, 'engine:settlement', { queue: true, afterSettlement: true });
+        await forceSyncLayer(deps, session.id, layer.id, `engine:${trigger}`, { queue: true, strictlyFuture: true });
     } catch (error) {
         if (error instanceof EngineError && ['TERMINAL', 'LAYER_INACTIVE', 'ALREADY_BRIDGE', 'CONTRACT_OPEN'].includes(error.code)) {
-            return { ...base, action: 'continuation_bridge_blocked' };
+            return { ...base, action: `${action}_blocked` };
         }
         throw error;
     }
     await journal(deps, session.id, layer.id, 'bridge_planned', {
-        detail: { reason: 'Settlement continuation reached the synchronization cutoff.', continuation_delay_ms: delayMs },
+        detail: {
+            reason: continuation ? 'Settlement continuation reached the synchronization cutoff.'
+                : 'The scheduled entry missed its window. Force Sync will try to reach the next boundary.',
+            [continuation ? 'continuation_delay_ms' : 'entry_delay_ms']: delayMs,
+        },
     });
-    return { ...base, action: 'continuation_bridge_queued', measured: { continuation_late_ms: delayMs } };
+    return { ...base, action: `${action}_queued`, measured: { [continuation ? 'continuation_late_ms' : 'entry_late_ms']: delayMs } };
 };
 
 const bridgeDue = async (
