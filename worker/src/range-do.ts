@@ -28,10 +28,11 @@ export class RangeCoordinator {
     }
 
     async fetch(request: Request): Promise<Response> {
-        const match = /^\/range\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(new URL(request.url).pathname);
+        const match = /^\/range\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(\/rescue)?$/i.exec(new URL(request.url).pathname);
         if (request.method !== 'POST' || !match) return Response.json({ error: 'Unknown coordinator route' }, { status: 404 });
         if (this.env.RANGE_COORDINATOR_ENABLED !== 'true') return Response.json({ error: 'Range execution is paused' }, { status: 503 });
 
+        if (match[2] && this.preparation) return Response.json({ armed: true, active: true });
         this.preparation?.abort();
         await this.enqueue(() => this.arm(match[1]));
         return Response.json({ armed: true });

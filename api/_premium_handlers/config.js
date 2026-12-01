@@ -1,4 +1,5 @@
 const { serviceClient, getAppSettings, consumeRateLimit, prepareCors, sendJson } = require('./_prem');
+const { DEMO_RANGE_MIN_SECONDS, LIVE_RANGE_MIN_SECONDS } = require('../_range_core/types');
 
 // Public runtime configuration for the Premium client (no secrets).
 module.exports = async (req, res) => {
@@ -21,7 +22,8 @@ module.exports = async (req, res) => {
             app_name: settings.app_name || 'Smart Traders Premium',
             theme_selector_enabled: settings.theme_selector_enabled !== 'false',
             community_modal_enabled: settings.community_modal_enabled !== 'false',
-            min_autonomous_seconds: Number(settings.premium_min_autonomous_seconds || 900),
+            min_autonomous_seconds: Number(settings.premium_min_autonomous_seconds || LIVE_RANGE_MIN_SECONDS),
+            min_demo_autonomous_seconds: DEMO_RANGE_MIN_SECONDS,
             server_time: new Date().toISOString(),
         });
     } catch (error) {

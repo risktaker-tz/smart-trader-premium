@@ -19,6 +19,7 @@ const {
 const { DerivBroker } = require('./_range_broker');
 const { LEAD_MS, warmRangeEntry } = require('./_range_entry_warmup');
 const { SupabaseRangeStore } = require('./_range_store');
+const { LIVE_RANGE_MIN_SECONDS } = require('../_range_core/types');
 const {
     startSession,
     stopBot,
@@ -98,7 +99,7 @@ const sanitizeMoneyManagement = (raw) => {
 const sanitizeStrategy = (raw) => ({
     duration_value: Math.max(1, Math.round(Number(raw && raw.duration_value) || 15)),
     duration_unit: ['s', 'm', 'h', 'd'].includes(raw && raw.duration_unit) ? raw.duration_unit : 'm',
-    grid_seconds: Math.max(15 * 60, Math.round(Number(raw && raw.grid_seconds) || 900)),
+    grid_seconds: raw?.grid_seconds == null ? LIVE_RANGE_MIN_SECONDS : Number(raw.grid_seconds),
     base_stake: Number(raw && raw.base_stake) || 0,
     max_stake: Number(raw && raw.max_stake) || 0,
     max_layer_stake: Number(raw && raw.max_layer_stake) || 0,
@@ -297,6 +298,7 @@ module.exports = async (req, res) => {
         if (op === 'force_sync') {
             const session = await (new SupabaseRangeStore(supabase)).loadSession(String(body.session_id || ''));
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            if (liveBlocked(session.account_kind)) return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
             const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds));
@@ -427,16 +429,17 @@ const nextRangeEvent = async (supabase, sessionId) => {
     return data;
 };
 
+const canWarmEvent = (session, event) => session?.account_kind === 'practice' && (
+    (event?.kind === 'entry_due' && !event.payload?.previous_contract && session.status === 'waiting_boundary') ||
+    (event?.kind === 'bridge_due' && event.payload?.warm_connection === true && session.status === 'waiting_boundary')
+);
+
 module.exports.nextRangeEvent = async sessionId => {
     const supabase = serviceClient();
     const event = await nextRangeEvent(supabase, sessionId);
     if (!event) return null;
-    if (event.kind === 'entry_due' && !event.payload?.previous_contract) {
-        const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
-        if (session?.account_kind === 'practice' && session.status === 'waiting_boundary') {
-            return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
-        }
-    }
+    const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
+    if (canWarmEvent(session, event)) return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
     return event.due_utc;
 };
 
@@ -455,7 +458,7 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
             const event = await nextRangeEvent(supabase, sessionId);
             const dueMs = Date.parse(event?.due_utc || '');
             const gapMs = dueMs - deps.clock.nowMs();
-            if (event?.kind === 'entry_due' && !event.payload?.previous_contract && gapMs > 0 && gapMs <= LEAD_MS) {
+            if (canWarmEvent(session, event) && gapMs > 0 && gapMs <= LEAD_MS) {
                 await warmRangeEntry({
                     broker, dueMs, signal,
                     mayContinue: async () => {
@@ -471,6 +474,7 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
                 });
             }
         }
+        if (signal?.aborted) return;
         const processed = await processDueEvents(deps, sessionId);
         if (processed.some(event => event.action === 'settled_next_scheduled')) {
             await processDueEvents(deps, sessionId);

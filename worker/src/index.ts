@@ -49,9 +49,9 @@ const jsonResponse = (payload: unknown, status = 200): Response =>
         },
     });
 
-export function wakeRangeCoordinator(env: Env, sessionId: string): Promise<Response> {
+export function wakeRangeCoordinator(env: Env, sessionId: string, rescue = false): Promise<Response> {
     const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(sessionId));
-    return stub.fetch(new Request(`https://do/range/${sessionId}`, { method: 'POST' }));
+    return stub.fetch(new Request(`https://do/range/${sessionId}${rescue ? '/rescue' : ''}`, { method: 'POST' }));
 }
 
 export default {
@@ -155,7 +155,7 @@ export default {
         const params = new URLSearchParams({
             select: 'session_id,kind,due_utc,range_sessions!inner(account_kind)',
             status: 'eq.pending',
-            or: `(due_utc.lte.${now},and(kind.eq.entry_due,due_utc.lte.${horizon}))`,
+            or: `(due_utc.lte.${now},and(kind.in.(entry_due,bridge_due),due_utc.lte.${horizon}))`,
             order: 'due_utc.asc', limit: '100',
         });
         const res = await fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, {
@@ -173,7 +173,7 @@ export default {
             .map(event => event.session_id);
         for (const sessionId of new Set(sessionsToWake)) {
             try {
-                const response = await wakeRangeCoordinator(env, sessionId);
+                const response = await wakeRangeCoordinator(env, sessionId, true);
                 if (!response.ok) console.error('Range event sweep wake rejected', response.status);
             } catch {
                 console.error('Range event sweep wake failed');

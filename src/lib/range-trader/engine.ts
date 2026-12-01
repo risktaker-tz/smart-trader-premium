@@ -25,6 +25,8 @@ import {
     TERMINAL_SESSION_STATUSES,
     ContractStatus,
     GRID_PRESETS_SECONDS,
+    DEMO_RANGE_MIN_SECONDS,
+    LIVE_RANGE_MIN_SECONDS,
 } from './types';
 import {
     boundaryId,
@@ -181,9 +183,12 @@ const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boo
     }
 };
 
-const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer: RangeLayer, attemptedBoundary?: number): Promise<void> => {
+const scheduleNextEntry = async (
+    deps: EngineDeps, session: RangeSession, layer: RangeLayer, attemptedBoundary?: number, settlementConfirmed = false
+): Promise<void> => {
     const now = deps.clock.nowMs();
-    const earliest = attemptedBoundary == null ? now : Math.max(now, attemptedBoundary + 1);
+    const eligibleFrom = settlementConfirmed ? now - deps.onBoundaryToleranceMs : now;
+    const earliest = attemptedBoundary == null ? eligibleFrom : Math.max(eligibleFrom, attemptedBoundary + 1);
     const boundary = nextBoundaryMs(earliest, layer.boundary_seconds);
     const entry = makeEvent({
         id: makeId(),
@@ -290,7 +295,9 @@ const settleContractOnce = async (
 
 export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise<RangeSession> => {
     const now = cmd.nowMs ?? deps.clock.nowMs();
-    if (!GRID_PRESETS_SECONDS.includes(cmd.strategy.grid_seconds as (typeof GRID_PRESETS_SECONDS)[number])) {
+    const minimum = cmd.account_kind === 'practice' ? DEMO_RANGE_MIN_SECONDS : LIVE_RANGE_MIN_SECONDS;
+    if (cmd.strategy.grid_seconds < minimum ||
+        !GRID_PRESETS_SECONDS.includes(cmd.strategy.grid_seconds as (typeof GRID_PRESETS_SECONDS)[number])) {
         throw new EngineError(`Grid preset ${cmd.strategy.grid_seconds}s is not an approved preset.`, 'BAD_GRID');
     }
     if (!(cmd.strategy.duration_value > 0)) throw new EngineError('Duration must be positive.', 'BAD_DURATION');
@@ -298,19 +305,10 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
     if (cmd.layers.length > cmd.strategy.max_layers)
         throw new EngineError(`At most ${cmd.strategy.max_layers} layers may start together.`, 'TOO_MANY_LAYERS');
 
-    // Below-15-minute durations are a supervised exception; the engine refuses
-    // to schedule sub-grid-minimum entries outside the one-time Force Sync
-    // bridge (which is flagged is_bridge and handled separately).
-    const durationSeconds =
-        cmd.strategy.duration_unit === 'd'
-            ? cmd.strategy.duration_value * 86400
-            : cmd.strategy.duration_unit === 'h'
-              ? cmd.strategy.duration_value * 3600
-              : cmd.strategy.duration_unit === 'm'
-                ? cmd.strategy.duration_value * 60
-                : cmd.strategy.duration_value;
-    if (durationSeconds < 900 && !cmd.strategy.allow_sub_15m_supervised) {
-        throw new EngineError('Durations under 15 minutes require supervised mode.', 'SUB_GRID_MIN');
+    const durationSeconds = cmd.strategy.duration_value * UNIT_MS[cmd.strategy.duration_unit] / 1000;
+    if (!Number.isFinite(durationSeconds) ||
+        (durationSeconds < minimum && !cmd.strategy.allow_sub_15m_supervised)) {
+        throw new EngineError(`Scheduled contracts require at least ${minimum / 60} minutes.`, 'SUB_GRID_MIN');
     }
 
     const nowIso = toUtcIso(now);
@@ -538,11 +536,12 @@ const attemptPurchase = async (
     }
 
     // Persist the intent before asking for a quote or submitting an order.
-    const key = opts.previousContract
+    const scheduledKey = opts.previousContract
         ? `${session.id}:${layer.id}:after:${opts.previousContract}`
         : boundaryId(session.id, layer.id, layer.boundary_seconds, boundaryMs);
-    const existing = await deps.store.findIntent(key);
-    if (existing && existing.status !== 'rejected' && existing.status !== 'aborted') {
+    const key = opts.isBridge ? `${scheduledKey}:bridge` : scheduledKey;
+    // Existing sessions may already have a bridge recorded under the former key.
+    if (await deps.store.findIntent(key) || (opts.isBridge && await deps.store.findIntent(scheduledKey))) {
         return measured;
     }
     const management = fresh.strategy.money_management;
@@ -588,7 +587,15 @@ const attemptPurchase = async (
     }
 
     // Fresh qualification of symbol/family/duration.
-    const q = opts.qualification ?? await requalify(deps, layer);
+    let q;
+    try {
+        q = opts.qualification ?? await requalify(deps, layer);
+    } catch (error) {
+        intent.status = 'aborted';
+        intent.error = 'Broker qualification failed before an order was submitted.';
+        await deps.store.saveIntent(intent);
+        throw error;
+    }
     if (!q.ok || !q.caps) {
         intent.status = 'aborted';
         intent.error = q.reason ?? 'Qualification failed';
@@ -695,6 +702,15 @@ const attemptPurchase = async (
         intent.status = 'aborted';
         intent.error = 'Session or purchase authorization changed after proposal';
         await deps.store.saveIntent(intent);
+        return measured;
+    }
+
+    if (opts.isBridge && Math.abs(deps.clock.nowMs() + deps.executionLatencyMs +
+        durationValue * UNIT_MS[durationUnit] - expiryTarget) > deps.alignmentToleranceMs) {
+        intent.status = 'aborted';
+        intent.error = 'Force Sync could no longer reach the target within the alignment tolerance before submitting.';
+        await deps.store.saveIntent(intent);
+        await journal(deps, session.id, layer.id, 'bridge_skipped', { detail: { reason: intent.error } });
         return measured;
     }
 
@@ -823,14 +839,16 @@ const attemptPurchase = async (
     // reconciliation (plus a bounded poll fallback).
     const expiryMs = buyResult.expiryMs ?? expiryTarget;
     const now2 = deps.clock.nowMs();
-    if (expiryMs - now2 > PREPARE_HORIZON_MS) {
+    const fiveMinuteGrid = layer.boundary_seconds === DEMO_RANGE_MIN_SECONDS;
+    const expiryLeadMs = fiveMinuteGrid ? 45_000 : PREPARE_HORIZON_MS;
+    if (expiryMs - now2 > expiryLeadMs) {
         await deps.store.putEvent(
             makeEvent({
                 id: makeId(),
                 sessionId: session.id,
                 layerId: layer.id,
                 kind: 'pre_expiry',
-                dueMs: expiryMs - PREPARE_HORIZON_MS,
+                dueMs: expiryMs - expiryLeadMs,
                 dedupeKey: buildDedupeKey(layer.id, 'pre_expiry', expiryMs),
                 nowMs: now2,
                 payload: { broker_contract_id: buyResult.contract_id, expected_expiry_ms: expiryTarget },
@@ -843,7 +861,7 @@ const attemptPurchase = async (
             sessionId: session.id,
             layerId: layer.id,
             kind: 'settlement_reconcile',
-            dueMs: expiryMs + (deps.reconcilePollMs ?? 2000),
+            dueMs: fiveMinuteGrid ? expiryMs : expiryMs + (deps.reconcilePollMs ?? 2000),
             dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', expiryMs),
             nowMs: now2,
             payload: { broker_contract_id: buyResult.contract_id, expected_expiry_ms: expiryTarget },
@@ -1149,7 +1167,7 @@ const bridgeDue = async (
                 dueMs,
                 dedupeKey: buildDedupeKey(layer.id, 'bridge_due', dueMs),
                 nowMs: deps.clock.nowMs(),
-                payload: { ...payload, boundary_ms: boundaryMs },
+                payload: { ...payload, boundary_ms: boundaryMs, warm_connection: true },
             })
         );
         await journal(deps, session.id, layer.id, 'bridge_planned', {
@@ -1289,7 +1307,9 @@ const reconcileEvent = async (
         // An open contract with a known expiry cannot settle before that expiry.
         const expiryMs = contract.expiry_time_utc ? Date.parse(contract.expiry_time_utc) : expectedExpiry;
         const now = deps.clock.nowMs();
-        const nextPollMs = Math.max(now, Number.isFinite(expiryMs) ? expiryMs! : now) + (deps.reconcilePollMs ?? 2000);
+        const nextPollMs = layer.boundary_seconds === DEMO_RANGE_MIN_SECONDS && expiryMs != null && expiryMs > now
+            ? expiryMs
+            : Math.max(now, Number.isFinite(expiryMs) ? expiryMs! : now) + (deps.reconcilePollMs ?? 2000);
         await deps.store.putEvent(
             makeEvent({
                 id: makeId(),
@@ -1378,6 +1398,12 @@ const reconcileEvent = async (
     }
 
     if (layer.suppress_auto_replace) return { ...base, action: 'settled_no_continuation' };
+
+    if (layer.boundary_seconds === DEMO_RANGE_MIN_SECONDS) {
+        const lastEntry = Date.parse(contract.purchase_time_utc ?? layer.last_entry_utc ?? '');
+        await scheduleNextEntry(deps, fresh, layer, Number.isFinite(lastEntry) ? lastEntry : undefined, true);
+        return { ...base, action: 'settled_next_scheduled' };
+    }
 
     const now = deps.clock.nowMs();
     const entry = makeEvent({

@@ -274,8 +274,8 @@ describe('verification matrix — engine scenarios', () => {
     });
 
     test('S8: default presets 15M…23H, 1D are all approved', () => {
-        expect(GRID_PRESETS_SECONDS).toHaveLength(27);
-        expect(GRID_PRESETS_SECONDS[0]).toBe(900);
+        expect(GRID_PRESETS_SECONDS).toHaveLength(28);
+        expect(GRID_PRESETS_SECONDS[0]).toBe(300);
         expect(GRID_PRESETS_SECONDS[GRID_PRESETS_SECONDS.length - 1]).toBe(86400);
     });
 
@@ -521,12 +521,12 @@ describe('verification matrix — engine scenarios', () => {
         expect(rejected.some(i => i.error?.includes('ACCOUNT_MISMATCH'))).toBe(true);
     });
 
-    test('engine guards: bad grid preset, sub-15m without supervised flag, layer cap', async () => {
+    test('engine guards: bad grid preset, sub-five-minute Demo duration, layer cap', async () => {
         const h = harness();
         h.clock.setTo(T0);
         await expect(startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), grid_seconds: 617 } }))).rejects.toBeInstanceOf(EngineError);
         await expect(
-            startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), duration_value: 5, duration_unit: 'm' } }))
+            startSession(h.deps(), buildCmd({ strategy: { ...(buildCmd().strategy), duration_value: 4, duration_unit: 'm' } }))
         ).rejects.toMatchObject({ code: 'SUB_GRID_MIN' });
         await expect(
             startSession(h.deps(), buildCmd({ layers: [
@@ -588,6 +588,112 @@ describe('verification matrix — engine scenarios', () => {
         expect(fresh?.cumulative_pl).toBeGreaterThanOrEqual(0.5);
         const pending = await h.store.listPendingEvents(session.id);
         expect(pending.filter(e => e.status === 'pending' && e.kind !== 'settlement_reconcile')).toHaveLength(0);
+    });
+});
+
+describe('5M Demo server execution', () => {
+    const gridMs = 300_000;
+    const fiveMinuteCommand = () => {
+        const cmd = buildCmd();
+        return { ...cmd, strategy: { ...cmd.strategy, grid_seconds: 300, duration_value: 5 } };
+    };
+
+    test('the durable schedule buys once per boundary, reconciles and honors Stop', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        h.clock.setTo(T0 - 40_000);
+        const session = await startSession(deps, fiveMinuteCommand());
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(0);
+
+        h.clock.setTo(T0);
+        await processDueEvents(deps, session.id);
+        await processDueEvents({ ...deps }, session.id);
+        expect(h.broker.stats.buys).toBe(1);
+        h.clock.setTo(T0 + gridMs - 44_200);
+        await processDueEvents({ ...deps }, session.id);
+        h.clock.setTo(T0 + gridMs + 800);
+        await processDueEvents({ ...deps }, session.id);
+        await processDueEvents({ ...deps }, session.id);
+        expect(h.store.settlements).toHaveLength(1);
+        expect(h.broker.stats.buys).toBe(2);
+
+        await stopBot(deps, session.id, 'user:u1', 'test stop');
+        h.clock.setTo(T0 + 2 * gridMs + 2_000);
+        await processDueEvents({ ...deps }, session.id);
+        expect(h.store.settlements).toHaveLength(2);
+        expect(h.broker.stats.buys).toBe(2);
+    });
+
+    test('queued Force Sync waits 40 seconds for a four-minute bridge and resumes the full five-minute duration', async () => {
+        const h = harness({ families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
+            { duration_unit: 'm', min: 1, max: 60 },
+        ] }] });
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        h.clock.setTo(T0 - 280_000);
+        const session = await startSession(deps, fiveMinuteCommand());
+        const [layer] = await h.store.listLayers(session.id);
+        await forceSyncLayer(deps, session.id, layer.id, 'user:u1', { queue: true });
+        await processDueEvents(deps, session.id);
+        const [event] = await h.store.listPendingEvents(session.id);
+        expect(event).toMatchObject({ kind: 'bridge_due', payload: { warm_connection: true } });
+        expect(Date.parse(event.due_utc)).toBe(T0 - 240_000);
+        expect(h.broker.stats.buys).toBe(0);
+
+        h.clock.setTo(T0 - 240_000);
+        await processDueEvents(deps, session.id);
+        expect(h.store.intents[0]).toMatchObject({ is_bridge: true, status: 'confirmed' });
+        expect(h.store.contracts[0].expiry_drift_ms).toBe(800);
+        h.clock.setTo(T0 + 800);
+        await processDueEvents(deps, session.id);
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(2);
+        expect(h.store.intents[1]).toMatchObject({ is_bridge: false, status: 'confirmed' });
+        expect(Date.parse(h.store.intents[1].requested_expiry_utc!)).toBe(T0 + gridMs);
+    });
+
+    test('a late bridge is abandoned before submission and the normal entry can take the same boundary', async () => {
+        const h = harness({ families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
+            { duration_unit: 'm', min: 1, max: 60 },
+        ] }] });
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        h.clock.setTo(T0 - 240_000);
+        const session = await startSession(deps, fiveMinuteCommand());
+        const [layer] = await h.store.listLayers(session.id);
+        const propose = h.broker.propose.bind(h.broker);
+        h.broker.propose = async request => {
+            const proposal = await propose(request);
+            if (request.duration === 4) h.clock.advance(6_000);
+            return { ...proposal, expiryMs: null };
+        };
+        await forceSyncLayer(deps, session.id, layer.id, 'user:u1', { queue: true });
+        await processDueEvents(deps, session.id);
+        expect(h.store.intents[0]).toMatchObject({ is_bridge: true, status: 'aborted', submitted_utc: null });
+        h.clock.setTo(T0);
+        await processDueEvents(deps, session.id);
+        expect(h.store.intents[1]).toMatchObject({ is_bridge: false, status: 'confirmed' });
+        expect(h.broker.stats.buys).toBe(1);
+    });
+
+    test('a qualification rate limit records an aborted intent and defers to the next eligible grid', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, fiveMinuteCommand());
+        h.broker.getContractsFor = async () => {
+            throw Object.assign(new Error('HTTP 429'), { brokerRateLimited: true, retryAfterSeconds: 30 });
+        };
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(0);
+        expect(h.store.intents[0]).toMatchObject({ status: 'aborted', submitted_utc: null });
+        const [event] = await h.store.listPendingEvents(session.id);
+        expect(Date.parse(event.due_utc)).toBe(T0 + gridMs);
+    });
+
+    test('a live account cannot arm the five-minute Demo preset', async () => {
+        const h = harness();
+        await expect(startSession(h.deps(), { ...fiveMinuteCommand(), account_kind: 'live' }))
+            .rejects.toMatchObject({ code: 'BAD_GRID' });
+        expect(h.broker.stats.buys).toBe(0);
     });
 });
 
