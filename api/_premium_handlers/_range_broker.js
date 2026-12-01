@@ -30,8 +30,10 @@ async function readContractFamilies(socket, symbol) {
 
 class DerivBroker {
     /** creds: { token, loginid } — decrypted server-side, never logged. */
-    constructor(creds) {
+    constructor(creds, supabase) {
         this.creds = creds;
+        this.supabase = supabase;
+        this.cooldownUntil = 0;
     }
 
     async run(task) {
@@ -49,7 +51,7 @@ class DerivBroker {
 
     getSocketPromise() {
         if (!this.batched) return undefined;
-        return this.socketPromise ??= deriv.connectAuthenticatedSocket(this.creds).then(socket => {
+        return this.socketPromise ??= this.openConnection().then(socket => {
             this.openSocket = socket;
             return socket;
         });
@@ -71,8 +73,66 @@ class DerivBroker {
         }
     }
 
-    withSocket(callback) {
-        return deriv.withSocket(this.creds, callback, this.getSocketPromise());
+    checkCooldown() {
+        const remaining = this.cooldownUntil - Date.now();
+        if (remaining <= 0) return;
+        throw Object.assign(new Error('Deriv requested a connection cooldown.'), {
+            statusCode: 429,
+            brokerStage: 'range_cooldown',
+            brokerRateLimited: true,
+            retryAtMs: this.cooldownUntil,
+            retryAfterSeconds: Math.ceil(remaining / 1000),
+        });
+    }
+
+    async rememberCooldown(error) {
+        if (!error?.brokerRateLimited || error.brokerStage === 'range_cooldown' || error.rangeCooldownRecorded) return;
+        error.rangeCooldownRecorded = true;
+        this.cooldownUntil = Math.max(this.cooldownUntil, error.retryAtMs ?? Date.now() + 60_000);
+        if (!this.supabase) return;
+        const until = new Date(this.cooldownUntil).toISOString();
+        try {
+            const { error: storeError } = await this.supabase.from('deriv_connections')
+                .update({ range_cooldown_until: until }).eq('id', this.creds.connectionId)
+                .or(`range_cooldown_until.is.null,range_cooldown_until.lt.${until}`);
+            if (storeError) throw storeError;
+        } catch {
+            // The broker error still carries its deadline to the scheduler.
+            console.warn('Unable to persist the Range Trader Deriv cooldown');
+        }
+    }
+
+    async openConnection() {
+        if (this.supabase) {
+            const { data, error } = await this.supabase.from('deriv_connections').select('range_cooldown_until')
+                .eq('id', this.creds.connectionId).single();
+            if (error) throw error;
+            const storedUntil = Date.parse(data.range_cooldown_until || '');
+            if (Number.isFinite(storedUntil)) this.cooldownUntil = Math.max(this.cooldownUntil, storedUntil);
+        }
+        this.checkCooldown();
+        try {
+            return await deriv.connectAuthenticatedSocket(this.creds);
+        } catch (error) {
+            await this.rememberCooldown(error);
+            throw error;
+        }
+    }
+
+    async withSocket(callback) {
+        const batched = this.batched;
+        this.checkCooldown();
+        const socket = await (batched ? this.getSocketPromise() : this.openConnection());
+        try {
+            return await callback(socket);
+        } catch (error) {
+            await this.rememberCooldown(error);
+            throw error;
+        } finally {
+            if (!batched) {
+                try { socket.close(); } catch { /* Already closed. */ }
+            }
+        }
     }
 
     async identity() {
@@ -123,7 +183,7 @@ class DerivBroker {
     }
 
     async propose(req) {
-        const p = await deriv.getProposal(this.creds, {
+        const p = await this.withSocket(socket => deriv.getProposal(this.creds, {
             amount: req.amount,
             basis: req.basis,
             contract_type: req.contract_type,
@@ -132,13 +192,14 @@ class DerivBroker {
             duration_unit: req.duration_unit,
             symbol: req.symbol,
             barrier: req.barrier,
-        }, this.getSocketPromise());
+        }, Promise.resolve(socket)));
         return { id: p.id, ask_price: p.ask_price, payout: p.payout, expiryMs: p.expiry_time, longcode: p.longcode || '' };
     }
 
     async buy(proposalId, maxPrice) {
         try {
-            const b = await deriv.buyContract(this.creds, { proposal_id: proposalId, max_price: maxPrice }, this.getSocketPromise());
+            const b = await this.withSocket(socket => deriv.buyContract(this.creds,
+                { proposal_id: proposalId, max_price: maxPrice }, Promise.resolve(socket)));
             return {
                 contract_id: b.contract_id,
                 buy_price: b.buy_price,
@@ -149,7 +210,7 @@ class DerivBroker {
             };
         } catch (e) {
             // Transport-level failure: outcome unknown, never blindly retried.
-            if (e?.derivCode && !e.timeout) {
+            if (e?.brokerRateLimited || (e?.derivCode && !e.timeout)) {
                 throw Object.assign(e, { brokerRejected: true });
             }
             if ((e && e.timeout) || (e && /timed out|connection/i.test(String(e.message)))) {
@@ -160,7 +221,7 @@ class DerivBroker {
     }
 
     async openContract(contractId) {
-        const c = await deriv.getContractStatus(this.creds, contractId, this.getSocketPromise());
+        const c = await this.withSocket(socket => deriv.getContractStatus(this.creds, contractId, Promise.resolve(socket)));
         const settled = c.is_settled;
         const terminal = ['sold', 'won', 'lost', 'cancelled'].includes(c.status);
         if (settled && !terminal) throw new Error('Deriv settlement status needs reconciliation');
@@ -185,7 +246,7 @@ class DerivBroker {
     }
 
     async portfolio() {
-        const positions = await deriv.listRecentOpenContracts(this.creds, this.getSocketPromise());
+        const positions = await this.withSocket(socket => deriv.listRecentOpenContracts(this.creds, Promise.resolve(socket)));
         return positions.map(position => ({
             ...position,
             contract_id: String(position.contract_id),
@@ -197,9 +258,10 @@ class DerivBroker {
 
     async sell(contractId) {
         try {
-            const s = await deriv.sellContract(this.creds, { contract_id: contractId }, this.getSocketPromise());
+            const s = await this.withSocket(socket => deriv.sellContract(this.creds, { contract_id: contractId }, Promise.resolve(socket)));
             return { sold_for: s.sold_for };
         } catch (e) {
+            if (e?.brokerRateLimited) throw e;
             if (e && /timed out|connection/i.test(String(e.message))) return { outcome: 'unknown' };
             throw e;
         }

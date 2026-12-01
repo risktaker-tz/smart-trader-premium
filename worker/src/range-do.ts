@@ -32,8 +32,9 @@ export class RangeCoordinator {
         if (request.method !== 'POST' || !match) return Response.json({ error: 'Unknown coordinator route' }, { status: 404 });
         if (this.env.RANGE_COORDINATOR_ENABLED !== 'true') return Response.json({ error: 'Range execution is paused' }, { status: 503 });
 
-        if (match[2] && this.preparation) return Response.json({ armed: true, active: true });
-        this.preparation?.abort();
+        const rescue = match[2] === '/rescue';
+        if (rescue && this.preparation) return Response.json({ armed: true, active: true });
+        if (!rescue) this.preparation?.abort();
         await this.enqueue(() => this.arm(match[1]));
         return Response.json({ armed: true });
     }

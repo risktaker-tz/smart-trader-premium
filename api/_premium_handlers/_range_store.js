@@ -114,6 +114,17 @@ class SupabaseRangeStore {
         if (error) throw error;
     }
 
+    async claimSubmission(intent, generation) {
+        const { data, error } = await this.supabase.rpc('fn_range_claim_submission', {
+            p_session_id: intent.session_id,
+            p_intent_id: intent.id,
+            p_generation: generation,
+            p_submitted_utc: intent.submitted_utc,
+        });
+        if (error) throw error;
+        return data === true;
+    }
+
     async listStuckIntents(olderThanUtc) {
         const { data, error } = await this.supabase
             .from('range_trade_intents')

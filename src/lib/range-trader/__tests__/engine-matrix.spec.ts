@@ -973,6 +973,42 @@ test('After Losses waits for the configured number of confirmed Demo settlements
     expect(h.broker.stats.buys).toBe(3);
 });
 
+test('a Stop that wins the durable submission claim blocks the broker buy', async () => {
+    const h = harness();
+    const deps = h.deps();
+    const session = await startSession(deps, buildCmd());
+    let attemptedClaims = 0;
+    deps.store.claimSubmission = async () => {
+        attemptedClaims++;
+        await stopBot(deps, session.id, 'user:u1', 'owner stop');
+        return false;
+    };
+
+    await processDueEvents(deps, session.id);
+
+    expect(attemptedClaims).toBe(1);
+    expect(h.broker.stats.buys).toBe(0);
+    expect((await h.store.loadSession(session.id))?.status).toBe('stopped');
+    expect(await h.store.listPendingEvents(session.id)).toHaveLength(0);
+});
+
+test('a saved broker deadline controls both retry timing and the next entry payload', async () => {
+    const h = harness();
+    const deps = { ...h.deps(), skipBrokerPreparation: true };
+    const session = await startSession(deps, buildCmd());
+    const retryAtMs = T0 + (G15 + 1) * 1000;
+    h.store.getAccount = async () => {
+        throw Object.assign(new Error('Deriv cooldown'), { brokerRateLimited: true, retryAtMs, retryAfterSeconds: 1 });
+    };
+
+    await processDueEvents(deps, session.id);
+
+    const [entry] = await h.store.listPendingEvents(session.id);
+    expect(Date.parse(entry.due_utc)).toBe(T0 + 2 * G15 * 1000);
+    expect(entry.payload?.broker_not_before_ms).toBe(retryAtMs);
+    expect(h.broker.stats.buys).toBe(0);
+});
+
 test('a connection rate limit leaves the Demo session scheduled after the broker cooldown', async () => {
     const h = harness();
     const getAccount = h.store.getAccount.bind(h.store);

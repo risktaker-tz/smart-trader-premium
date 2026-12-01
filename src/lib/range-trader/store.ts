@@ -51,6 +51,7 @@ export interface RangeStore {
     findIntent(boundaryId: string, attemptSlot?: number): Promise<RangeTradeIntent | null>;
     putIntent(intent: RangeTradeIntent): Promise<void>;
     saveIntent(intent: RangeTradeIntent): Promise<void>;
+    claimSubmission?(intent: RangeTradeIntent, generation: number): Promise<boolean>;
     listStuckIntents(olderThanUtc: string): Promise<RangeTradeIntent[]>;
 
     /* contracts + settlements — one terminal ledger effect per broker contract */

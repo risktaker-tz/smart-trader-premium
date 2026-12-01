@@ -26,9 +26,12 @@ const warmRangeEntry = async ({
             break;
         } catch (error) {
             if (!error?.brokerRateLimited) break;
-            const retrySeconds = Number.isFinite(error.retryAfterSeconds) && error.retryAfterSeconds >= 0
-                ? error.retryAfterSeconds : 30;
-            const retryAt = now() + Math.max(1, retrySeconds) * 1000;
+            const currentTime = now();
+            const fallback = Number.isFinite(error.retryAfterSeconds) && error.retryAfterSeconds >= 0
+                ? error.retryAfterSeconds : 60;
+            const retryAt = Number.isFinite(error.retryAtMs) ? Math.max(currentTime, error.retryAtMs)
+                : currentTime + Math.max(1, fallback) * 1000;
+            const retrySeconds = Math.ceil((retryAt - currentTime) / 1000);
             observe('throttled', attempt, retrySeconds);
             // Preserve the failed connection in this batch if there is no room for a legal retry.
             // The entry handler then sees the original limit and skips this boundary.

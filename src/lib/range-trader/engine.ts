@@ -162,8 +162,10 @@ const isBrokerRateLimit = (error: unknown): boolean =>
     (error as { brokerRateLimited?: boolean }).brokerRateLimited === true;
 
 const brokerRetryAt = (now: number, error: unknown): number => {
-    const seconds = (error as { retryAfterSeconds?: number }).retryAfterSeconds;
-    return now + (typeof seconds === 'number' && Number.isFinite(seconds) ? Math.max(1, seconds) : 30) * 1000;
+    const { retryAtMs, retryAfterSeconds } = error as { retryAtMs?: number; retryAfterSeconds?: number };
+    if (typeof retryAtMs === 'number' && Number.isFinite(retryAtMs)) return Math.max(now + 1000, retryAtMs);
+    const fallback = Number.isFinite(retryAfterSeconds) ? Math.max(1, retryAfterSeconds!) : 60;
+    return now + fallback * 1000;
 };
 
 const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boolean; reason?: string; caps?: Record<string, BrokerDurationCaps> }> => {
@@ -185,9 +187,11 @@ const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boo
     }
 };
 
-const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer: RangeLayer, attemptedBoundary?: number): Promise<void> => {
+const scheduleNextEntry = async (
+    deps: EngineDeps, session: RangeSession, layer: RangeLayer, attemptedBoundary?: number, brokerNotBeforeMs?: number
+): Promise<void> => {
     const now = deps.clock.nowMs();
-    const earliest = attemptedBoundary == null ? now : Math.max(now, attemptedBoundary + 1);
+    const earliest = Math.max(now, attemptedBoundary == null ? now : attemptedBoundary + 1, brokerNotBeforeMs ?? now);
     const boundary = nextBoundaryMs(earliest, layer.boundary_seconds);
     const entry = makeEvent({
         id: makeId(),
@@ -197,19 +201,22 @@ const scheduleNextEntry = async (deps: EngineDeps, session: RangeSession, layer:
         dueMs: boundary,
         dedupeKey: buildDedupeKey(layer.id, 'entry_due', boundary),
         nowMs: now,
-        payload: { boundary_ms: boundary, grid_seconds: layer.boundary_seconds },
+        payload: {
+            boundary_ms: boundary, grid_seconds: layer.boundary_seconds,
+            ...(brokerNotBeforeMs === undefined ? {} : { broker_not_before_ms: brokerNotBeforeMs }),
+        },
     });
     await deps.store.putEvent(entry);
     // Optional prepare horizon: only when there is a meaningful gap to fill
     // (auth/quote warming). It NEVER delays an entry that is already due.
-    const leadMs = rangeWatchLeadMs(layer.boundary_seconds);
-    if (!deps.skipBrokerPreparation && boundary - now > leadMs) {
+    const prepareAt = Math.max(boundary - rangeWatchLeadMs(layer.boundary_seconds), brokerNotBeforeMs ?? now);
+    if (!deps.skipBrokerPreparation && prepareAt > now && prepareAt < boundary) {
         const prep = makeEvent({
             id: makeId(),
             sessionId: session.id,
             layerId: layer.id,
             kind: 'prepare_entry',
-            dueMs: boundary - leadMs,
+            dueMs: prepareAt,
             dedupeKey: buildDedupeKey(layer.id, 'prepare_entry', boundary),
             nowMs: now,
             payload: { boundary_ms: boundary },
@@ -745,7 +752,12 @@ const attemptPurchase = async (
     intent.status = 'submitted';
     intent.submitted_utc = toUtcIso(deps.clock.nowMs());
     intent.updated_at = intent.submitted_utc;
-    await deps.store.saveIntent(intent);
+    if (deps.store.claimSubmission) {
+        const claimed = await deps.store.claimSubmission(intent, fresh.generation);
+        if (!claimed) return measured;
+    } else {
+        await deps.store.saveIntent(intent);
+    }
     measured.submitted_ms = deps.clock.nowMs();
     let buyResult;
     try {
@@ -755,6 +767,7 @@ const attemptPurchase = async (
             intent.status = 'rejected';
             intent.error = (e as Error).message;
             await deps.store.saveIntent(intent);
+            if (isBrokerRateLimit(e)) throw e;
             await journal(deps, session.id, layer.id, 'error', { detail: { reason: 'broker_rejected', message: intent.error } });
             return measured;
         }
@@ -937,7 +950,7 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
                         layer.is_bridge = false;
                         layer.bridge_target_boundary_utc = null;
                         if ((e as { statusCode?: number })?.statusCode !== 401) {
-                            await scheduleNextEntry(deps, session, layer, retryAt === null ? undefined : retryAt - 1);
+                            await scheduleNextEntry(deps, session, layer, undefined, retryAt ?? undefined);
                         }
                         await journal(deps, session.id, layer.id, 'bridge_skipped', {
                             detail: { reason: isBrokerRateLimit(e)
@@ -1146,7 +1159,7 @@ const entryDue = async (
             });
             return { ...base, action: 'continuation_cooldown' };
         }
-        await scheduleNextEntry(deps, current, layer, retryAt - 1);
+        await scheduleNextEntry(deps, current, layer, targetBoundary, retryAt);
         await journal(deps, current.id, layer.id, 'entry_skipped_offgrid', {
             detail: { reason: 'Deriv rate-limited the connection. Entry moved to the next eligible boundary.', retry_at: toUtcIso(retryAt) },
         });
@@ -1159,7 +1172,8 @@ const entryDue = async (
     // the session continues. If no contract was opened, the settlement path
     // (or a later sweep) keeps the cadence alive.
     const fresh = await deps.store.loadSession(session.id);
-    if (fresh && !TERMINAL_SESSION_STATUSES.has(fresh.status) && fresh.status !== 'buy_outcome_unknown') {
+    if (fresh && !TERMINAL_SESSION_STATUSES.has(fresh.status) &&
+        fresh.status !== 'stop_requested' && fresh.status !== 'buy_outcome_unknown') {
         const layerFresh = (await deps.store.listLayers(session.id)).find(l => l.id === layer.id);
         if (layerFresh && layerFresh.status !== 'open_contract' && layerFresh.status !== 'bridge_pending') {
             await scheduleNextEntry(deps, fresh, layerFresh, targetBoundary);
@@ -1378,10 +1392,12 @@ const reconcileEvent = async (
             intent.status = 'aborted';
             intent.error = 'No broker position matched the lost buy response — treated as not executed.';
             await deps.store.saveIntent(intent);
-            session.status = 'waiting_boundary';
-            await deps.store.saveSession(session);
             await journal(deps, session.id, layer.id, 'buy_outcome_resolved', { detail: { matched_via: 'none' } });
-            await scheduleNextEntry(deps, session, layer);
+            if (session.status !== 'stop_requested' && !TERMINAL_SESSION_STATUSES.has(session.status)) {
+                session.status = 'waiting_boundary';
+                await deps.store.saveSession(session);
+                await scheduleNextEntry(deps, session, layer);
+            }
             return { ...base, action: 'unknown_resolved_no_match' };
         }
     }

@@ -159,25 +159,34 @@ export default {
         const now = new Date().toISOString();
         const horizon = new Date(Date.now() + 345_000).toISOString();
         const params = new URLSearchParams({
-            select: 'session_id,range_sessions!inner(account_kind)',
+            select: 'session_id,due_utc,range_sessions!inner(account_kind)',
             status: 'eq.pending',
             or: `(due_utc.lte.${now},and(kind.in.(entry_due,bridge_due),due_utc.lte.${horizon}))`,
             order: 'due_utc.asc', limit: '100',
         });
-        const res = await fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, {
-            headers: {
-                apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-                Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-            },
-        });
+        const headers = {
+            apikey: env.SUPABASE_SERVICE_ROLE_KEY,
+            Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
+        };
+        const stoppingParams = new URLSearchParams({ select: 'id', status: 'eq.stop_requested' });
+        const [res, stopping] = await Promise.all([
+            fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, { headers }),
+            fetch(`${env.SUPABASE_URL}/rest/v1/range_sessions?${stoppingParams}`, { headers }),
+        ]);
         if (!res.ok) throw new Error('Range event sweep query failed');
-        const events = await res.json() as Array<{ session_id: string; range_sessions: { account_kind: string } }>;
+        if (!stopping.ok) throw new Error('Range Stop sweep query failed');
+        const events = await res.json() as Array<{
+            session_id: string; due_utc: string; range_sessions: { account_kind: string };
+        }>;
         const sessionsToWake = events
-            .filter(event => env.PRODUCTION_TRADING_ENABLED === 'true' || event.range_sessions.account_kind === 'practice')
+            .filter(event => event.range_sessions.account_kind === 'practice' ||
+                (env.PRODUCTION_TRADING_ENABLED === 'true' && Date.parse(event.due_utc) <= Date.parse(now)))
             .map(event => event.session_id);
-        for (const sessionId of new Set(sessionsToWake)) {
+        const stoppingSessions = await stopping.json() as Array<{ id: string }>;
+        const stoppingIds = new Set(stoppingSessions.map(session => session.id));
+        for (const sessionId of new Set([...sessionsToWake, ...stoppingIds])) {
             try {
-                const response = await wakeRangeCoordinator(env, sessionId, true);
+                const response = await wakeRangeCoordinator(env, sessionId, !stoppingIds.has(sessionId));
                 if (!response.ok) console.error('Range event sweep wake rejected', response.status);
             } catch {
                 console.error('Range event sweep wake failed');

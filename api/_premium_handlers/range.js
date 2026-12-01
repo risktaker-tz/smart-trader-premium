@@ -60,6 +60,7 @@ const getConnection = async (supabase, userId, connectionId) => {
         row: connection,
         creds: {
             token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
+            connectionId: connection.id,
             loginid: connection.loginid,
             is_virtual: connection.is_virtual,
             currency: connection.currency,
@@ -69,6 +70,12 @@ const getConnection = async (supabase, userId, connectionId) => {
 
 const liveBlocked = (accountKind) =>
     accountKind === 'live' && process.env.PRODUCTION_TRADING_ENABLED !== 'true';
+
+const finalizeRequestedStop = async (supabase, sessionId) => {
+    const { data, error } = await supabase.rpc('fn_range_finalize_requested_stop', { p_session_id: sessionId });
+    if (error) throw error;
+    return data === true;
+};
 
 const resolveDeadline = (seconds, nowMs) => {
     if (!Number.isSafeInteger(seconds) || seconds <= 0) return null;
@@ -174,7 +181,7 @@ module.exports = async (req, res) => {
                 const sym = url.searchParams.get('symbol') || 'R_100';
                 const conn = await getConnection(supabase, user.id, connId);
                 if (!conn) return sendJson(res, 400, { error: 'Unknown or inactive Deriv connection' });
-                const broker = new DerivBroker(conn.creds);
+                const broker = new DerivBroker(conn.creds, supabase);
                 const catalog = await broker.getCatalog(sym);
                 return sendJson(res, 200, { ...catalog, server_time: new Date().toISOString() });
             }
@@ -259,7 +266,7 @@ module.exports = async (req, res) => {
                 return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
             }
 
-            const broker = new DerivBroker(conn.creds);
+            const broker = new DerivBroker(conn.creds, supabase);
             const deps = buildDeps(supabase, broker);
             const session = await startSession(deps, {
                 name: String(body.name || 'Range session').slice(0, 80),
@@ -288,12 +295,13 @@ module.exports = async (req, res) => {
         }
 
         if (op === 'stop') {
+            const sessionId = String(body.session_id || '');
             const { data, error } = await supabase.rpc('fn_range_user_request_stop', {
-                p_session_id: String(body.session_id || ''),
+                p_session_id: sessionId,
                 p_user_id: user.id,
             });
             if (error) throw error;
-            if (data?.stopped) req.rangeScheduler?.arm(String(body.session_id));
+            if (data?.stopped) req.rangeScheduler?.arm(sessionId);
             return sendJson(res, 200, data);
         }
 
@@ -303,7 +311,7 @@ module.exports = async (req, res) => {
             if (liveBlocked(session.account_kind)) return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
             const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
-            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor, { queue: true });
             const armed = await req.rangeScheduler?.arm(session.id);
             if (armed === false) return sendJson(res, 200, {
@@ -318,7 +326,7 @@ module.exports = async (req, res) => {
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
             const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
-            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const layer = await addLayer(deps, session.id, {
                 symbol: String(body.layer && body.layer.symbol || ''),
                 contract_type: String(body.layer && body.layer.contract_type || ''),
@@ -345,7 +353,7 @@ module.exports = async (req, res) => {
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
             const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
-            const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+            const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const scope = ['one', 'selected', 'all_eligible'].includes(body.scope) ? body.scope : 'one';
             const ids = Array.isArray(body.contract_row_ids) ? body.contract_row_ids.map(String) : [];
             const results = await sellContracts(deps, session.id, scope, ids, actor);
@@ -392,7 +400,7 @@ module.exports = async (req, res) => {
                 }
                 const conn = await getConnection(supabase, user.id, s.deriv_connection_id);
                 if (!conn) continue;
-                const deps = buildDeps(supabase, new DerivBroker(conn.creds));
+                const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
                 const r = await processDueEvents(deps, s.id);
                 processed.push({ session_id: s.id, events: r.length });
             }
@@ -446,10 +454,17 @@ const canWarmEvent = (session, event) => isWarmableEvent(event) &&
 module.exports.nextRangeEvent = async sessionId => {
     const supabase = serviceClient();
     const event = await nextRangeEvent(supabase, sessionId);
-    if (!event) return null;
+    if (!event) {
+        await finalizeRequestedStop(supabase, sessionId);
+        return null;
+    }
     if (!isWarmableEvent(event)) return event.due_utc;
     const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
-    if (canWarmEvent(session, event)) return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
+    if (canWarmEvent(session, event)) {
+        const dueMs = Date.parse(event.due_utc);
+        const notBefore = Number(event.payload?.broker_not_before_ms) || 0;
+        return new Date(Math.min(dueMs, Math.max(dueMs - LEAD_MS, notBefore))).toISOString();
+    }
     return event.due_utc;
 };
 
@@ -461,7 +476,7 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
     const connection = await getConnection(supabase, session.user_id, session.deriv_connection_id);
     if (!connection || connection.row.loginid !== session.loginid ||
         connection.row.is_virtual !== (session.account_kind === 'practice')) return false;
-    const broker = new DerivBroker(connection.creds);
+    const broker = new DerivBroker(connection.creds, supabase);
     const deps = buildDeps(supabase, broker);
     await broker.run(async () => {
         if (signal && ['waiting_boundary', 'open'].includes(session.status)) {

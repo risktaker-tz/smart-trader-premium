@@ -9,6 +9,15 @@
 const DERIV_REST_BASE_URL = process.env.DERIV_REST_BASE_URL || 'https://api.derivws.com';
 const DERIV_APP_ID = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
 
+const DEFAULT_RETRY_SECONDS = 60;
+
+const brokerThrottle = seconds => ({
+    brokerRateLimited: true,
+    retryAfterSeconds: seconds,
+    retryAtMs: Date.now() + Math.max(1, seconds ?? DEFAULT_RETRY_SECONDS) * 1000,
+    statusCode: 429,
+});
+
 const retryAfterSeconds = response => {
     const value = response.headers.get('retry-after')?.trim();
     if (!value) return null;
@@ -64,10 +73,11 @@ const openDerivSocket = async websocketUrl => {
         clearTimeout(timeout);
     }
     if (response.status !== 101 || !response.webSocket) {
+        const throttled = response.status === 429;
+        const retrySeconds = throttled ? retryAfterSeconds(response) : null;
         let retryMessage = '';
-        if (response.status === 429) {
+        if (throttled) {
             const ray = response.headers.get('cf-ray')?.trim();
-            const retrySeconds = retryAfterSeconds(response);
             // Only allowlisted header formats are logged. The URL contains a single-use credential.
             console.warn('Deriv WebSocket upgrade rate limited', {
                 retryAfterSeconds: retrySeconds,
@@ -78,7 +88,7 @@ const openDerivSocket = async websocketUrl => {
         await response.body?.cancel().catch(() => {});
         throw Object.assign(
             new Error(`Deriv WebSocket handshake rejected (HTTP ${response.status})${retryMessage}`),
-            { statusCode: response.status === 429 ? 429 : 502, brokerRateLimited: response.status === 429, brokerStage: 'deriv_websocket', retryAfterSeconds: retryAfterSeconds(response) },
+            { statusCode: 502, brokerStage: 'deriv_websocket', ...(throttled ? brokerThrottle(retrySeconds) : {}) },
         );
     }
     response.webSocket.accept();
@@ -103,10 +113,8 @@ const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
         const error = new Error(upstreamError?.message || 'Deriv WebSocket authorization failed.');
         error.code = upstreamError?.code || 'WebSocketOtpFailed';
         error.brokerStage = 'deriv_otp';
-        error.brokerRateLimited = response.status === 429;
-        error.retryAfterSeconds = retryAfterSeconds(response);
-        error.statusCode = response.status === 401 || response.status === 403 ? 401
-            : response.status === 429 ? 429 : 502;
+        error.statusCode = response.status === 401 || response.status === 403 ? 401 : 502;
+        if (response.status === 429) Object.assign(error, brokerThrottle(retryAfterSeconds(response)));
         throw error;
     }
     const websocketUrl = String(payload?.data?.url || payload?.url || '').trim();
@@ -153,6 +161,10 @@ const sendDeriv = (socket, payload, timeoutMs = 12000) =>
             if (response.error) {
                 const error = new Error(response.error.message || 'Deriv request failed');
                 error.derivCode = response.error.code;
+                if (/^(RateLimit(?:Exceeded)?|TooManyRequests)$/i.test(error.derivCode || '')) {
+                    const seconds = Number(response.error.details?.retry_after);
+                    Object.assign(error, brokerThrottle(Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : null));
+                }
                 reject(error);
                 return;
             }
