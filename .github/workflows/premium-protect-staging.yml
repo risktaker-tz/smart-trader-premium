@@ -1,0 +1,141 @@
+name: Protect Premium staging browser access
+on:
+  push:
+    branches: [codex/premium-cloudflare-token-check]
+    paths: [.github/workflows/premium-protect-staging.yml]
+permissions: {}
+jobs:
+  protect:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Protect only the Premium staging hostname for owner Demo testing'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Protect and verify the staging hostname
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_VAR: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ACCOUNT_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys, time
+          from urllib.error import HTTPError, URLError
+          from urllib.parse import urlencode, urlsplit
+          from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+
+          token = os.environ.get('TOKEN', '')
+          account = next((value for key in ('ACCOUNT_VAR','ACCOUNT_SECRET')
+                          if re.fullmatch(r'[0-9a-fA-F]{32}', value := os.environ.get(key, '').strip())), '')
+          if not token or not account:
+              sys.exit('Cloudflare credentials unavailable')
+          base = 'https://api.cloudflare.com/client/v4/accounts/' + account
+          worker = 'smart-traders-premium-staging'
+          worker_path = '/workers/scripts/' + worker
+          owner = 'zachariafx@gmail.com'
+          app_name = 'Smart Traders Premium staging'
+          owner_rule = [{'email': {'email': owner}}]
+
+          def api(path, body=None):
+              headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+              payload = json.dumps(body).encode() if body is not None else None
+              req = Request(base + path, headers=headers, data=payload)
+              try:
+                  with urlopen(req, timeout=18) as response:
+                      data = json.load(response)
+              except HTTPError as exc:
+                  data = json.load(exc)
+                  codes = [item.get('code') for item in data.get('errors', []) if isinstance(item, dict)]
+                  raise RuntimeError(f"Cloudflare API rejected {req.method} {path.split('?')[0]}: HTTP {exc.code}; codes={codes}") from None
+              if data.get('success') is not True:
+                  raise RuntimeError(f"Cloudflare did not confirm {req.method} {path.split('?')[0]}")
+              return data.get('result')
+
+          org = api('/access/organizations')
+          auth_host = org.get('auth_domain', '')
+          if '://' in auth_host:
+              auth_host = urlsplit(auth_host).hostname or ''
+          if not auth_host.endswith('.cloudflareaccess.com'):
+              sys.exit('Unable to verify the Zero Trust organization authentication hostname')
+          subdomain = api('/workers/subdomain').get('subdomain')
+          if subdomain != 'zachariafx':
+              sys.exit('Workers subdomain did not match the documented Smart Traders account')
+          host = f'{worker}.{subdomain}.workers.dev'
+          settings = api(worker_path + '/settings')
+          if not isinstance(settings, dict):
+              sys.exit('Unable to verify the staging Worker')
+          binding_names = {item.get('name') for item in settings.get('bindings', [])}
+          for name in ('SUPABASE_URL','SUPABASE_ANON_KEY','SUPABASE_SERVICE_ROLE_KEY','PREMIUM_ENCRYPTION_KEY','RANGE_COORDINATOR'):
+              print(f'Staging runtime binding {name}: {"present" if name in binding_names else "absent"}', flush=True)
+          state = api(worker_path + '/subdomain')
+
+          providers = api('/access/identity_providers')
+          otp = next((item for item in providers if item.get('type') == 'onetimepin'), None)
+          if otp is None:
+              otp = api('/access/identity_providers', {'name':'One-time PIN login','type':'onetimepin','config':{}})
+          otp_id = otp.get('id')
+          if not re.fullmatch(r'[a-fA-F0-9-]{32,36}', otp_id or ''):
+              sys.exit('Unable to confirm the one-time PIN identity provider')
+
+          apps = api('/access/apps?' + urlencode({'domain': host, 'per_page': 25}))
+          matches = [app for app in apps if app.get('domain') == host]
+          if len(matches) > 1 or (matches and matches[0].get('name') != app_name):
+              sys.exit('The exact staging hostname has an unexpected existing Access application')
+          if matches:
+              app = matches[0]
+          else:
+              app = api('/access/apps', {
+                  'name': app_name, 'type': 'self_hosted', 'domain': host,
+                  'session_duration': '1h', 'app_launcher_visible': False,
+                  'allowed_idps': [otp_id],
+                  'policies': [{'name': 'Premium staging owner', 'decision': 'allow', 'include': owner_rule}],
+              })
+          app_id = app.get('id')
+          if not re.fullmatch(r'[a-fA-F0-9-]{32,36}', app_id or ''):
+              sys.exit('Unable to confirm the private Access application')
+          app_path = '/access/apps/' + app_id
+          saved = api(app_path)
+          policies = api(app_path + '/policies')
+          if (saved.get('domain') != host or saved.get('allowed_idps') != [otp_id] or len(policies) != 1
+              or policies[0].get('decision') != 'allow' or policies[0].get('include') != owner_rule
+              or policies[0].get('exclude') or policies[0].get('require')):
+              sys.exit('The saved Access policy does not match the exact owner-only configuration')
+          print('Verified exact hostname, one-time PIN login, and sole owner email allow rule.', flush=True)
+
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+
+          def probe():
+              try:
+                  with build_opener(NoRedirect()).open(f'https://{host}/premium/healthz', timeout=8) as response:
+                      return response.status, False
+              except HTTPError as response:
+                  destination = urlsplit(response.headers.get('Location', ''))
+                  return response.code, response.code in (301,302,303,307,308) and destination.hostname == auth_host
+              except (URLError, TimeoutError):
+                  return 0, False
+
+          changed = False
+          verified = False
+          try:
+              time.sleep(8)
+              if state.get('enabled') is not True:
+                  changed = True
+                  state_after = api(worker_path + '/subdomain', {'enabled': True, 'previews_enabled': False})
+                  if state_after.get('enabled') is not True:
+                      sys.exit('Cloudflare did not confirm the staging hostname was enabled')
+              for _ in range(4):
+                  status, verified = probe()
+                  print(f'Unauthenticated staging health request: HTTP {status}; Access redirect verified={verified}', flush=True)
+                  if verified or status in (200, 201, 204):
+                      break
+                  time.sleep(4)
+              if not verified:
+                  sys.exit('The anonymous edge request did not prove staging Access protection')
+              print(f'Verified protected staging URL: https://{host}/premium', flush=True)
+          finally:
+              if changed and not verified:
+                  restored = api(worker_path + '/subdomain', {'enabled': False, 'previews_enabled': bool(state.get('previews_enabled'))})
+                  if restored.get('enabled') is not False:
+                      raise RuntimeError('Unable to verify restoration of the disabled staging hostname')
+                  print('Restored the disabled staging hostname after the protection check failed.', flush=True)
+          PY
