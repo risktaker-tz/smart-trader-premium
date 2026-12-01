@@ -1,0 +1,62 @@
+name: Enable Premium staging Cloudflare Access
+on:
+  push:
+    branches: [codex/premium-cloudflare-token-check]
+    paths: [.github/workflows/premium-enable-cloudflare-access.yml]
+permissions: {}
+jobs:
+  enable:
+    if: github.run_attempt == 1 && github.event.head_commit.message == 'Enable the authorized Premium staging Access organization'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Enable and verify Cloudflare Access
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_VAR: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          ACCOUNT_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, sys
+          from urllib.error import HTTPError
+          from urllib.request import Request, urlopen
+
+          token = os.environ.get('TOKEN', '')
+          account = next((value for key in ('ACCOUNT_VAR', 'ACCOUNT_SECRET')
+                          if re.fullmatch(r'[0-9a-fA-F]{32}', value := os.environ.get(key, '').strip())), '')
+          if not token or not account:
+              sys.exit('Cloudflare token or account ID is unavailable')
+          base = 'https://api.cloudflare.com/client/v4/accounts/' + account
+
+          def request(path, body=None):
+              redactions = (token, account)
+              payload = json.dumps(body).encode() if body is not None else None
+              headers = {'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json'}
+              try:
+                  with urlopen(Request(base + path, data=payload, headers=headers), timeout=20) as response:
+                      status, data = response.status, json.load(response)
+              except HTTPError as error:
+                  status, data = error.code, json.load(error)
+              messages = [str(e.get('message', '')) for e in data.get('errors', []) if isinstance(e, dict)]
+              for message in messages:
+                  for secret in redactions:
+                      message = message.replace(secret, '[redacted]')
+                  print(' '.join(message.split())[:180], flush=True)
+              print(f"{'POST' if body is not None else 'GET'} {path}: HTTP {status}; success={data.get('success') is True}", flush=True)
+              return data, messages
+
+          organization, errors = request('/access/organizations')
+          if organization.get('success') is not True:
+              if not any('access.api.error.not_enabled' in message for message in errors):
+                  sys.exit('Organization lookup did not confirm that onboarding is needed')
+              created, _ = request('/access/organizations', {'name': 'Smart Traders Premium', 'deny_unmatched_requests': False})
+              if created.get('success') is not True:
+                  sys.exit('Cloudflare did not accept Zero Trust organization setup')
+          organization, _ = request('/access/organizations')
+          if organization.get('success') is not True:
+              sys.exit('Unable to verify the Zero Trust organization')
+          apps, _ = request('/access/apps?per_page=1')
+          if apps.get('success') is not True:
+              sys.exit('Zero Trust organization exists, but the Access applications API is unavailable')
+          print('Verified: Cloudflare Access organization and applications API are available.', flush=True)
+          PY
