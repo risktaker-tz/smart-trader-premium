@@ -14,8 +14,11 @@
  * flagged `is_bridge` so audits and limits can distinguish it.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.isBelowGridMinimum = exports.BRIDGE_MIN_FREE_SECONDS = exports.planBridge = void 0;
+exports.isBelowGridMinimum = exports.BRIDGE_MIN_FREE_SECONDS = exports.planBridge = exports.supportsDuration = void 0;
+const types_1 = require("./types");
 const clock_1 = require("./clock");
+const supportsDuration = (caps, value) => !!caps && (caps.ranges ?? [caps]).some(range => value >= range.min && value <= range.max);
+exports.supportsDuration = supportsDuration;
 const SKIP = (reason) => ({
     feasible: false,
     reason,
@@ -40,6 +43,27 @@ const planBridge = (input) => {
     if (supportedUnits.length === 0) {
         return SKIP('Contract family reports no supported duration units.');
     }
+    if (input.preferImmediate) {
+        const candidates = [...supportedUnits]
+            .sort((left, right) => types_1.UNIT_MS[left] - types_1.UNIT_MS[right]);
+        for (const unit of candidates) {
+            const duration = Math.round((remainingMs - executionLatencyMs) / types_1.UNIT_MS[unit]);
+            if (!(0, exports.supportsDuration)(caps[unit], duration))
+                continue;
+            const drift = Math.abs(duration * types_1.UNIT_MS[unit] + executionLatencyMs - remainingMs);
+            if (drift <= alignmentToleranceMs) {
+                return {
+                    feasible: true, reason: 'Broker duration fits the target boundary within alignment tolerance.',
+                    waitMs: 0, durationUnits: duration, durationUnit: unit,
+                    targetBoundaryMs: boundaryMs, isBridge: true, exactMultiple: remainingMs % types_1.UNIT_MS[unit] === 0,
+                };
+            }
+        }
+        const legal = candidates.map(unit => (0, exports.planBridge)({ ...input, preferImmediate: false, supportedUnits: [unit] }))
+            .filter(plan => plan.feasible)
+            .sort((left, right) => left.waitMs - right.waitMs);
+        return legal[0] ?? SKIP('No supported duration can align with the requested boundary.');
+    }
     // Prefer the largest unit that can encode the remainder exactly, with the
     // wait absorbing sub-unit leftover seconds (owner-approved policy).
     for (const unit of supportedUnits) {
@@ -56,9 +80,7 @@ const planBridge = (input) => {
             return SKIP(`Remaining ${(remainingMs / 1000).toFixed(1)}s is below one whole ${unit} unit and no supported ` +
                 'finer duration can bridge it — skip bridge, wait for the next full grid boundary.');
         }
-        const belowMin = decomposition.wholeUnits < capsForUnit.min;
-        const aboveMax = decomposition.wholeUnits > capsForUnit.max;
-        if (belowMin || aboveMax)
+        if (!(0, exports.supportsDuration)(capsForUnit, decomposition.wholeUnits))
             continue;
         const exactMultiple = decomposition.remainderMs === 0;
         const waitMs = exactMultiple ? 0 : decomposition.remainderMs;

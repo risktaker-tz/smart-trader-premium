@@ -7,7 +7,7 @@
  * fail-closed: any unknown input blocks the purchase.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.nextRecoveryStake = exports.evaluateRisk = void 0;
+exports.advanceManagedStake = exports.nextManagedStake = exports.nextRecoveryStake = exports.evaluateRisk = void 0;
 const clock_1 = require("./clock");
 /**
  * Aggregate exposure = stakes of already-open contracts + the planned stake.
@@ -92,3 +92,93 @@ const nextRecoveryStake = (session, currentLayerStake, lossRounds) => {
     return stake;
 };
 exports.nextRecoveryStake = nextRecoveryStake;
+const nextManagedStake = (strategy, level, stake, profit, won) => {
+    const management = strategy.money_management;
+    if (!management || level > strategy.max_recovery_rounds)
+        return null;
+    let next;
+    switch (management.system) {
+        case 'martingale':
+            if (won)
+                return null;
+            next = strategy.base_stake * management.parameter ** level;
+            break;
+        case 'add':
+            if (won)
+                return null;
+            next = strategy.base_stake + management.parameter * level;
+            break;
+        case 'compound_win':
+            if (!won)
+                return null;
+            next = stake + Math.max(0, profit);
+            break;
+        case 'compound_loss':
+            if (won)
+                return null;
+            next = stake + Math.max(0, -profit);
+            break;
+        default:
+            return null;
+    }
+    const rounded = (0, clock_1.round2)(next);
+    return rounded <= Math.min(strategy.max_stake, strategy.max_layer_stake) ? rounded : null;
+};
+exports.nextManagedStake = nextManagedStake;
+const advanceManagedStake = (session, previous, contractId, won, profit) => {
+    const strategy = session.strategy;
+    const method = strategy.money_management;
+    const activation = method.activation;
+    const recovering = session.cumulative_pl < 0 && (!won || previous?.recovering === true);
+    const progress = {
+        contract_id: contractId,
+        next_stake: null,
+        wins: won ? (previous?.wins ?? 0) + 1 : 0,
+        losses: won ? 0 : (previous?.losses ?? 0) + 1,
+        recovery_wins: recovering && won ? (previous?.recovery_wins ?? 0) + 1 : 0,
+        recovering,
+        win_profit: won ? (0, clock_1.round2)((previous?.win_profit ?? 0) + Math.max(0, profit)) : 0,
+        loss_amount: won ? 0 : (0, clock_1.round2)((previous?.loss_amount ?? 0) + Math.max(0, -profit)),
+        active_steps: 0,
+    };
+    const values = {
+        loss: progress.losses,
+        win: progress.wins,
+        recovery_win: progress.recovery_wins,
+        drawdown: -session.cumulative_pl,
+        total_trades: session.win_count + session.loss_count,
+        profit_target: session.cumulative_pl,
+    };
+    if (values[activation.trigger] < activation.threshold)
+        return progress;
+    const step = (previous?.active_steps ?? 0) + 1;
+    if (step > strategy.max_recovery_rounds)
+        return progress;
+    let stake = null;
+    switch (method.system) {
+        case 'martingale':
+            stake = strategy.base_stake * method.parameter ** step;
+            break;
+        case 'add':
+            stake = strategy.base_stake + method.parameter * step;
+            break;
+        case 'compound_win':
+            stake = strategy.base_stake + (progress.win_profit ?? 0);
+            break;
+        case 'compound_loss':
+            stake = strategy.base_stake + (progress.loss_amount ?? 0);
+            break;
+        case 'percentage':
+            progress.active_steps = step;
+            return progress;
+        default:
+            return progress;
+    }
+    stake = (0, clock_1.round2)(stake);
+    if (stake > Math.min(strategy.max_stake, strategy.max_layer_stake))
+        return progress;
+    progress.active_steps = step;
+    progress.next_stake = stake;
+    return progress;
+};
+exports.advanceManagedStake = advanceManagedStake;

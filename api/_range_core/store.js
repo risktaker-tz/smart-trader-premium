@@ -14,10 +14,12 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.makeId = void 0;
 /** Monotonic id helper — deterministic-friendly (injectable in tests). */
-const makeId = (prefix) => {
+const makeId = () => {
+    // Guarded like api/_range_core/store.js: runtimes without WebCrypto
+    // (older jsdom test envs) fall back instead of crashing the session.
     const g = globalThis;
-    if (g.crypto?.randomUUID)
-        return `${prefix}_${g.crypto.randomUUID()}`;
-    return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    if (typeof g.crypto?.randomUUID === 'function')
+        return g.crypto.randomUUID();
+    return `rng_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
 };
 exports.makeId = makeId;

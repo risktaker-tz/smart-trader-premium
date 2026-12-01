@@ -448,17 +448,34 @@ export const forceSyncLayer = async (
     const earliest = Math.max(now, options.notBeforeMs ?? now);
     const boundary = nextBoundaryMs(earliest + (options.strictlyFuture ? 1 : 0), layer.boundary_seconds);
     if (options.queue) {
+        // The queued bridge owns this boundary even though the coordinator
+        // computes the plan at wake time: fence the layer and cancel this
+        // leg's pending entry/prepare cycle exactly as the direct path does,
+        // so the scheduled entry cannot race the queued bridge at the same
+        // boundary and a repeated Force Sync click is rejected as
+        // ALREADY_BRIDGE instead of double-queuing. The target is the next
+        // STRICTLY FUTURE boundary — an FS issued exactly at a boundary must
+        // bridge to the following one, never plan a zero-remaining bridge
+        // that would silently skip. The bridgeDue handler restores
+        // waiting_boundary on every outcome (planned, waited, skipped or
+        // settled).
+        const bridgeBoundary = nextBoundaryMs(earliest + 1, layer.boundary_seconds);
+        layer.is_bridge = true;
+        layer.bridge_target_boundary_utc = toUtcIso(bridgeBoundary);
+        layer.status = 'bridge_pending';
+        await deps.store.saveLayer(layer);
+        await deps.store.cancelEvents({ session_id: sessionId, layer_id: layerId, kinds: ['entry_due', 'prepare_entry'] });
         await deps.store.putEvent(makeEvent({
             id: makeId(),
             sessionId,
             layerId,
             kind: 'bridge_due',
             dueMs: earliest,
-            dedupeKey: buildDedupeKey(layer.id, 'bridge_due', boundary),
+            dedupeKey: buildDedupeKey(layer.id, 'bridge_due', bridgeBoundary),
             nowMs: now,
-            payload: { boundary_ms: boundary, prefer_immediate: true },
+            payload: { boundary_ms: bridgeBoundary, prefer_immediate: true },
         }));
-        await deps.store.putCommandAudit(sessionId, actor, 'force_sync', { boundary_ms: boundary });
+        await deps.store.putCommandAudit(sessionId, actor, 'force_sync', { boundary_ms: bridgeBoundary });
         return { queued: true, planned: false, reason: 'Cloud coordinator is checking the bridge contract now.', waitMs: 0, durationUnits: 0, unit: '' };
     }
     const families = await deps.broker.getContractsFor(layer.config.symbol, layer.config.currency);

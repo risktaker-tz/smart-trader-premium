@@ -11,7 +11,7 @@
  * duplicate command can never create a second purchase for one boundary.
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.PREPARE_HORIZON_MS = exports.makeEvent = exports.buildDedupeKey = exports.EventHeap = void 0;
+exports.rangeWatchLeadMs = exports.PREPARE_HORIZON_MS = exports.makeEvent = exports.buildDedupeKey = exports.EventHeap = void 0;
 const clock_1 = require("./clock");
 /** Pure min-heap over (due_utc, id). The engine persists the queue in the DB. */
 class EventHeap {
@@ -100,3 +100,6 @@ const makeEvent = (args) => ({
 exports.makeEvent = makeEvent;
 /** The prepare horizon: at most ~3 minutes before an entry/expiry — OPTIONAL. */
 exports.PREPARE_HORIZON_MS = 3 * 60 * 1000;
+/** Use a shorter lead time for short entry grids or contract durations. */
+const rangeWatchLeadMs = (intervalSeconds) => Math.min(exports.PREPARE_HORIZON_MS, Math.max(60000, Math.floor(intervalSeconds / 300) * 60000));
+exports.rangeWatchLeadMs = rangeWatchLeadMs;

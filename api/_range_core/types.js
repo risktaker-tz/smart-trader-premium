@@ -8,7 +8,7 @@
  * migration (MASTER BRIEF §12, §18).
  */
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.UNIT_MS = exports.GRID_PRESETS_SECONDS = exports.TERMINAL_SESSION_STATUSES = void 0;
+exports.RANGE_ACTIVATION_OPTIONS = exports.UNIT_MS = exports.GRID_PRESETS_SECONDS = exports.RANGE_DEFAULT_SECONDS = exports.RANGE_MIN_SECONDS = exports.TERMINAL_SESSION_STATUSES = void 0;
 /** Terminal statuses — no further automated purchases may be scheduled. */
 exports.TERMINAL_SESSION_STATUSES = new Set([
     'stopped',
@@ -17,9 +17,12 @@ exports.TERMINAL_SESSION_STATUSES = new Set([
     'error_requires_review',
     'manually_sold',
 ]);
+exports.RANGE_MIN_SECONDS = 5 * 60;
+exports.RANGE_DEFAULT_SECONDS = 15 * 60;
 /** Grid presets — timeframe grid (entry schedule), not necessarily contract duration. */
 exports.GRID_PRESETS_SECONDS = [
-    15 * 60, // 15M
+    exports.RANGE_MIN_SECONDS,
+    exports.RANGE_DEFAULT_SECONDS,
     30 * 60, // 30M
     45 * 60, // 45M
     60 * 60, // 1H
@@ -53,3 +56,11 @@ exports.UNIT_MS = {
     h: 60 * 60 * 1000,
     d: 24 * 60 * 60 * 1000,
 };
+exports.RANGE_ACTIVATION_OPTIONS = [
+    { value: 'loss', label: 'After Loss(es)' },
+    { value: 'win', label: 'After Win(s)' },
+    { value: 'recovery_win', label: 'After Recovery Win(s)' },
+    { value: 'drawdown', label: 'After Drawdown' },
+    { value: 'total_trades', label: 'After N Trades' },
+    { value: 'profit_target', label: 'After Profit Target' },
+];
