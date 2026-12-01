@@ -44,6 +44,7 @@ export interface RangeStore {
     /* durable events */
     listPendingEvents(sessionId?: string | null): Promise<RangeEvent[]>;
     putEvent(event: RangeEvent): Promise<void>;
+    claimEvent?(event: RangeEvent): Promise<boolean>;
     markEvent(eventId: string, status: RangeEventStatus, attemptDelta?: number): Promise<void>;
     cancelEvents(filter: CancelEventFilter): Promise<number>;
 

@@ -226,7 +226,7 @@ const RangeTraderPage = () => {
 
     /* card 2 — grid + duration */
     const [selectedGridSeconds, setGridSeconds] = useState(RANGE_DEFAULT_SECONDS);
-    const minimumSeconds = isPractice ? RANGE_MIN_SECONDS : RANGE_DEFAULT_SECONDS;
+    const minimumSeconds = RANGE_MIN_SECONDS;
     const gridSeconds = Math.max(selectedGridSeconds, minimumSeconds);
     const [durationValue, setDurationValue] = useState(RANGE_DEFAULT_SECONDS / 60);
     const [durationUnit, setDurationUnit] = useState<DurationUnit>('m');
@@ -805,7 +805,7 @@ const RangeTraderPage = () => {
                 {chosenFamily && !durationAllowed ? (
                     <div className='range-message range-message--error'>
                         {durationSupported
-                            ? localize('Choose a duration of at least {{minutes}} minutes for scheduled trading.', { minutes: minimumSeconds / 60 })
+                            ? localize('Choose a duration of at least {{minutes}} minutes for offline scheduled trading.', { minutes: minimumSeconds / 60 })
                             : localize('Choose a duration supported by Deriv for this contract.')}
                     </div>
                 ) : null}

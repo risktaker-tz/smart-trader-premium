@@ -26,7 +26,6 @@ import {
     ContractStatus,
     GRID_PRESETS_SECONDS,
     RANGE_MIN_SECONDS,
-    RANGE_DEFAULT_SECONDS,
 } from './types';
 import {
     boundaryId,
@@ -310,14 +309,9 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
     if (cmd.layers.length > cmd.strategy.max_layers)
         throw new EngineError(`At most ${cmd.strategy.max_layers} layers may start together.`, 'TOO_MANY_LAYERS');
 
-    const minimum = cmd.account_kind === 'practice' ? RANGE_MIN_SECONDS : RANGE_DEFAULT_SECONDS;
-    if (cmd.strategy.grid_seconds < minimum) {
-        throw new EngineError('The five-minute grid is available on Demo accounts.', 'BAD_GRID');
-    }
     const durationSeconds = cmd.strategy.duration_value * UNIT_MS[cmd.strategy.duration_unit] / 1000;
-    if (!Number.isFinite(durationSeconds) ||
-        (durationSeconds < minimum && !cmd.strategy.allow_sub_15m_supervised)) {
-        throw new EngineError(`Scheduled contracts require at least ${minimum / 60} minutes.`, 'SUB_GRID_MIN');
+    if (!Number.isFinite(durationSeconds) || durationSeconds < RANGE_MIN_SECONDS) {
+        throw new EngineError(`Offline scheduled contracts require at least ${RANGE_MIN_SECONDS / 60} minutes.`, 'SUB_GRID_MIN');
     }
 
     const nowIso = toUtcIso(now);
@@ -426,7 +420,7 @@ export const forceSyncLayer = async (
     sessionId: string,
     layerId: string,
     actor: string,
-    options: { queue?: boolean; strictlyFuture?: boolean } = {}
+    options: { queue?: boolean; strictlyFuture?: boolean; notBeforeMs?: number } = {}
 ): Promise<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }> => {
     const session = await deps.store.loadSession(sessionId);
     if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
@@ -451,14 +445,15 @@ export const forceSyncLayer = async (
     }
 
     const now = deps.clock.nowMs();
-    const boundary = nextBoundaryMs(now + (options.strictlyFuture ? 1 : 0), layer.boundary_seconds);
+    const earliest = Math.max(now, options.notBeforeMs ?? now);
+    const boundary = nextBoundaryMs(earliest + (options.strictlyFuture ? 1 : 0), layer.boundary_seconds);
     if (options.queue) {
         await deps.store.putEvent(makeEvent({
             id: makeId(),
             sessionId,
             layerId,
             kind: 'bridge_due',
-            dueMs: now,
+            dueMs: earliest,
             dedupeKey: buildDedupeKey(layer.id, 'bridge_due', boundary),
             nowMs: now,
             payload: { boundary_ms: boundary, prefer_immediate: true },
@@ -568,8 +563,9 @@ const attemptPurchase = async (
     const percentage = management?.system === 'percentage' &&
         (!management.activation || (layer.config.money_management?.active_steps ?? 0) > 0)
         ? management.parameter : null;
-    const entitlement = await deps.store.getEntitlement(session.user_id);
-    const balanceSnapshot = await deps.store.getAccount(session.loginid);
+    const [entitlement, balanceSnapshot] = await Promise.all([
+        deps.store.getEntitlement(session.user_id), deps.store.getAccount(session.loginid),
+    ]);
     const stake = percentage !== null && balanceSnapshot
         ? Math.floor(balanceSnapshot.balance * percentage) / 100
         : layer.config.money_management?.next_stake ?? fresh.strategy.base_stake;
@@ -736,6 +732,9 @@ const attemptPurchase = async (
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { broker_expiry_ms: proposal.expiryMs, target_ms: expiryTarget },
         });
+        if (!opts.isBridge && !opts.previousContract && proposal.expiryMs > expiryTarget) {
+            return { ...measured, entry_late_ms: proposal.expiryMs - expiryTarget };
+        }
         return measured;
     }
 
@@ -922,7 +921,11 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
         .sort((a, b) => Date.parse(a.due_utc) - Date.parse(b.due_utc));
 
     for (const event of due) {
-        await deps.store.markEvent(event.id, 'running', 1);
+        if (deps.store.claimEvent) {
+            if (!await deps.store.claimEvent(event)) continue;
+        } else {
+            await deps.store.markEvent(event.id, 'running', 1);
+        }
         try {
             const r = await handleEvent(deps, event);
             results.push(r);
@@ -1064,7 +1067,10 @@ const entryDue = async (
     session: RangeSession,
     base: Omit<ProcessedEventResult, 'action'>
 ): Promise<ProcessedEventResult> => {
-    const layer = (await deps.store.listLayers(session.id)).find(l => l.id === event.layer_id);
+    const [layers, openContracts] = await Promise.all([
+        deps.store.listLayers(session.id), deps.store.listOpenContracts(session.id),
+    ]);
+    const layer = layers.find(item => item.id === event.layer_id);
     if (!layer) return { ...base, action: 'layer_missing' };
     if (layer.suppress_auto_replace || layer.status === 'manually_sold' || layer.status === 'stopped') {
         return { ...base, action: 'suppressed_no_auto_replace' };
@@ -1074,7 +1080,7 @@ const entryDue = async (
 
     // Never purchase a dependent trade while a previous contract on this leg
     // is open or unconfirmed — reconcile first.
-    const openForLayer = (await deps.store.listOpenContracts(session.id)).filter(c => c.layer_id === layer.id);
+    const openForLayer = openContracts.filter(contract => contract.layer_id === layer.id);
     if (openForLayer.length > 0) {
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { reason: 'previous contract not settled at entry boundary — reconcile first, no chase' },
@@ -1121,7 +1127,7 @@ const entryDue = async (
         return queueRecoveryBridge(deps, session, layer, base, 'settlement', now - previousExpiryMs);
     }
     if (!payload.previous_contract && now - targetBoundary > deps.onBoundaryToleranceMs) {
-        // Boundary passed beyond tolerance: do NOT buy late — schedule next.
+        // A late full-duration entry can only recover through a fresh Force Sync plan.
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },
         });
@@ -1158,14 +1164,25 @@ const entryDue = async (
             });
             return { ...base, action: 'continuation_cooldown' };
         }
-        await scheduleNextEntry(deps, current, layer, targetBoundary, retryAt);
+        const retryCanBridge = retryAt < nextBoundaryMs(deps.clock.nowMs() + 1, layer.boundary_seconds);
         await journal(deps, current.id, layer.id, 'entry_skipped_offgrid', {
-            detail: { reason: 'Deriv rate-limited the connection. Entry moved to the next eligible boundary.', retry_at: toUtcIso(retryAt) },
+            detail: {
+                reason: retryCanBridge ? 'Deriv rate-limited the entry. Force Sync will retry after the broker cooldown.'
+                    : 'Deriv rate-limited the connection. Entry moved to the next eligible boundary.',
+                retry_at: toUtcIso(retryAt),
+            },
         });
+        if (retryCanBridge) {
+            return queueRecoveryBridge(deps, current, layer, base, 'missed_entry', deps.clock.nowMs() - targetBoundary, retryAt);
+        }
+        await scheduleNextEntry(deps, current, layer, targetBoundary, retryAt);
         return { ...base, action: 'broker_rate_limited_next_boundary' };
     }
     if (measured?.continuation_late_ms !== undefined) {
         return queueRecoveryBridge(deps, session, layer, base, 'settlement', measured.continuation_late_ms);
+    }
+    if (measured?.entry_late_ms !== undefined) {
+        return queueRecoveryBridge(deps, session, layer, base, 'missed_entry', measured.entry_late_ms);
     }
     // After a purchase (or skip), schedule the next eligible boundary only if
     // the session continues. If no contract was opened, the settlement path
@@ -1187,7 +1204,8 @@ const queueRecoveryBridge = async (
     layer: RangeLayer,
     base: Omit<ProcessedEventResult, 'action'>,
     trigger: 'settlement' | 'missed_entry',
-    delayMs: number
+    delayMs: number,
+    notBeforeMs?: number
 ): Promise<ProcessedEventResult> => {
     const continuation = trigger === 'settlement';
     const action = continuation ? 'continuation_bridge' : 'missed_entry_bridge';
@@ -1197,7 +1215,7 @@ const queueRecoveryBridge = async (
         return { ...base, action: `${action}_blocked` };
     }
     try {
-        await forceSyncLayer(deps, session.id, layer.id, `engine:${trigger}`, { queue: true, strictlyFuture: true });
+        await forceSyncLayer(deps, session.id, layer.id, `engine:${trigger}`, { queue: true, strictlyFuture: true, notBeforeMs });
     } catch (error) {
         if (error instanceof EngineError && ['TERMINAL', 'LAYER_INACTIVE', 'ALREADY_BRIDGE', 'CONTRACT_OPEN'].includes(error.code)) {
             return { ...base, action: `${action}_blocked` };

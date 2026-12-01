@@ -70,13 +70,22 @@ class SupabaseRangeStore {
         }
     }
 
+    async claimEvent(event) {
+        const { data, error } = await this.supabase.from('range_events')
+            .update({ status: 'running', attempt: event.attempt + 1, updated_at: nowIso() })
+            .eq('id', event.id).eq('status', 'pending').eq('attempt', event.attempt).select('id');
+        if (error) throw error;
+        return data.length === 1;
+    }
+
     async markEvent(id, status, attemptDelta = 0) {
-        const { data } = await this.supabase.from('range_events').select('attempt').eq('id', id).maybeSingle();
-        const attempt = num(data && data.attempt) ?? 0;
-        const { error } = await this.supabase
-            .from('range_events')
-            .update({ status, attempt: attempt + attemptDelta, updated_at: nowIso() })
-            .eq('id', id);
+        const update = { status, updated_at: nowIso() };
+        if (attemptDelta) {
+            const { data, error } = await this.supabase.from('range_events').select('attempt').eq('id', id).maybeSingle();
+            if (error) throw error;
+            update.attempt = (num(data?.attempt) ?? 0) + attemptDelta;
+        }
+        const { error } = await this.supabase.from('range_events').update(update).eq('id', id);
         if (error) throw error;
     }
 
@@ -202,17 +211,19 @@ class SupabaseRangeStore {
 
     async getEntitlement(userId) {
         const supabase = this.supabase;
-        const [{ data: sub }, { data: trading }] = await Promise.all([
-            supabase.rpc('fn_has_active_subscription', { p_user_id: userId }),
-            supabase.rpc('fn_is_trading_enabled', { p_user_id: userId }),
-        ]);
-        const { data: settings } = await supabase.from('app_settings').select('*').limit(200);
-        const map = {};
-        for (const row of settings || []) map[row.key] = row.value;
-        const { data: permission } = await supabase.from('trading_permissions').select('revocation_epoch').eq('user_id', userId).maybeSingle();
         let connection = supabase.from('deriv_connections').select('id').eq('user_id', userId).eq('status', 'active').is('revoked_at', null);
         if (this.broker) connection = connection.eq('loginid', this.broker.creds.loginid);
-        const { data: activeConnections } = await connection.limit(1);
+        const [
+            { data: sub }, { data: trading }, { data: settings }, { data: permission }, { data: activeConnections },
+        ] = await Promise.all([
+            supabase.rpc('fn_has_active_subscription', { p_user_id: userId }),
+            supabase.rpc('fn_is_trading_enabled', { p_user_id: userId }),
+            supabase.from('app_settings').select('*').limit(200),
+            supabase.from('trading_permissions').select('revocation_epoch').eq('user_id', userId).maybeSingle(),
+            connection.limit(1),
+        ]);
+        const map = {};
+        for (const row of settings || []) map[row.key] = row.value;
         return {
             subscription_active: sub === true,
             trading_enabled: trading === true,
@@ -226,21 +237,15 @@ class SupabaseRangeStore {
 
     async getAccount(loginid) {
         // Balance/open exposure derive from the broker + open range contracts.
-        const { data: open, error } = await this.supabase
-            .from('range_contracts')
-            .select('stake')
-            .eq('loginid', loginid)
-            .eq('status', 'open');
-        if (error) throw error;
-        const openExposure = (open || []).reduce((s, c) => s + num(c.stake), 0);
-        const { data: settled, error: e2 } = await this.supabase
-            .from('range_settlements')
-            .select('profit')
-            .eq('loginid', loginid)
-            .gte('settled_utc', new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString());
-        if (e2) throw e2;
-        const todayPl = (settled || []).reduce((s, r) => s + num(r.profit), 0);
-        const identity = this.broker ? await this.broker.identity() : null;
+        const [{ data: open, error }, { data: settled, error: settlementError }, identity] = await Promise.all([
+            this.supabase.from('range_contracts').select('stake').eq('loginid', loginid).eq('status', 'open'),
+            this.supabase.from('range_settlements').select('profit').eq('loginid', loginid)
+                .gte('settled_utc', new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString()),
+            this.broker ? this.broker.identity() : null,
+        ]);
+        if (error || settlementError) throw error || settlementError;
+        const openExposure = (open || []).reduce((sum, contract) => sum + num(contract.stake), 0);
+        const todayPl = (settled || []).reduce((sum, settlement) => sum + num(settlement.profit), 0);
         return {
             loginid,
             is_virtual: identity?.is_virtual ?? loginid.startsWith('VR'),

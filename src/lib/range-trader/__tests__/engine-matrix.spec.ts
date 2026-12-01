@@ -166,6 +166,58 @@ describe('verification matrix — engine scenarios', () => {
         expect(h.broker.stats.buys).toBe(1);
     });
 
+    test.each([['practice'], ['live']] as const)(
+        'regular offline %s contracts enforce a five-minute minimum', async account_kind => {
+            const h = harness();
+            const cmd = buildCmd({ account_kind, is_virtual: account_kind === 'practice' });
+            cmd.strategy.grid_seconds = 300;
+            cmd.strategy.duration_value = 299;
+            cmd.strategy.duration_unit = 's';
+            cmd.strategy.allow_sub_15m_supervised = true;
+            await expect(startSession(h.deps(), cmd)).rejects.toMatchObject({ code: 'SUB_GRID_MIN' });
+
+            cmd.strategy.duration_value = 300;
+            const session = await startSession(h.deps(), cmd);
+            expect(session.strategy.duration_value).toBe(300);
+            expect(session.account_kind).toBe(account_kind);
+        }
+    );
+
+    test('every supported timeframe queues immediate Force Sync after a missed entry', async () => {
+        for (const seconds of GRID_PRESETS_SECONDS) {
+            const h = harness();
+            const deps = { ...h.deps(), skipBrokerPreparation: true };
+            const cmd = buildCmd();
+            cmd.strategy.grid_seconds = seconds;
+            h.clock.setTo(0);
+            const session = await startSession(deps, cmd);
+            h.clock.setTo(2079);
+            await processDueEvents(deps, session.id);
+            const [bridge] = await h.store.listPendingEvents(session.id);
+            expect(bridge.kind).toBe('bridge_due');
+            expect(Date.parse(bridge.due_utc)).toBe(2079);
+            expect(bridge.payload?.boundary_ms).toBe(seconds * 1000);
+            expect(h.broker.stats.buys).toBe(0);
+        }
+    });
+
+    test('a quote that confirms a late expiry queues Force Sync before sending a buy', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, buildCmd());
+        const propose = h.broker.propose.bind(h.broker);
+        h.broker.propose = async request => {
+            const quote = await propose(request);
+            return { ...quote, expiryMs: T0 + G15 * 1000 + 6000 };
+        };
+
+        const results = await processDueEvents(deps, session.id);
+        expect(results.some(event => event.action === 'missed_entry_bridge_queued')).toBe(true);
+        expect(h.broker.stats.buys).toBe(0);
+        expect(h.store.intents[0]).toMatchObject({ status: 'aborted', submitted_utc: null });
+        expect((await h.store.listPendingEvents(session.id))[0].kind).toBe('bridge_due');
+    });
+
     test('S3: start 12 minutes before → preparation scheduled only when useful; executes next boundary', async () => {
         const h = harness();
         h.clock.setTo(T0 - 12 * 60_000);
@@ -774,7 +826,7 @@ describe('5M Range server execution', () => {
         expect(h.broker.stats.buys).toBe(1);
     });
 
-    test('a qualification rate limit records an aborted intent and defers to the next eligible grid', async () => {
+    test('a qualification rate limit records an aborted intent and queues Force Sync after cooldown', async () => {
         const h = harness();
         const deps = { ...h.deps(), skipBrokerPreparation: true };
         const session = await startSession(deps, fiveMinuteCommand());
@@ -785,7 +837,9 @@ describe('5M Range server execution', () => {
         expect(h.broker.stats.buys).toBe(0);
         expect(h.store.intents[0]).toMatchObject({ status: 'aborted', submitted_utc: null });
         const [event] = await h.store.listPendingEvents(session.id);
-        expect(Date.parse(event.due_utc)).toBe(T0 + gridMs);
+        expect(event.kind).toBe('bridge_due');
+        expect(Date.parse(event.due_utc)).toBe(T0 + 30_000);
+        expect(event.payload?.boundary_ms).toBe(T0 + gridMs);
     });
 
     test.each([[59_999, false], [60_000, true]] as const)(
@@ -872,14 +926,6 @@ describe('5M Range server execution', () => {
         expect(blocked.action).toBe('continuation_bridge_blocked');
         expect(h.store.settlements).toHaveLength(1);
         expect(h.broker.stats.buys).toBe(1);
-    });
-
-    test('the five-minute test grid does not alter Live account duration rules', async () => {
-        const h = harness();
-        await expect(startSession(h.deps(), {
-            ...fiveMinuteCommand(), account_kind: 'live', is_virtual: false, loginid: 'CR-MOCK',
-        })).rejects.toMatchObject({ code: 'BAD_GRID' });
-        expect(h.broker.stats.buys).toBe(0);
     });
 
     test.each([
@@ -993,6 +1039,20 @@ test('After Losses waits for the configured number of confirmed Demo settlements
         expect((await h.store.listOpenContracts(session.id))[0].stake).toBe(expected);
     }
     expect(h.broker.stats.buys).toBe(3);
+});
+
+test('a cancelled event cannot be executed after the pending snapshot is read', async () => {
+    const h = harness();
+    const deps = h.deps();
+    const session = await startSession(deps, buildCmd());
+    deps.store.claimEvent = async () => {
+        await deps.store.cancelEvents({ session_id: session.id, kinds: ['entry_due'] });
+        return false;
+    };
+
+    expect(await processDueEvents(deps, session.id)).toHaveLength(0);
+    expect(h.broker.stats.buys).toBe(0);
+    expect(await deps.store.listPendingEvents(session.id)).toHaveLength(0);
 });
 
 test('a Stop that wins the durable submission claim blocks the broker buy', async () => {
