@@ -120,7 +120,7 @@ const journal = async (
     kind: import('./types').RangeJournalKind,
     extra: Partial<import('./types').RangeJournalEntry> = {}
 ): Promise<void> => {
-    await deps.store.putJournal({
+    const entry = {
         id: makeId(),
         session_id: sessionId,
         layer_id: layerId,
@@ -138,7 +138,15 @@ const journal = async (
         profit: null,
         detail: null,
         ...extra,
-    });
+    };
+    try {
+        await deps.store.putJournal(entry);
+    } catch (error) {
+        // Journal entries are operator-facing display data — never the
+        // ledger. A constraint or connectivity failure here must not abort
+        // the purchase, settlement or control action being journaled.
+        console.warn('range-trader: journal write failed', kind, (error as Error)?.message);
+    }
 };
 
 const incident = async (
@@ -251,6 +259,24 @@ const scheduleNextEntry = async (
     layer.status = 'waiting_boundary';
     layer.next_boundary_utc = toUtcIso(boundary);
     await deps.store.saveLayer(layer);
+};
+
+/**
+ * Schedule the layer's next grid entry only when it has no pending purchase
+ * work (entry/prepare/bridge) — a manual sale or a severed contract chain
+ * must never double-schedule against a queued bridge for the same boundary.
+ */
+const scheduleNextEntryIfIdle = async (
+    deps: EngineDeps, session: RangeSession, layer: RangeLayer
+): Promise<void> => {
+    const pending = await deps.store.listPendingEvents(session.id);
+    if (pending.some(e => e.layer_id === layer.id &&
+        ['entry_due', 'prepare_entry', 'bridge_due'].includes(e.kind))) return;
+    // Re-arm on the NEXT grid boundary strictly after now — never the
+    // current one: a sale or a severed chain happens inside the boundary
+    // that already produced the contract, and re-entering it would be a
+    // duplicate boundary entry that the alignment gate then aborts.
+    await scheduleNextEntry(deps, session, layer, deps.clock.nowMs());
 };
 
 const settleContractOnce = async (
@@ -1497,6 +1523,14 @@ const reconcileEvent = async (
     const contract = await deps.store.loadContractByBrokerId(brokerContractId, session.loginid);
     if (!contract) return { ...base, action: 'contract_missing' };
     if (['won', 'lost', 'sold', 'cancelled'].includes(contract.status)) {
+        // A terminal row's chain is inherently severed — self-clean any
+        // per-contract stop marker so the layer's bookkeeping stays exact.
+        const stopped = layer.config.stopped_contracts ?? [];
+        if (stopped.includes(contract.id)) {
+            layer.config.stopped_contracts = stopped.filter(x => x !== contract.id);
+            layer.updated_at = toUtcIso(deps.clock.nowMs());
+            await deps.store.saveLayer(layer);
+        }
         return { ...base, action: 'already_settled' };
     }
 
@@ -1537,17 +1571,14 @@ const reconcileEvent = async (
     layer.status = 'waiting_boundary';
     layer.is_bridge = false;
     layer.bridge_target_boundary_utc = null;
-    layer.cumulative_pl = Math.round((layer.cumulative_pl + (outcome.profit ?? 0)) * 100) / 100;
+    // Count each contract's outcome exactly once: a duplicate reconcile
+    // (retry, sweep re-arm) must never double-count the layer's P/L.
+    const firstConfirmation = layer.config.money_management?.contract_id !== brokerContractId;
+    if (firstConfirmation) {
+        layer.cumulative_pl = Math.round((layer.cumulative_pl + (outcome.profit ?? 0)) * 100) / 100;
+    }
     await deps.store.saveLayer(layer);
 
-    // Manually sold legs must never auto-replace; everything else evaluates
-    // continuation rules from the confirmed settlement.
-    if (contract.sell_requested || outcome.status === 'sold') {
-        layer.suppress_auto_replace = true;
-        layer.status = 'manually_sold';
-        await deps.store.saveLayer(layer);
-        return { ...base, action: 'manual_sale_no_auto_replace' };
-    }
 
     const fresh = await deps.store.loadSession(session.id);
     if (!fresh) return { ...base, action: 'session_missing' };
@@ -1615,7 +1646,52 @@ const reconcileEvent = async (
         }
     }
 
+
+    // Per-contract scope: a sold (or sale-requested) contract ends ONLY its
+    // own chain — the settled row clears from positions while the layer
+    // keeps its grid cadence. The whole layer is never suppressed by it.
+    if (contract.sell_requested || outcome.status === 'sold') {
+        const stopped = new Set(layer.config.stopped_contracts ?? []);
+        stopped.delete(contract.id);
+        layer.config.stopped_contracts = [...stopped];
+        await deps.store.saveLayer(layer);
+        await journal(deps, fresh.id, layer.id, 'contract_stopped', {
+            broker_contract_id: contract.broker_contract_id,
+            profit: outcome.profit ?? null,
+            detail: {
+                sold: true,
+                chain_severed: true,
+                message: 'Contract sold and cleared from positions. The layer continues on its schedule.',
+            },
+        });
+        await scheduleNextEntryIfIdle(deps, fresh, layer);
+        return { ...base, action: 'contract_chain_severed' };
+    }
+
     if (layer.suppress_auto_replace) return { ...base, action: 'settled_no_continuation' };
+
+    // Per-contract chain severing (operator Stop on THIS contract, or a
+    // manual sale of it): only this contract's chain ends — no expiry-bound
+    // continuation, no replacement spawned by its settlement — while the
+    // layer keeps its own grid cadence, ready for new activities. The
+    // settled id self-cleans; no resume action exists for a settled chain.
+    const stoppedContracts = layer.config.stopped_contracts ?? [];
+    if (stoppedContracts.includes(contract.id)) {
+        layer.config.stopped_contracts = stoppedContracts.filter(id => id !== contract.id);
+        layer.updated_at = toUtcIso(deps.clock.nowMs());
+        await deps.store.saveLayer(layer);
+        await journal(deps, fresh.id, layer.id, 'contract_stopped', {
+            broker_contract_id: contract.broker_contract_id,
+            profit: outcome.profit ?? null,
+            detail: {
+                settled: true,
+                chain_severed: true,
+                message: 'Contract chain stopped and cleared from positions. The layer continues on its schedule.',
+            },
+        });
+        await scheduleNextEntryIfIdle(deps, fresh, layer);
+        return { ...base, action: 'contract_chain_severed' };
+    }
 
     const now = deps.clock.nowMs();
     const entry = makeEvent({
@@ -1742,14 +1818,13 @@ export const sellContracts = async (
                 result.state = 'not_sellable';
                 result.error = 'Broker reports the contract is not currently sellable.';
             } else {
-                // Mark suppression BEFORE the sell so a delayed settlement can
-                // never trigger auto-replacement of a sold leg.
-                if (layer) {
-                    layer.suppress_auto_replace = true;
-                    contract.sell_requested = true;
-                    await deps.store.saveContract(contract);
-                    await deps.store.saveLayer(layer);
-                }
+                // Per-contract scope: a successful sale ends ONLY this
+                // contract's chain — the terminal row can never spawn a
+                // continuation (the reconcile gate returns early for settled
+                // rows) — while the layer keeps its own grid cadence and
+                // sibling contracts and layers are untouched.
+                contract.sell_requested = true;
+                await deps.store.saveContract(contract);
                 const sell = await deps.broker.sell(contract.broker_contract_id);
                 if ('outcome' in sell) {
                     result.state = 'unknown';
@@ -1767,9 +1842,12 @@ export const sellContracts = async (
                 contract.sold_utc = toUtcIso(deps.clock.nowMs());
                 await deps.store.saveContract(contract);
                 if (layer) {
-                    layer.status = 'manually_sold';
                     layer.cumulative_pl = Math.round((layer.cumulative_pl + saleProfit) * 100) / 100;
                     await deps.store.saveLayer(layer);
+                    // Ready for new activities: the sold contract's chain ends
+                    // with this sale — the layer's next grid entry is kept
+                    // pending-safe (never double-scheduled against a bridge).
+                    await scheduleNextEntryIfIdle(deps, session, layer);
                 }
                 const duplicate = await deps.store.hasSettlement(contract.broker_contract_id, contract.loginid);
                 if (!duplicate) {
@@ -1931,6 +2009,47 @@ export const stopLayer = async (
     });
     await deps.store.putCommandAudit(sessionId, actor, 'stop_layer', { layer_id: layerId });
     return { layer, openContract };
+};
+
+/**
+ * Per-contract Stop (operator): only THIS contract is affected. Its open
+ * broker position keeps its accepted terms and keeps reconciling through
+ * settlement; when it settles, its chain is severed — no expiry-bound
+ * continuation, no replacement — and the settled row clears from the layer's
+ * positions while the layer keeps its own grid cadence, ready for new
+ * activities. Sibling contracts, sibling layers and the session are
+ * untouched. Stop never triggers a sale, and a fully settled contract needs
+ * no resume — it simply cleans away (idempotent ack).
+ */
+export const stopContract = async (
+    deps: EngineDeps,
+    sessionId: string,
+    contractRowId: string,
+    actor: string
+): Promise<{ stopped: boolean; already_settled: boolean; broker_contract_id: string | null }> => {
+    const session = await deps.store.loadSession(sessionId);
+    if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (TERMINAL_SESSION_STATUSES.has(session.status))
+        throw new EngineError('Session is terminal.', 'TERMINAL');
+    const open = (await deps.store.listOpenContracts(sessionId)).find(c => c.id === contractRowId);
+    if (!open) return { stopped: true, already_settled: true, broker_contract_id: null };
+    const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === open.layer_id);
+    if (!layer) throw new EngineError('Unknown layer', 'NOT_FOUND');
+    const stopped = new Set(layer.config.stopped_contracts ?? []);
+    stopped.add(contractRowId);
+    layer.config.stopped_contracts = [...stopped];
+    layer.updated_at = toUtcIso(deps.clock.nowMs());
+    await deps.store.saveLayer(layer);
+    await journal(deps, sessionId, layer.id, 'contract_stopped', {
+        broker_contract_id: open.broker_contract_id,
+        detail: {
+            contract_row_id: contractRowId,
+            open_contract_kept: open.broker_contract_id,
+            message: 'This contract is stopped. It stays open and reconciles; when it settles it clears from positions while the layer keeps trading.',
+        },
+    });
+    await deps.store.putCommandAudit(sessionId, actor, 'stop_contract', { contract_row_id: contractRowId });
+    return { stopped: true, already_settled: false, broker_contract_id: open.broker_contract_id };
 };
 
 /**

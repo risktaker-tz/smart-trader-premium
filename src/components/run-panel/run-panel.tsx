@@ -49,6 +49,14 @@ type Activity = {
     journal: React.ReactNode;
     statistics?: Pick<TStatisticsSummary, 'currency' | 'total_stake' | 'total_payout' | 'total_profit' |
         'number_of_runs' | 'won_contracts' | 'lost_contracts'>;
+    /**
+     * Custom activities that provide onReset get the SAME Reset placement as
+     * Deriv Bot: the drawer footer button on desktop and the header button on
+     * mobile (identical components, ids and classes) — plus the same
+     * confirmation presentation, without touching the client run_panel store.
+     */
+    onReset?: () => void;
+    isResetDisabled?: boolean;
 };
 
 type TDrawerContent = {
@@ -324,9 +332,21 @@ const RunPanel = observer(({ activity }: { activity?: Activity }) => {
         />
     );
 
-    const footer = <DrawerFooter is_clear_stat_disabled={is_clear_stat_disabled} onClearStatClick={onClearStatClick} />;
+    const rangeReset = activity?.onReset;
+    const footer = rangeReset ? (
+        <DrawerFooter is_clear_stat_disabled={activity?.isResetDisabled ?? false} onClearStatClick={rangeReset} />
+    ) : (
+        <DrawerFooter is_clear_stat_disabled={is_clear_stat_disabled} onClearStatClick={onClearStatClick} />
+    );
 
-    const header = (
+    const header = rangeReset ? (
+        <DrawerHeader
+            is_clear_stat_disabled={activity?.isResetDisabled ?? false}
+            is_mobile={!isDesktop}
+            is_drawer_open={is_drawer_open}
+            onClearStatClick={rangeReset}
+        />
+    ) : (
         <DrawerHeader
             is_clear_stat_disabled={is_clear_stat_disabled}
             is_mobile={!isDesktop}
@@ -357,8 +377,8 @@ const RunPanel = observer(({ activity }: { activity?: Activity }) => {
                         'run-panel__container--tour-active': isDesktop && active_tour,
                     })}
                     contentClassName='run-panel__content'
-                    header={activity ? undefined : header}
-                    footer={(!activity && isDesktop && footer) as unknown as JSX.Element | undefined}
+                    header={activity ? (rangeReset ? header : undefined) : header}
+                    footer={((rangeReset || !activity) && isDesktop ? footer : undefined) as unknown as JSX.Element | undefined}
                     is_open={is_drawer_open}
                     toggleDrawer={toggleDrawer}
                     width={366}

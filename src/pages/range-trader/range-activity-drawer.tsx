@@ -10,6 +10,7 @@ import { localize } from '@deriv-com/translations';
 import { observer } from 'mobx-react-lite';
 import { premiumRequest } from '@/utils/premium/api';
 import { groupJournalEntries, type JournalEntryLike } from './journal-group';
+import Dialog from '@/components/shared_ui/dialog';
 
 type Session = {
     id: string;
@@ -36,6 +37,8 @@ type Transaction = {
     expiry_time_utc: string | null;
     layer_id: string | null;
     range_layers?: { status: string; suppress_auto_replace: boolean } | null;
+    /** Server-authoritative: the owning layer has stopped THIS contract's chain. */
+    chain_stopped?: boolean;
 };
 
 type Props = {
@@ -44,18 +47,20 @@ type Props = {
     busy: boolean;
     notice: { tone: 'info' | 'error'; text: string } | null;
     onReconnect?: () => void;
-    onManageTrade: (id: string) => void;
-    /** Stop the layer owning a contract card (Addendum: per-contract Stop). */
-    onStopLayer?: (layerId: string) => void;
+    /** Stop THIS contract's activity chain only — the layer keeps trading. */
+    onStopContract?: (contractRowId: string) => void;
+    /** Immediate sale of THIS contract (one request, one outcome). */
+    onSellContract?: (contractRowId: string) => void;
     /** Scoped display Reset for this account's Range views (§6). */
     onReset?: () => void;
 };
 
 
-const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconnect, onManageTrade, onStopLayer, onReset }: Props) => {
+const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconnect, onStopContract, onSellContract, onReset }: Props) => {
     const { run_panel } = useStore();
     const [host, setHost] = useState<HTMLElement | null>(null);
     const [activity, setActivity] = useState<{ id: string; trades: Transaction[]; error?: string } | null>(null);
+    const [isResetDialogOpen, setResetDialogOpen] = useState(false);
     const sessionId = session?.id;
 
     useEffect(() => setHost(document.getElementById('range-run-panel-host')), []);
@@ -82,7 +87,10 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
     const trades = current?.trades ?? [];
     const latestTrades = [...trades.filter(isOpen), ...trades.filter(trade => !isOpen(trade))];
     return createPortal(
+        <>
         <RunPanel activity={{
+            onReset: onReset ? () => setResetDialogOpen(true) : undefined,
+            isResetDisabled: journal.length === 0 && (current?.trades.length ?? 0) === 0,
             statistics: session && current && !current.error ? {
                 currency: session.currency,
                 total_stake: current.trades.reduce((sum, trade) => sum + Number(trade.stake), 0),
@@ -98,12 +106,6 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                     {onReconnect && <button type='button' className='range-btn range-btn--primary' disabled={busy} onClick={onReconnect}>
                         {localize('Reconnect to Deriv')}
                     </button>}
-                    {onReset && <button type='button' className='range-btn range-btn--ghost' disabled={busy}
-                        onClick={() => {
-                            if (window.confirm(localize('Reset the Range Summary statistics, Transactions and Journal history for this account? Open positions stay manageable; broker records and risk counters are untouched.'))) onReset();
-                        }}>
-                        {localize('Reset')}
-                    </button>}
                 {session ? <>
                     <h3>{session.name}</h3>
                     <p>{session.status.replace(/_/g, ' ')}</p>
@@ -117,14 +119,14 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                         })} ${trade.currency}`;
                         const openedAt = trade.purchase_time_utc && new Date(trade.purchase_time_utc).toLocaleTimeString();
                         const expiresAt = trade.expiry_time_utc && new Date(trade.expiry_time_utc).toLocaleTimeString();
-                        const layerStopped = Boolean(trade.range_layers?.suppress_auto_replace || trade.range_layers?.status === 'stopped');
+                        const chainStopped = Boolean(trade.chain_stopped);
                         return <article key={trade.id} className='db-summary-card db-summary-card--additional range-summary-trade'>
                             <div className='dc-contract-card'>
                                 <div className='range-summary-trade__details'>
                                     <strong>{trade.symbol} · {trade.contract_type}</strong>
-                                    {layerStopped && isOpen(trade) ? <>
+                                    {chainStopped && isOpen(trade) ? <>
                                         <span>{localize('Stopped')} · {localize('Contract open')}</span>
-                                        <span role='status'>{localize('Future trades stopped. Current contract remains open.')}</span>
+                                        <span role='status'>{localize('This contract is stopped. It stays open and reconciles; when it settles it clears from positions while the layer keeps trading.')}</span>
                                     </> : <span>{trade.status.replace(/_/g, ' ')}</span>}
                                     <span>{localize('Stake')} {money(Number(trade.stake))}</span>
                                     {profit !== null && <strong className={profit < 0 ? 'pl-negative' : profit > 0 ? 'pl-positive' : undefined}>
@@ -133,16 +135,18 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                                     {openedAt && <span>{localize('Purchased')} {openedAt}</span>}
                                     {expiresAt && <span>{localize('Expiry')} {expiresAt}</span>}
                                 </div>
-                                {/* Sell/offer management stays available on a stopped layer —
-                                    Stop blocks purchases, never management (Addendum §4). */}
-                                {trade.status === 'open' && <button type='button' className='range-btn range-btn--ghost'
-                                    onClick={() => onManageTrade(trade.id)}>
-                                    {localize('View offer and manage trade')}
-                                </button>}
-                                {isOpen(trade) && onStopLayer && trade.layer_id && !layerStopped &&
+                                {/* Per-contract actions: Sell sells THIS contract immediately;
+                                    Stop affects THIS contract's chain only — sibling contracts,
+                                    the layer's schedule and other layers are untouched. */}
+                                {trade.status === 'open' && onSellContract &&
                                     <button type='button' className='range-btn range-btn--ghost' disabled={busy}
-                                        onClick={() => onStopLayer(trade.layer_id!)}>
-                                        {localize('Stop future purchases (this layer)')}
+                                        onClick={() => onSellContract(trade.id)}>
+                                        {localize('Sell')}
+                                    </button>}
+                                {isOpen(trade) && onStopContract && !chainStopped &&
+                                    <button type='button' className='range-btn range-btn--ghost' disabled={busy}
+                                        onClick={() => onStopContract(trade.id)}>
+                                        {localize('Stop')}
                                     </button>}
                             </div>
                         </article>;
@@ -161,15 +165,20 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                     {current?.error && <p role='status'>{current.error}</p>}
                     {current && !current.error && current.trades.length === 0 && <p>{localize('No transactions for this session yet.')}</p>}
                     {current?.trades.map(trade => {
-                        const layerStopped = Boolean(trade.range_layers?.suppress_auto_replace || trade.range_layers?.status === 'stopped');
+                        const chainStopped = Boolean(trade.chain_stopped);
                         return <div key={trade.id} className='range-run-transactions__row'>
                             {trade.layer_id && <p className='range-run-transactions__layer'>
                                 {localize('Layer')} {trade.layer_id.slice(0, 8)}
-                                {layerStopped ? ` · ${localize('Stopped')}` : ''}
-                                {isOpen(trade) && onStopLayer && !layerStopped &&
+                                {chainStopped && isOpen(trade) ? ` · ${localize('Stopped')}` : ''}
+                                {isOpen(trade) && onStopContract && !chainStopped &&
                                     <button type='button' className='range-btn range-btn--ghost' disabled={busy}
-                                        onClick={() => onStopLayer(trade.layer_id!)}>
-                                        {localize('Stop layer')}
+                                        onClick={() => onStopContract(trade.id)}>
+                                        {localize('Stop')}
+                                    </button>}
+                                {trade.status === 'open' && onSellContract &&
+                                    <button type='button' className='range-btn range-btn--ghost' disabled={busy}
+                                        onClick={() => onSellContract(trade.id)}>
+                                        {localize('Sell')}
                                     </button>}
                             </p>}
                             <TransactionRow show_unavailable_spots contract={{
@@ -207,7 +216,23 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                     })}
                 </div>
             </div>,
-        }} />, host
+        }} />
+            <Dialog
+                className='dc-dialog__wrapper--fixed'
+                confirm_button_text={localize('Yes, reset')}
+                has_close_icon
+                is_mobile_full_width={false}
+                is_visible={isResetDialogOpen}
+                onCancel={() => setResetDialogOpen(false)}
+                onClose={() => setResetDialogOpen(false)}
+                onConfirm={() => { setResetDialogOpen(false); onReset?.(); }}
+                portal_element_id='modal_root'
+                title={localize('Are you sure?')}
+                login={() => undefined}
+            >
+                {localize('This will clear the Range summary, transactions, and journal display for this account. Open positions stay manageable; broker records and risk counters are untouched.')}
+            </Dialog>
+        </>, host
     );
 });
 

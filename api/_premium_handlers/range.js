@@ -23,6 +23,7 @@ const { RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, UNIT_MS } = require('../_range
 const {
     startSession,
     stopBot,
+    stopContract,
     stopLayer,
     resumeLayer,
     editLayerSettings,
@@ -320,7 +321,7 @@ module.exports = async (req, res) => {
                     ? `or(purchase_time_utc.gte.${baseline},status.in.(open,unknown))`
                     : null;
                 let q = supabase.from('range_contracts')
-                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,expiry_time_utc,layer_id,range_layers(status,suppress_auto_replace),range_sessions!inner()')
+                    .select('id,broker_contract_id,symbol,contract_type,currency,stake,payout,profit,status,purchase_time_utc,expiry_time_utc,layer_id,range_layers(status,suppress_auto_replace,config),range_sessions!inner()')
                     .eq('range_sessions.user_id', user.id)
                     .eq('session_id', sessionId)
                     .order('created_at', { ascending: false })
@@ -328,7 +329,17 @@ module.exports = async (req, res) => {
                 if (orFilter) q = q.or(orFilter);
                 const { data, error } = await q;
                 if (error) throw error;
-                return sendJson(res, 200, { transactions: data || [] });
+                // Authoritative per-contract action eligibility: whether the
+                // owning layer has stopped THIS contract's chain.
+                const transactions = (data || []).map((row) => ({
+                    ...row,
+                    chain_stopped: Boolean(
+                        row.layer_id &&
+                        Array.isArray(row.range_layers?.config?.stopped_contracts) &&
+                        row.range_layers.config.stopped_contracts.includes(row.id)
+                    ),
+                }));
+                return sendJson(res, 200, { transactions });
             }
 
             if (op === 'journal') {
@@ -490,6 +501,22 @@ module.exports = async (req, res) => {
             return sendJson(res, 200, { layer, scheduler_armed: armed !== false });
         }
 
+        if (op === 'stop_contract') {
+            // Per-contract Stop: only THIS contract's chain is affected. The
+            // owning layer keeps its grid cadence; siblings are untouched.
+            const store = new SupabaseRangeStore(supabase);
+            const session = await store.loadSession(String(body.session_id || ''));
+            if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            const deps = buildDeps(supabase, null);
+            const result = await stopContract(deps, session.id, String(body.contract_row_id || ''), actor);
+            return sendJson(res, 200, {
+                ...result,
+                message: result.already_settled
+                    ? 'This contract has already settled — it is cleared from positions; nothing to stop.'
+                    : 'Stop is in force for this contract. It stays open and reconciles; when it settles it clears from positions while the layer keeps trading.',
+            });
+        }
+
         if (op === 'stop_layer') {
             const store = new SupabaseRangeStore(supabase);
             const session = await store.loadSession(String(body.session_id || ''));
@@ -579,8 +606,10 @@ module.exports = async (req, res) => {
         if (op === 'journal_delete') {
             const ids = Array.isArray(body.entry_ids) ? body.entry_ids.map(String) : [];
             if (!ids.length) return sendJson(res, 400, { error: 'No journal entries selected' });
-            const { data: sessions } = await supabase.from('range_sessions').select('id').eq('user_id', user.id);
+            const { data: sessions, error: sessErr } = await supabase.from('range_sessions').select('id').eq('user_id', user.id);
+            if (sessErr) throw sessErr;
             const own = new Set((sessions || []).map((s) => s.id));
+            if (!own.size) return sendJson(res, 400, { error: 'No sessions found for this account — nothing to delete' });
             const { error, count } = await supabase
                 .from('range_journal_entries')
                 .delete({ count: 'exact' })

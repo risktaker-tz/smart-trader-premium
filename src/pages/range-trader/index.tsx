@@ -279,7 +279,6 @@ const RangeTraderPage = () => {
     const [sessions, setSessions] = useState<Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }>>([]);
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [journal, setJournal] = useState<TJournalEntry[]>([]);
-    const [tradeToManage, setTradeToManage] = useState<{ id: string } | null>(null);
     const [selectedContracts, setSelectedContracts] = useState<Set<string>>(new Set());
     const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
@@ -405,7 +404,6 @@ const RangeTraderPage = () => {
     // baseline; polling cannot repopulate cleared history, open positions
     // stay visible, and broker records/risk counters are untouched.
     const resetRangeDisplay = async () => {
-        if (!window.confirm(localize('Reset the Range Summary statistics, Transactions and Journal history for this account? Open positions stay manageable; broker records and risk counters are untouched.'))) return;
         if (!(await guard())) return;
         try {
             const res = await premiumRequest<{ reset?: boolean }>('/range', { method: 'POST', body: { op: 'reset_display' } });
@@ -765,15 +763,39 @@ const RangeTraderPage = () => {
     const sell = async (scope: 'one' | 'selected' | 'all_eligible', ids: string[] = [], session = active?.session) => {
         if (!session || session.loginid !== selectedLoginId || !(await guard())) return;
         try {
-            const res = await premiumRequest<{ results: Array<{ state: string; broker_contract_id: string; error: string | null }> }>('/range', {
+            const res = await premiumRequest<{ results: Array<{ state: string; broker_contract_id: string; error: string | null; sold_for: number | null }> }>('/range', {
                 method: 'POST',
                 body: { op: 'sell', session_id: session.id, scope, contract_row_ids: ids },
             });
             if (res.ok && res.data) {
-                const summary = res.data.results.map((r) => `${r.state}`).join(', ') || 'no eligible contracts';
-                notify('info', `Sell dispatched — outcomes: ${summary}. Sold legs are never auto-replaced.`);
+                // Per-contract accuracy: name each outcome and its reason.
+                const detail = res.data.results.map((r) => r.state === 'sold'
+                    ? localize('sold for {{amount}}', { amount: r.sold_for ?? '' })
+                    : `${r.state}${r.error ? ` — ${r.error}` : ''}`).join(', ');
+                notify('info', res.data.results.length
+                    ? localize('Sell dispatched — {{detail}}. The sold contract stops; the layer keeps its schedule.', { detail })
+                    : localize('No eligible contracts to sell.'));
                 await Promise.all([loadSessions(), loadJournal()]);
-            } else notify('error', res.error || 'Sell failed');
+            } else notify('error', res.error || localize('Sell failed'));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    // Per-contract Stop: only THIS contract's chain is affected — the owning
+    // layer keeps its grid cadence and siblings are untouched. A fully
+    // settled contract cleans away; no resume action exists for it.
+    const stopContractHandler = async (contractRowId: string) => {
+        const target = active;
+        if (!target || !(await guard())) return;
+        try {
+            const res = await premiumRequest<{ stopped?: boolean; already_settled?: boolean; message?: string }>('/range', {
+                method: 'POST',
+                body: { op: 'stop_contract', session_id: target.session.id, contract_row_id: contractRowId },
+            });
+            if (res.ok && res.data?.stopped) notify('info', res.data.message || localize('Stop is in force for this contract.'));
+            else notify('error', res.error || localize('Stop failed — the contract is unchanged.'));
+            await loadSessions();
         } finally {
             setBusy(false);
         }
@@ -789,6 +811,7 @@ const RangeTraderPage = () => {
                 body: { op: 'journal_delete', entry_ids: [...selectedJournal] },
             });
             if (res.ok) notify('info', `${res.data?.deleted ?? 0} journal display entries deleted.`);
+            else notify('error', res.error || localize('Could not delete the selected journal entries — nothing was removed.'));
             setSelectedJournal(new Set());
             await loadJournal();
         } finally {
@@ -828,11 +851,8 @@ const RangeTraderPage = () => {
                     busy={busy}
                     notice={message}
                     onReconnect={reconnectRequired ? reconnectDeriv : undefined}
-                    onManageTrade={id => {
-                        run_panel.toggleDrawer(false);
-                        setTradeToManage({ id });
-                    }}
-                    onStopLayer={layerId => { void stopLayer(layerId); }}
+                    onStopContract={contractRowId => { void stopContractHandler(contractRowId); }}
+                    onSellContract={contractRowId => { void sell('one', [contractRowId]); }}
                     onReset={() => { void resetRangeDisplay(); }}
             />
             <div className='range-trader__topbar'>
@@ -985,7 +1005,6 @@ const RangeTraderPage = () => {
             {/* ── 3. Unified Active Trades & Layer Manager ───────────────── */}
             <RangeCard
                 title={localize('Unified Active Trades & Layer Manager')}
-                focusTrade={tradeToManage}
                 icon={<ListChecks size={18} />}
                 hint={localize('Review open positions and manage layers here. Each layer follows its own schedule. Deriv decides whether a position can be sold early.')}
             >
@@ -1040,9 +1059,16 @@ const RangeTraderPage = () => {
                                         />
                                     </td>
                                     <td>
-                                        <button className='range-btn range-btn--ghost' disabled={busy} onClick={() => sell('one', [c.id], c.session)}>
-                                            {localize('Sell')}
-                                        </button>
+                                        <div className='range-inline'>
+                                            <button className='range-btn range-btn--ghost' disabled={busy} onClick={() => sell('one', [c.id], c.session)}>
+                                                {localize('Sell')}
+                                            </button>
+                                            <button className='range-btn range-btn--ghost' disabled={busy}
+                                                aria-label={localize('Stop this contract')}
+                                                onClick={() => void stopContractHandler(c.id)}>
+                                                {localize('Stop')}
+                                            </button>
+                                        </div>
                                     </td>
                                 </tr>
                             ))}

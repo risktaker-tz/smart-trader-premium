@@ -203,6 +203,13 @@ export interface LayerSettings {
 export interface RangeLayerConfig {
     money_management?: RangeManagementProgress;
     /**
+     * Contract ROW ids whose activity chains the operator stopped (per-
+     * contract Stop, or a manual sale). At that contract's settlement its
+     * chain is severed — no expiry-bound continuation, no replacement —
+     * while the layer keeps its own grid cadence. Settled ids self-clean.
+     */
+    stopped_contracts?: string[];
+    /**
      * Per-layer settings snapshot — see LayerSettings. Absent on legacy
      * layers, which inherit the session strategy at read time.
      */
@@ -366,6 +373,7 @@ export type RangeJournalKind =
     | 'deadline_reached'
     | 'stop_requested'
     | 'stopped'
+    | 'contract_stopped'
     | 'layer_stopped'
     | 'layer_resumed'
     | 'settings_updated'
