@@ -533,6 +533,7 @@ const attemptPurchase = async (
         previousContract?: string;
         previousExpiryMs?: number;
         continuationRetry?: boolean;
+        refreshBridgeDuration?: boolean;
         durationOverride?: { value: number; unit: import('./types').DurationUnit };
         qualification?: Awaited<ReturnType<typeof requalify>>;
     }
@@ -626,19 +627,18 @@ const attemptPurchase = async (
     let durationValue = opts.durationOverride?.value ?? fresh.strategy.duration_value;
     let durationUnit = opts.durationOverride?.unit ?? fresh.strategy.duration_unit;
 
-    // Bridge: recalculate immediately before purchase (never trust the stale
-    // countdown); refuse if the fresh remaining time no longer fits.
-    if (opts.isBridge && !opts.durationOverride) {
-        const boundary = nextBoundaryMs(deps.clock.nowMs(), layer.boundary_seconds);
+    // Quote the remaining duration after qualification and the intent write.
+    if (opts.isBridge && (!opts.durationOverride || opts.refreshBridgeDuration)) {
         const plan = planBridge({
+            preferImmediate: opts.refreshBridgeDuration,
             nowMs: deps.clock.nowMs(),
-            boundaryMs: boundary,
+            boundaryMs,
             supportedUnits: Object.keys(q.caps) as Array<keyof typeof q.caps & import('./types').DurationUnit>,
             caps: q.caps as never,
             executionLatencyMs: deps.executionLatencyMs,
             alignmentToleranceMs: deps.alignmentToleranceMs,
         });
-        if (!plan.feasible) {
+        if (!plan.feasible || plan.waitMs > 0) {
             intent.status = 'aborted';
             intent.error = `Bridge infeasible at purchase time: ${plan.reason}`;
             await deps.store.saveIntent(intent);
@@ -1317,6 +1317,7 @@ const bridgeDue = async (
     const measured = await attemptPurchase(deps, session, layer, boundaryMs, {
         isBridge: true,
         qualification,
+        refreshBridgeDuration: payload.prefer_immediate,
         durationOverride: { value: plan.durationUnits, unit: plan.durationUnit },
     });
     const currentSession = await deps.store.loadSession(session.id);

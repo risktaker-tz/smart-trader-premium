@@ -803,6 +803,29 @@ describe('5M Range server execution', () => {
         expect(Date.parse(h.store.intents[1].requested_expiry_utc!)).toBe(T0 + 800 + gridMs);
     });
 
+    test('Force Sync quotes a shorter bridge after the risk checks consume time', async () => {
+        const h = harness({ families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
+            { duration_unit: 'm', min: 1, max: 60 },
+            { duration_unit: 's', min: 15, max: 600 },
+        ] }] });
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        h.clock.setTo(T0 - 240_000);
+        const session = await startSession(deps, fiveMinuteCommand());
+        const [layer] = await h.store.listLayers(session.id);
+        const account = h.store.getAccount.bind(h.store);
+        h.store.getAccount = async loginid => {
+            h.clock.advance(7500);
+            return account(loginid);
+        };
+
+        await forceSyncLayer(deps, session.id, layer.id, 'user:u1', { queue: true });
+        await processDueEvents(deps, session.id);
+
+        expect(h.broker.stats.buys).toBe(1);
+        const [contract] = await h.store.listOpenContracts(session.id);
+        expect(Math.abs(Date.parse(contract.expiry_time_utc!) - T0)).toBeLessThanOrEqual(5000);
+    });
+
     test('a late bridge is abandoned before submission and the normal entry can take the same boundary', async () => {
         const h = harness({ families: [{ contract_type: 'CALL', sell_supported: true, duration_ranges: [
             { duration_unit: 'm', min: 1, max: 60 },
