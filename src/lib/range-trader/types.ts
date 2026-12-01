@@ -81,9 +81,13 @@ export type SellScope = 'one' | 'selected' | 'all_eligible';
 
 export type SellOutcomeState = 'sold' | 'rejected' | 'not_sellable' | 'unknown' | 'failed';
 
+export const RANGE_MIN_SECONDS = 5 * 60;
+export const RANGE_DEFAULT_SECONDS = 15 * 60;
+
 /** Grid presets — timeframe grid (entry schedule), not necessarily contract duration. */
 export const GRID_PRESETS_SECONDS = [
-    15 * 60, // 15M
+    RANGE_MIN_SECONDS,
+    RANGE_DEFAULT_SECONDS,
     30 * 60, // 30M
     45 * 60, // 45M
     60 * 60, // 1H

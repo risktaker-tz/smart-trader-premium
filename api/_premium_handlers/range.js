@@ -19,6 +19,7 @@ const {
 const { DerivBroker } = require('./_range_broker');
 const { LEAD_MS, warmRangeEntry } = require('./_range_entry_warmup');
 const { SupabaseRangeStore } = require('./_range_store');
+const { RANGE_DEFAULT_SECONDS } = require('../_range_core/types');
 const {
     startSession,
     stopBot,
@@ -98,7 +99,7 @@ const sanitizeMoneyManagement = (raw) => {
 const sanitizeStrategy = (raw) => ({
     duration_value: Math.max(1, Math.round(Number(raw && raw.duration_value) || 15)),
     duration_unit: ['s', 'm', 'h', 'd'].includes(raw && raw.duration_unit) ? raw.duration_unit : 'm',
-    grid_seconds: Math.max(15 * 60, Math.round(Number(raw && raw.grid_seconds) || 900)),
+    grid_seconds: raw?.grid_seconds == null ? RANGE_DEFAULT_SECONDS : Number(raw.grid_seconds),
     base_stake: Number(raw && raw.base_stake) || 0,
     max_stake: Number(raw && raw.max_stake) || 0,
     max_layer_stake: Number(raw && raw.max_layer_stake) || 0,
@@ -277,10 +278,12 @@ module.exports = async (req, res) => {
                     barrier_offset: l.barrier_offset ?? null,
                 })),
             });
-            req.rangeScheduler?.arm(session.id);
+            const armed = await req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
                 session,
-                note: 'Range session armed on the UTC grid. The coordinator purchases at eligible boundaries even when your browser is offline.',
+                note: armed === false
+                    ? 'The range session was saved. The scheduler will retry the alarm handoff.'
+                    : 'Range session saved on the UTC grid. The coordinator purchases at eligible boundaries even when your browser is offline.',
             });
         }
 
@@ -297,11 +300,15 @@ module.exports = async (req, res) => {
         if (op === 'force_sync') {
             const session = await (new SupabaseRangeStore(supabase)).loadSession(String(body.session_id || ''));
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
+            if (liveBlocked(session.account_kind)) return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
             const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
             if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds));
             const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor, { queue: true });
-            req.rangeScheduler?.arm(session.id);
+            const armed = await req.rangeScheduler?.arm(session.id);
+            if (armed === false) return sendJson(res, 200, {
+                ...result, reason: 'Force Sync was saved. The scheduler will retry the alarm handoff if the target is still eligible.',
+            });
             return sendJson(res, 200, result);
         }
 
@@ -394,6 +401,9 @@ module.exports = async (req, res) => {
 
         return sendJson(res, 400, { error: 'Unknown range op' });
     } catch (error) {
+        if (['BAD_GRID', 'BAD_DURATION', 'SUB_GRID_MIN'].includes(error?.code)) {
+            return sendJson(res, 400, { code: error.code, error: error.message });
+        }
         if (error?.code === 'BROKER_CREDENTIAL_UNREADABLE') {
             console.warn('Range Trader broker connection failed', { stage: 'stored_credential' });
             return sendJson(res, 409, {
@@ -427,16 +437,19 @@ const nextRangeEvent = async (supabase, sessionId) => {
     return data;
 };
 
+const isWarmableEvent = event =>
+    (event?.kind === 'entry_due' && !event.payload?.previous_contract) ||
+    (event?.kind === 'bridge_due' && event.payload?.warm_connection === true);
+const canWarmEvent = (session, event) => isWarmableEvent(event) &&
+    session?.account_kind === 'practice' && ['waiting_boundary', 'open'].includes(session.status);
+
 module.exports.nextRangeEvent = async sessionId => {
     const supabase = serviceClient();
     const event = await nextRangeEvent(supabase, sessionId);
     if (!event) return null;
-    if (event.kind === 'entry_due' && !event.payload?.previous_contract) {
-        const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
-        if (session?.account_kind === 'practice' && session.status === 'waiting_boundary') {
-            return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
-        }
-    }
+    if (!isWarmableEvent(event)) return event.due_utc;
+    const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
+    if (canWarmEvent(session, event)) return new Date(Date.parse(event.due_utc) - LEAD_MS).toISOString();
     return event.due_utc;
 };
 
@@ -451,26 +464,27 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
     const broker = new DerivBroker(connection.creds);
     const deps = buildDeps(supabase, broker);
     await broker.run(async () => {
-        if (signal && session.account_kind === 'practice' && session.status === 'waiting_boundary') {
+        if (signal && ['waiting_boundary', 'open'].includes(session.status)) {
             const event = await nextRangeEvent(supabase, sessionId);
             const dueMs = Date.parse(event?.due_utc || '');
             const gapMs = dueMs - deps.clock.nowMs();
-            if (event?.kind === 'entry_due' && !event.payload?.previous_contract && gapMs > 0 && gapMs <= LEAD_MS) {
+            if (canWarmEvent(session, event) && gapMs > 0 && gapMs <= LEAD_MS) {
                 await warmRangeEntry({
                     broker, dueMs, signal,
                     mayContinue: async () => {
                         const current = await deps.store.loadSession(sessionId);
-                        if (!current || current.status !== 'waiting_boundary' || current.generation !== session.generation) return false;
+                        if (!canWarmEvent(current, event) || current.generation !== session.generation) return false;
                         const entitlement = await deps.store.getEntitlement(current.user_id);
                         return entitlement.subscription_active && entitlement.trading_enabled &&
                             entitlement.global_new_buys_enabled && entitlement.autonomous_enabled && entitlement.deriv_token_valid;
                     },
                     observe: (state, attempt, retrySeconds) => {
-                        console.info('Range Trader Demo connection preparation', { state, attempt, retrySeconds });
+                        console.info('Range Trader connection preparation', { state, attempt, retrySeconds });
                     },
                 });
             }
         }
+        if (signal?.aborted) return;
         const processed = await processDueEvents(deps, sessionId);
         if (processed.some(event => event.action === 'settled_next_scheduled')) {
             await processDueEvents(deps, sessionId);

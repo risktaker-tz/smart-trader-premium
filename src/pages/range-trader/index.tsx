@@ -23,7 +23,7 @@ import '../../components/premium/premium.scss';
 import './range-trader.scss';
 import RangeActivityDrawer from './range-activity-drawer';
 import RangeResaleQuote from './range-resale-quote';
-import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, TERMINAL_SESSION_STATUSES, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
+import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, TERMINAL_SESSION_STATUSES, UNIT_MS, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
@@ -225,8 +225,10 @@ const RangeTraderPage = () => {
     const barrierValid = !barrierType || (barrierType === 'digit' ? /^\d$/ : /^[+-]?\d+(?:\.\d+)?$/).test(barrier.trim());
 
     /* card 2 — grid + duration */
-    const [gridSeconds, setGridSeconds] = useState(900);
-    const [durationValue, setDurationValue] = useState(15);
+    const [selectedGridSeconds, setGridSeconds] = useState(RANGE_DEFAULT_SECONDS);
+    const minimumSeconds = isPractice ? RANGE_MIN_SECONDS : RANGE_DEFAULT_SECONDS;
+    const gridSeconds = Math.max(selectedGridSeconds, minimumSeconds);
+    const [durationValue, setDurationValue] = useState(RANGE_DEFAULT_SECONDS / 60);
     const [durationUnit, setDurationUnit] = useState<DurationUnit>('m');
     const [nowMs, setNowMs] = useState(Date.now());
 
@@ -429,7 +431,7 @@ const RangeTraderPage = () => {
         return result;
     }, [chosenFamily]);
     const durationSupported = supportsDuration(caps[durationUnit], durationValue);
-    const durationAllowed = durationSupported && durationValue * ({ s: 1, m: 60, h: 3600, d: 86400 })[durationUnit] >= 900;
+    const durationAllowed = durationSupported && durationValue * UNIT_MS[durationUnit] / 1000 >= minimumSeconds;
     const tradeSelection = selectedSide && barrierValid && durationAllowed ? {
         symbol,
         contract_type: selectedSide.code,
@@ -755,7 +757,7 @@ const RangeTraderPage = () => {
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Entry grid')}>
                         <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
-                            {PRESETS.map((p) => (
+                            {PRESETS.filter(p => p.value >= minimumSeconds).map((p) => (
                                 <option key={p.value} value={p.value}>{p.label}</option>
                             ))}
                         </select>
@@ -803,7 +805,7 @@ const RangeTraderPage = () => {
                 {chosenFamily && !durationAllowed ? (
                     <div className='range-message range-message--error'>
                         {durationSupported
-                            ? localize('Choose a duration of at least 15 minutes for scheduled trading.')
+                            ? localize('Choose a duration of at least {{minutes}} minutes for scheduled trading.', { minutes: minimumSeconds / 60 })
                             : localize('Choose a duration supported by Deriv for this contract.')}
                     </div>
                 ) : null}
