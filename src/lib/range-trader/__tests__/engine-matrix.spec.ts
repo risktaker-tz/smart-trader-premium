@@ -218,6 +218,83 @@ describe('verification matrix — engine scenarios', () => {
         expect((await h.store.listPendingEvents(session.id))[0].kind).toBe('bridge_due');
     });
 
+    test('an on-time alarm keeps its scheduled entry when database reads take over two seconds', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const cmd = buildCmd();
+        cmd.strategy = { ...cmd.strategy, grid_seconds: 300, duration_value: 5 };
+        const session = await startSession(deps, cmd);
+        const listLayers = h.store.listLayers.bind(h.store);
+        let delayed = false;
+        h.store.listLayers = async id => {
+            if (!delayed) {
+                delayed = true;
+                h.clock.advance(2270);
+            }
+            return listLayers(id);
+        };
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(1);
+        expect(h.store.intents[0]).toMatchObject({ status: 'confirmed', is_bridge: false });
+        const [opened] = h.store.contracts;
+        expect(opened.expiry_drift_ms).toBeLessThanOrEqual(5000);
+    });
+
+    test('an on-time wake does not relax alignment when the broker quote omits expiry', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, buildCmd());
+        const propose = h.broker.propose.bind(h.broker);
+        h.broker.propose = async request => {
+            const quote = await propose(request);
+            h.clock.advance(5100);
+            return { ...quote, expiryMs: null };
+        };
+        const results = await processDueEvents(deps, session.id);
+        expect(results[0].action).toBe('missed_entry_bridge_queued');
+        expect(h.store.intents[0]).toMatchObject({ status: 'aborted', submitted_utc: null });
+        expect(h.broker.stats.buys).toBe(0);
+    });
+
+    test('a deadline before the first grid stops the session with no purchase or later wakeup', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        h.clock.setTo(T0 - 200_000);
+        const cmd = buildCmd();
+        const deadline = T0 - 10_000;
+        cmd.strategy = { ...cmd.strategy, grid_seconds: 300, duration_value: 5,
+            trading_deadline_utc: new Date(deadline).toISOString() };
+        const session = await startSession(deps, cmd);
+        const events = await h.store.listPendingEvents(session.id);
+        expect(events).toHaveLength(1);
+        expect(events[0].kind).toBe('authorization_deadline');
+        h.clock.setTo(deadline);
+        await processDueEvents(deps, session.id);
+        expect((await h.store.loadSession(session.id))?.status).toBe('stopped');
+        expect(await h.store.listPendingEvents(session.id)).toHaveLength(0);
+        expect(h.broker.stats.buys).toBe(0);
+    });
+
+    test('the deadline stops entries while preserving the open contract settlement wakeup', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const cmd = buildCmd();
+        cmd.strategy = { ...cmd.strategy, grid_seconds: 300, duration_value: 5,
+            trading_deadline_utc: new Date(T0 + 60_000).toISOString() };
+        const session = await startSession(deps, cmd);
+        await processDueEvents(deps, session.id);
+        h.clock.setTo(T0 + 60_000);
+        await processDueEvents(deps, session.id);
+        const events = await h.store.listPendingEvents(session.id);
+        expect(events).toHaveLength(1);
+        expect(events[0].kind).toBe('settlement_reconcile');
+        h.clock.setTo(Date.parse(events[0].due_utc));
+        await processDueEvents(deps, session.id);
+        expect(h.store.settlements).toHaveLength(1);
+        expect(await h.store.listPendingEvents(session.id)).toHaveLength(0);
+        expect(h.broker.stats.buys).toBe(1);
+    });
+
     test('S3: start 12 minutes before → preparation scheduled only when useful; executes next boundary', async () => {
         const h = harness();
         h.clock.setTo(T0 - 12 * 60_000);
