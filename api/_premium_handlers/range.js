@@ -485,9 +485,11 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
             }
         }
         if (signal?.aborted) return;
-        const processed = await processDueEvents(deps, sessionId);
-        if (processed.some(event => event.action === 'settled_next_scheduled')) {
-            await processDueEvents(deps, sessionId);
+        // A settlement can enqueue an immediate entry, which can enqueue a
+        // due bridge. Drain those steps on the same socket before rearming.
+        for (let step = 0; step < 3 && !signal?.aborted; step++) {
+            const processed = await processDueEvents(deps, sessionId);
+            if (!processed.some(event => ['settled_next_scheduled', 'continuation_bridge_queued'].includes(event.action))) break;
         }
     });
     return true;

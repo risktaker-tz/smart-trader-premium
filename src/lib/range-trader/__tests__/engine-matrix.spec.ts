@@ -465,7 +465,6 @@ describe('verification matrix — engine scenarios', () => {
         await processDueEvents(h.deps());
         // Settlement still processed (ledger), but the next entry is gated:
         expect(h.store.settlements.length).toBeGreaterThanOrEqual(1);
-        h.clock.advance(G15 * 1000);
         await processDueEvents(h.deps());
         const rejected = h.store.intents.filter(i => i.status === 'rejected');
         expect(rejected.some(i => i.error?.includes('MEMBERSHIP'))).toBe(true);
@@ -767,6 +766,92 @@ describe('5M Range server execution', () => {
         expect(Date.parse(event.due_utc)).toBe(T0 + gridMs);
     });
 
+    test.each([[59_999, false], [60_000, true]] as const)(
+        'a settlement continuation delayed %dms chooses the correct route', async (delay, bridge) => {
+            const h = harness();
+            const deps = { ...h.deps(), skipBrokerPreparation: true };
+            const session = await startSession(deps, fiveMinuteCommand());
+            await processDueEvents(deps, session.id);
+            const expiry = Date.parse(h.store.contracts[0].expiry_time_utc!);
+            h.clock.setTo(expiry + delay);
+            await processDueEvents(deps, session.id);
+            await processDueEvents(deps, session.id);
+            await processDueEvents(deps, session.id);
+            expect(h.store.intents[1]).toMatchObject({ status: 'confirmed', is_bridge: bridge });
+            expect(Date.parse(h.store.intents[1].requested_expiry_utc!)).toBe(
+                bridge ? T0 + 2 * gridMs : expiry + delay + gridMs
+            );
+            expect(h.broker.stats.buys).toBe(2);
+            await processDueEvents(deps, session.id);
+            expect(h.broker.stats.buys).toBe(2);
+        }
+    );
+
+    test('a continuation quote that crosses the cutoff is never submitted as a full-duration buy', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, fiveMinuteCommand());
+        await processDueEvents(deps, session.id);
+        const expiry = Date.parse(h.store.contracts[0].expiry_time_utc!);
+        const propose = h.broker.propose.bind(h.broker);
+        h.broker.propose = async request => {
+            const quote = await propose(request);
+            if (request.duration === 5) h.clock.advance(1000);
+            return quote;
+        };
+        h.clock.setTo(expiry + 59_500);
+        await processDueEvents(deps, session.id);
+        await processDueEvents(deps, session.id);
+        expect(h.store.intents[1]).toMatchObject({ is_bridge: false, status: 'aborted', submitted_utc: null });
+        await processDueEvents(deps, session.id);
+        expect(h.store.intents[2]).toMatchObject({ is_bridge: true, status: 'confirmed' });
+        expect(h.broker.stats.buys).toBe(2);
+    });
+
+    test.each([[5, false], [60, true]] as const)(
+        'a pre-submission broker cooldown of %ds preserves the continuation rule', async (seconds, bridge) => {
+            const h = harness();
+            const deps = { ...h.deps(), skipBrokerPreparation: true };
+            const session = await startSession(deps, fiveMinuteCommand());
+            await processDueEvents(deps, session.id);
+            const expiry = Date.parse(h.store.contracts[0].expiry_time_utc!);
+            h.clock.setTo(expiry);
+            await processDueEvents(deps, session.id);
+            const lookup = h.broker.getContractsFor.bind(h.broker);
+            h.broker.getContractsFor = async () => {
+                throw Object.assign(new Error('HTTP 429'), { brokerRateLimited: true, retryAfterSeconds: seconds });
+            };
+            await processDueEvents(deps, session.id);
+            expect(h.store.intents[1]).toMatchObject({ status: 'aborted', submitted_utc: null });
+            const [retry] = await h.store.listPendingEvents(session.id);
+            expect(Date.parse(retry.due_utc)).toBe(expiry + seconds * 1000);
+            h.broker.getContractsFor = lookup;
+            h.clock.advance(seconds * 1000 - 1);
+            await processDueEvents(deps, session.id);
+            expect(h.broker.stats.buys).toBe(1);
+            h.clock.advance(1);
+            await processDueEvents(deps, session.id);
+            await processDueEvents(deps, session.id);
+            expect(h.store.intents[h.store.intents.length - 1]).toMatchObject({ is_bridge: bridge, status: 'confirmed' });
+            expect(h.broker.stats.buys).toBe(2);
+        }
+    );
+
+    test('an automatic bridge cannot continue after entitlement is withdrawn', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, fiveMinuteCommand());
+        await processDueEvents(deps, session.id);
+        const expiry = Date.parse(h.store.contracts[0].expiry_time_utc!);
+        h.store.entitlement = { ...h.store.entitlement, autonomous_enabled: false };
+        h.clock.setTo(expiry + 60_000);
+        await processDueEvents(deps, session.id);
+        const [blocked] = await processDueEvents(deps, session.id);
+        expect(blocked.action).toBe('continuation_bridge_blocked');
+        expect(h.store.settlements).toHaveLength(1);
+        expect(h.broker.stats.buys).toBe(1);
+    });
+
     test('the five-minute test grid does not alter Live account duration rules', async () => {
         const h = harness();
         await expect(startSession(h.deps(), {
@@ -776,16 +861,19 @@ describe('5M Range server execution', () => {
     });
 
     test.each([
-        [{ take_profit: 0.5 }, 'tp_hit_stopped', true],
-        [{ stop_loss: 0.5 }, 'sl_hit_stopped', false],
-        [{ max_trades_per_session: 1 }, 'max_trades_stopped', true],
-    ] as const)('settlement applies %o before another order can be submitted', async (limits, action, win) => {
+        [{ take_profit: 0.5 }, 'tp_hit_stopped', true, 0],
+        [{ stop_loss: 0.5 }, 'sl_hit_stopped', false, 0],
+        [{ max_trades_per_session: 1 }, 'max_trades_stopped', true, 0],
+        [{ take_profit: 0.5 }, 'tp_hit_stopped', true, 60_000],
+        [{ stop_loss: 0.5 }, 'sl_hit_stopped', false, 60_000],
+        [{ max_trades_per_session: 1 }, 'max_trades_stopped', true, 60_000],
+    ] as const)('settlement applies %o before another order can be submitted', async (limits, action, win, delay) => {
         const h = harness({ priceWalk: () => win ? 1002 : 998 });
         const command = fiveMinuteCommand();
         const deps = { ...h.deps(), skipBrokerPreparation: true };
         const session = await startSession(deps, { ...command, strategy: { ...command.strategy, ...limits } });
         await processDueEvents(deps, session.id);
-        h.clock.setTo(T0 + gridMs + 800);
+        h.clock.setTo(T0 + gridMs + 800 + delay);
         expect(await processDueEvents(deps, session.id)).toEqual(
             expect.arrayContaining([expect.objectContaining({ action })])
         );
