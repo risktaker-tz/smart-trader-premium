@@ -45,6 +45,13 @@ jobs:
               codes = [e['code'] for e in (data.get('errors') or [])
                        if isinstance(e, dict) and isinstance(e.get('code'), int)]
               print(f"{label}: HTTP {status}, success={data.get('success') is True}, error_codes={codes}", flush=True)
+              if not data.get('success') and label in ('Account Access applications', 'Zero Trust organization'):
+                  for error in data.get('errors') or []:
+                      if isinstance(error, dict) and isinstance(error.get('message'), str):
+                          detail = error['message'].replace(token, '[redacted]').replace(account, '[redacted]')
+                          detail = re.sub(r'(?i)\b[a-f0-9]{32,}\b', '[redacted]', detail)
+                          detail = ' '.join(detail.split())
+                          print(f'{label} API error: {detail[:180]}', flush=True)
               return data.get('result') or {}
 
           for label, prefix in (('User token', '/user'), ('Account token', '/accounts/' + account)):
@@ -73,7 +80,11 @@ jobs:
                       print('Token policy resource kinds: ' + ', '.join(kinds), flush=True)
           base = '/accounts/' + account
           probe('Staging Worker settings', base + '/workers/scripts/smart-traders-premium-staging/settings')
+          probe('Zero Trust organization', base + '/access/organizations')
           probe('Account Access applications', base + '/access/apps?per_page=1')
+          staging_hostname = probe('Staging Worker hostname settings', base + '/workers/scripts/smart-traders-premium-staging/subdomain')
+          if isinstance(staging_hostname, dict) and isinstance(staging_hostname.get('enabled'), bool):
+              print(f"Staging hostnames: workers.dev={staging_hostname['enabled']}, previews={staging_hostname.get('previews_enabled') is True}", flush=True)
           zones = probe('Production zone lookup', '/zones?name=dsmarttraders.com')
           if isinstance(zones, list) and zones:
               zone = zones[0].get('id', '')
