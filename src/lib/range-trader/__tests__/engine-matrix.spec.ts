@@ -591,7 +591,7 @@ describe('verification matrix — engine scenarios', () => {
     });
 });
 
-describe('5M Demo server execution', () => {
+describe('5M Range server execution', () => {
     const gridMs = 300_000;
     const fiveMinuteCommand = () => {
         const cmd = buildCmd();
@@ -600,17 +600,21 @@ describe('5M Demo server execution', () => {
 
     test('the durable schedule buys once per boundary, reconciles and honors Stop', async () => {
         const h = harness();
-        const deps = { ...h.deps(), skipBrokerPreparation: true };
-        h.clock.setTo(T0 - 40_000);
+        const deps = { ...h.deps(), skipBrokerPreparation: true, scheduleEligibilityCheck: true };
+        h.clock.setTo(T0 - 120_000);
         const session = await startSession(deps, fiveMinuteCommand());
         await processDueEvents(deps, session.id);
         expect(h.broker.stats.buys).toBe(0);
-
+        h.clock.setTo(T0 - 60_000);
+        expect(await processDueEvents({ ...deps }, session.id)).toEqual([
+            expect.objectContaining({ kind: 'prepare_entry', action: 'entry_eligibility_checked' }),
+        ]);
+        expect(h.broker.stats.proposals).toBe(0);
         h.clock.setTo(T0);
         await processDueEvents(deps, session.id);
         await processDueEvents({ ...deps }, session.id);
         expect(h.broker.stats.buys).toBe(1);
-        h.clock.setTo(T0 + gridMs - 44_200);
+        h.clock.setTo(T0 + gridMs - 59_200);
         await processDueEvents({ ...deps }, session.id);
         h.clock.setTo(T0 + gridMs + 800);
         await processDueEvents({ ...deps }, session.id);
@@ -689,11 +693,58 @@ describe('5M Demo server execution', () => {
         expect(Date.parse(event.due_utc)).toBe(T0 + gridMs);
     });
 
-    test('a live account cannot arm the five-minute Demo preset', async () => {
+    test('both account kinds accept the same five-minute schedule without using a broker', async () => {
         const h = harness();
-        await expect(startSession(h.deps(), { ...fiveMinuteCommand(), account_kind: 'live' }))
-            .rejects.toMatchObject({ code: 'BAD_GRID' });
+        const session = await startSession(h.deps(), {
+            ...fiveMinuteCommand(), account_kind: 'live', is_virtual: false, loginid: 'CR-MOCK',
+        });
+        expect(session.account_kind).toBe('live');
+        expect(session.strategy.grid_seconds).toBe(300);
         expect(h.broker.stats.buys).toBe(0);
+    });
+
+    test.each([
+        [{ take_profit: 0.5 }, 'tp_hit_stopped', true],
+        [{ stop_loss: 0.5 }, 'sl_hit_stopped', false],
+        [{ max_trades_per_session: 1 }, 'max_trades_stopped', true],
+    ] as const)('settlement applies %o before another order can be submitted', async (limits, action, win) => {
+        const h = harness({ priceWalk: () => win ? 1002 : 998 });
+        const command = fiveMinuteCommand();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, { ...command, strategy: { ...command.strategy, ...limits } });
+        await processDueEvents(deps, session.id);
+        h.clock.setTo(T0 + gridMs + 800);
+        expect(await processDueEvents(deps, session.id)).toEqual(
+            expect.arrayContaining([expect.objectContaining({ action })])
+        );
+        h.clock.setTo(T0 + 2 * gridMs);
+        await processDueEvents(deps, session.id);
+        expect(h.broker.stats.buys).toBe(1);
+    });
+
+    test('a settlement connection failure retries without buying through an uncertain position', async () => {
+        const h = harness();
+        const deps = { ...h.deps(), skipBrokerPreparation: true };
+        const session = await startSession(deps, fiveMinuteCommand());
+        await processDueEvents(deps, session.id);
+        const openContract = h.broker.openContract.bind(h.broker);
+        let offline = true;
+        h.broker.openContract = async id => {
+            if (offline) throw Object.assign(new Error('Deriv connection unavailable'), { statusCode: 502 });
+            return openContract(id);
+        };
+        h.clock.setTo(T0 + gridMs + 800);
+        await processDueEvents(deps, session.id);
+        expect(h.store.settlements).toHaveLength(0);
+        expect(h.broker.stats.buys).toBe(1);
+        offline = false;
+        h.clock.advance(5_000);
+        await processDueEvents(deps, session.id);
+        expect(h.store.settlements).toHaveLength(1);
+        expect(h.broker.stats.buys).toBe(1);
+        expect((await h.store.listPendingEvents(session.id)).some(
+            event => event.kind === 'entry_due' && Date.parse(event.due_utc) === T0 + 2 * gridMs
+        )).toBe(true);
     });
 });
 

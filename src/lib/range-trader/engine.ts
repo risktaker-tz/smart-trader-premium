@@ -25,8 +25,7 @@ import {
     TERMINAL_SESSION_STATUSES,
     ContractStatus,
     GRID_PRESETS_SECONDS,
-    DEMO_RANGE_MIN_SECONDS,
-    LIVE_RANGE_MIN_SECONDS,
+    RANGE_MIN_SECONDS,
 } from './types';
 import {
     boundaryId,
@@ -37,12 +36,13 @@ import {
 import { BrokerDurationCaps, planBridge, supportsDuration } from './force-sync';
 import { Broker } from './broker';
 import { UNIT_MS } from './types';
-import { buildDedupeKey, makeEvent, PREPARE_HORIZON_MS } from './events';
+import { buildDedupeKey, makeEvent, rangeWatchLeadMs } from './events';
 import { advanceManagedStake, evaluateRisk, nextManagedStake, nextRecoveryStake } from './risk';
 import { makeId, RangeStore } from './store';
 
 export interface EngineDeps {
     skipBrokerPreparation?: boolean;
+    scheduleEligibilityCheck?: boolean;
     store: RangeStore;
     broker: Broker;
     clock: { nowMs(): number };
@@ -203,13 +203,14 @@ const scheduleNextEntry = async (
     await deps.store.putEvent(entry);
     // Optional prepare horizon: only when there is a meaningful gap to fill
     // (auth/quote warming). It NEVER delays an entry that is already due.
-    if (!deps.skipBrokerPreparation && boundary - now > PREPARE_HORIZON_MS) {
+    const leadMs = rangeWatchLeadMs(layer.boundary_seconds);
+    if ((!deps.skipBrokerPreparation || deps.scheduleEligibilityCheck) && boundary - now > leadMs) {
         const prep = makeEvent({
             id: makeId(),
             sessionId: session.id,
             layerId: layer.id,
             kind: 'prepare_entry',
-            dueMs: boundary - PREPARE_HORIZON_MS,
+            dueMs: boundary - leadMs,
             dedupeKey: buildDedupeKey(layer.id, 'prepare_entry', boundary),
             nowMs: now,
             payload: { boundary_ms: boundary },
@@ -295,9 +296,7 @@ const settleContractOnce = async (
 
 export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise<RangeSession> => {
     const now = cmd.nowMs ?? deps.clock.nowMs();
-    const minimum = cmd.account_kind === 'practice' ? DEMO_RANGE_MIN_SECONDS : LIVE_RANGE_MIN_SECONDS;
-    if (cmd.strategy.grid_seconds < minimum ||
-        !GRID_PRESETS_SECONDS.includes(cmd.strategy.grid_seconds as (typeof GRID_PRESETS_SECONDS)[number])) {
+    if (!GRID_PRESETS_SECONDS.includes(cmd.strategy.grid_seconds as (typeof GRID_PRESETS_SECONDS)[number])) {
         throw new EngineError(`Grid preset ${cmd.strategy.grid_seconds}s is not an approved preset.`, 'BAD_GRID');
     }
     if (!(cmd.strategy.duration_value > 0)) throw new EngineError('Duration must be positive.', 'BAD_DURATION');
@@ -307,8 +306,8 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
 
     const durationSeconds = cmd.strategy.duration_value * UNIT_MS[cmd.strategy.duration_unit] / 1000;
     if (!Number.isFinite(durationSeconds) ||
-        (durationSeconds < minimum && !cmd.strategy.allow_sub_15m_supervised)) {
-        throw new EngineError(`Scheduled contracts require at least ${minimum / 60} minutes.`, 'SUB_GRID_MIN');
+        (durationSeconds < RANGE_MIN_SECONDS && !cmd.strategy.allow_sub_15m_supervised)) {
+        throw new EngineError(`Scheduled contracts require at least ${RANGE_MIN_SECONDS / 60} minutes.`, 'SUB_GRID_MIN');
     }
 
     const nowIso = toUtcIso(now);
@@ -839,8 +838,8 @@ const attemptPurchase = async (
     // reconciliation (plus a bounded poll fallback).
     const expiryMs = buyResult.expiryMs ?? expiryTarget;
     const now2 = deps.clock.nowMs();
-    const fiveMinuteGrid = layer.boundary_seconds === DEMO_RANGE_MIN_SECONDS;
-    const expiryLeadMs = fiveMinuteGrid ? 45_000 : PREPARE_HORIZON_MS;
+    const fiveMinuteGrid = layer.boundary_seconds === RANGE_MIN_SECONDS;
+    const expiryLeadMs = rangeWatchLeadMs(layer.boundary_seconds);
     if (expiryMs - now2 > expiryLeadMs) {
         await deps.store.putEvent(
             makeEvent({
@@ -921,8 +920,12 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
                     }
                 }
             }
-            if (isBrokerRateLimit(e) && event.layer_id && ['pre_expiry', 'settlement_reconcile'].includes(event.kind)) {
-                const retryAt = brokerRetryAt(deps.clock.nowMs(), e);
+            if (event.layer_id && ['pre_expiry', 'settlement_reconcile'].includes(event.kind) &&
+                (e as { statusCode?: number })?.statusCode !== 401) {
+                const now = deps.clock.nowMs();
+                const retryCount = Number(event.payload?.reconcile_retries ?? 0) + 1;
+                const retryAt = isBrokerRateLimit(e) ? brokerRetryAt(now, e)
+                    : now + Math.min(60_000, 5_000 * 2 ** Math.min(retryCount - 1, 4));
                 await deps.store.putEvent(makeEvent({
                     id: makeId(),
                     sessionId: event.session_id,
@@ -930,9 +933,11 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
                     kind: 'settlement_reconcile',
                     dueMs: retryAt,
                     dedupeKey: buildDedupeKey(event.layer_id, 'settlement_reconcile', retryAt),
-                    nowMs: deps.clock.nowMs(),
-                    payload: event.payload ?? undefined,
+                    nowMs: now,
+                    payload: { ...event.payload, reconcile_retries: retryCount },
                 }));
+                if (retryCount === 1) await incident(deps, 'reconcile_retry', 'warn',
+                    'Contract status was unavailable. Settlement monitoring will retry.', event.session_id, event.layer_id);
                 await deps.store.markEvent(event.id, 'done');
                 continue;
             }
@@ -982,6 +987,14 @@ const handleEvent = async (deps: EngineDeps, event: RangeEvent): Promise<Process
 
     switch (event.kind) {
         case 'prepare_entry': {
+            if (deps.scheduleEligibilityCheck) {
+                const eligibility = await deps.store.getEntitlement(session.user_id);
+                const deadline = session.strategy.trading_deadline_utc;
+                const eligible = eligibility.subscription_active && eligibility.trading_enabled &&
+                    eligibility.global_new_buys_enabled && eligibility.autonomous_enabled && eligibility.deriv_token_valid &&
+                    (!deadline || deps.clock.nowMs() < Date.parse(deadline));
+                return { ...base, action: eligible ? 'entry_eligibility_checked' : 'entry_eligibility_blocked' };
+            }
             if (deps.skipBrokerPreparation) return { ...base, action: 'prepare_skipped_to_conserve_connections' };
             // Optional preparation: refresh broker timing/availability only if
             // the entry is still meaningful. Never a forced wait.
@@ -1307,7 +1320,7 @@ const reconcileEvent = async (
         // An open contract with a known expiry cannot settle before that expiry.
         const expiryMs = contract.expiry_time_utc ? Date.parse(contract.expiry_time_utc) : expectedExpiry;
         const now = deps.clock.nowMs();
-        const nextPollMs = layer.boundary_seconds === DEMO_RANGE_MIN_SECONDS && expiryMs != null && expiryMs > now
+        const nextPollMs = layer.boundary_seconds === RANGE_MIN_SECONDS && expiryMs != null && expiryMs > now
             ? expiryMs
             : Math.max(now, Number.isFinite(expiryMs) ? expiryMs! : now) + (deps.reconcilePollMs ?? 2000);
         await deps.store.putEvent(
@@ -1399,7 +1412,7 @@ const reconcileEvent = async (
 
     if (layer.suppress_auto_replace) return { ...base, action: 'settled_no_continuation' };
 
-    if (layer.boundary_seconds === DEMO_RANGE_MIN_SECONDS) {
+    if (layer.boundary_seconds === RANGE_MIN_SECONDS) {
         const lastEntry = Date.parse(contract.purchase_time_utc ?? layer.last_entry_utc ?? '');
         await scheduleNextEntry(deps, fresh, layer, Number.isFinite(lastEntry) ? lastEntry : undefined, true);
         return { ...base, action: 'settled_next_scheduled' };

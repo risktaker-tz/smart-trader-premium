@@ -117,3 +117,7 @@ export const makeEvent = (args: {
 
 /** The prepare horizon: at most ~3 minutes before an entry/expiry — OPTIONAL. */
 export const PREPARE_HORIZON_MS = 3 * 60 * 1000;
+
+/** Shorter grids need a shorter eligibility and near-expiry observation window. */
+export const rangeWatchLeadMs = (gridSeconds: number): number =>
+    Math.min(PREPARE_HORIZON_MS, Math.max(60_000, Math.floor(gridSeconds / 300) * 60_000));

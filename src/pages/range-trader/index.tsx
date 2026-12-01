@@ -23,7 +23,7 @@ import '../../components/premium/premium.scss';
 import './range-trader.scss';
 import RangeActivityDrawer from './range-activity-drawer';
 import RangeResaleQuote from './range-resale-quote';
-import { DEMO_RANGE_MIN_SECONDS, GRID_PRESETS_SECONDS, LIVE_RANGE_MIN_SECONDS, RANGE_ACTIVATION_OPTIONS, TERMINAL_SESSION_STATUSES, UNIT_MS, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
+import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, TERMINAL_SESSION_STATUSES, UNIT_MS, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
 import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
@@ -189,7 +189,6 @@ const RangeTraderPage = () => {
     const { client, run_panel } = useStore();
     const selectedLoginId = client.loginid;
     const isPractice = Boolean(client.is_virtual);
-    const minimumDurationSeconds = isPractice ? DEMO_RANGE_MIN_SECONDS : LIVE_RANGE_MIN_SECONDS;
     /* connections + catalog */
     const [connections, setConnections] = useState<TConnection[]>([]);
     const connection = connections.find(item => item.loginid === selectedLoginId && item.is_virtual === isPractice);
@@ -226,9 +225,8 @@ const RangeTraderPage = () => {
     const barrierValid = !barrierType || (barrierType === 'digit' ? /^\d$/ : /^[+-]?\d+(?:\.\d+)?$/).test(barrier.trim());
 
     /* card 2 — grid + duration */
-    const [requestedGridSeconds, setGridSeconds] = useState(LIVE_RANGE_MIN_SECONDS);
-    const gridSeconds = Math.max(requestedGridSeconds, minimumDurationSeconds);
-    const [durationValue, setDurationValue] = useState(15);
+    const [gridSeconds, setGridSeconds] = useState(RANGE_DEFAULT_SECONDS);
+    const [durationValue, setDurationValue] = useState(RANGE_DEFAULT_SECONDS / 60);
     const [durationUnit, setDurationUnit] = useState<DurationUnit>('m');
     const [nowMs, setNowMs] = useState(Date.now());
 
@@ -431,7 +429,7 @@ const RangeTraderPage = () => {
         return result;
     }, [chosenFamily]);
     const durationSupported = supportsDuration(caps[durationUnit], durationValue);
-    const durationAllowed = durationSupported && durationValue * UNIT_MS[durationUnit] / 1000 >= minimumDurationSeconds;
+    const durationAllowed = durationSupported && durationValue * UNIT_MS[durationUnit] / 1000 >= RANGE_MIN_SECONDS;
     const tradeSelection = selectedSide && barrierValid && durationAllowed ? {
         symbol,
         contract_type: selectedSide.code,
@@ -757,7 +755,7 @@ const RangeTraderPage = () => {
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Entry grid')}>
                         <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
-                            {PRESETS.filter(p => p.value >= minimumDurationSeconds).map((p) => (
+                            {PRESETS.map((p) => (
                                 <option key={p.value} value={p.value}>{p.label}</option>
                             ))}
                         </select>
@@ -805,7 +803,7 @@ const RangeTraderPage = () => {
                 {chosenFamily && !durationAllowed ? (
                     <div className='range-message range-message--error'>
                         {durationSupported
-                            ? localize('Choose a duration of at least {{minutes}} minutes for scheduled trading.', { minutes: minimumDurationSeconds / 60 })
+                            ? localize('Choose a duration of at least {{minutes}} minutes for scheduled trading.', { minutes: RANGE_MIN_SECONDS / 60 })
                             : localize('Choose a duration supported by Deriv for this contract.')}
                     </div>
                 ) : null}

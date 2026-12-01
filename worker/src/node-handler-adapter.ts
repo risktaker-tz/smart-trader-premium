@@ -13,7 +13,7 @@ const directHandlers = new Map([
 
 export interface RangeScheduler {
     enabled: boolean;
-    arm(sessionId: string): void;
+    arm(sessionId: string): Promise<boolean>;
 }
 
 export async function runPremiumHandler(request: Request, action: string, rangeScheduler: RangeScheduler): Promise<Response> {
