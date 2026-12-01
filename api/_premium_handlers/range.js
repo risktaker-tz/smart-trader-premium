@@ -71,6 +71,66 @@ const getConnection = async (supabase, userId, connectionId) => {
 const liveBlocked = (accountKind) =>
     accountKind === 'live' && process.env.PRODUCTION_TRADING_ENABLED !== 'true';
 
+// Resolve the broker connection for a persisted session. A session keeps the
+// connection id it was started with; when that row has since been revoked or
+// deactivated (the operator re-linked the Deriv account), fall back to the
+// owner's ACTIVE connection for the SAME login and account kind. Without this,
+// every already-queued session silently strands after a reconnect.
+const resolveSessionConnection = async (supabase, session) => {
+    const direct = await getConnection(supabase, session.user_id, session.deriv_connection_id);
+    if (direct) return direct;
+    const { data: rows, error } = await supabase
+        .from('deriv_connections')
+        .select('id,loginid,is_virtual,currency,status,encrypted_token,token_iv,token_tag')
+        .eq('user_id', session.user_id)
+        .eq('loginid', session.loginid)
+        .eq('is_virtual', session.account_kind === 'practice')
+        .eq('status', 'active')
+        .is('revoked_at', null)
+        .order('created_at', { ascending: false })
+        .limit(1);
+    if (error) throw error;
+    const row = (rows || [])[0];
+    if (!row) return null;
+    return {
+        row,
+        creds: {
+            token: decryptSecret(row.encrypted_token, row.token_iv, row.token_tag),
+            connectionId: row.id,
+            loginid: row.loginid,
+            is_virtual: row.is_virtual,
+            currency: row.currency,
+        },
+    };
+};
+
+// Make scheduler suspensions observable: a saved eligible session that the
+// runner refuses to execute must leave a trace with the specific reason.
+// Throttled so a permanently suspended session cannot flood the journal.
+const SUSPENSION_JOURNAL_KIND = 'scheduler_suspended';
+const SUSPENSION_THROTTLE_MS = 30 * 60_000;
+const journalSchedulerSuspension = async (supabase, sessionId, reason) => {
+    try {
+        const since = new Date(Date.now() - SUSPENSION_THROTTLE_MS).toISOString();
+        const { data: recent } = await supabase
+            .from('range_journal_entries')
+            .select('id')
+            .eq('session_id', sessionId)
+            .eq('kind', SUSPENSION_JOURNAL_KIND)
+            .gte('at_utc', since)
+            .limit(1);
+        if (recent && recent.length) return;
+        await supabase.from('range_journal_entries').insert({
+            session_id: sessionId,
+            kind: SUSPENSION_JOURNAL_KIND,
+            at_utc: new Date().toISOString(),
+            detail: { reason },
+        });
+    } catch {
+        // Observation is best-effort — never block the scheduler on it.
+    }
+};
+
 const finalizeRequestedStop = async (supabase, sessionId) => {
     const { data, error } = await supabase.rpc('fn_range_finalize_requested_stop', { p_session_id: sessionId });
     if (error) throw error;
@@ -288,6 +348,7 @@ module.exports = async (req, res) => {
             const armed = await req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
                 session,
+                scheduler_armed: armed !== false,
                 note: armed === false
                     ? 'The range session was saved. The scheduler will retry the alarm handoff.'
                     : 'Range session saved on the UTC grid. The coordinator purchases at eligible boundaries even when your browser is offline.',
@@ -301,31 +362,32 @@ module.exports = async (req, res) => {
                 p_user_id: user.id,
             });
             if (error) throw error;
-            if (data?.stopped) req.rangeScheduler?.arm(sessionId);
-            return sendJson(res, 200, data);
+            let schedulerArmed = null;
+            if (data?.stopped) schedulerArmed = (await req.rangeScheduler?.arm(sessionId)) !== false;
+            return sendJson(res, 200, { ...data, scheduler_armed: schedulerArmed });
         }
 
         if (op === 'force_sync') {
             const session = await (new SupabaseRangeStore(supabase)).loadSession(String(body.session_id || ''));
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
             if (liveBlocked(session.account_kind)) return sendJson(res, 403, { error: 'Live Range Trader purchases are paused.' });
-            const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
-            if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
+            const conn = await resolveSessionConnection(supabase, session);
+            if (!conn) return sendJson(res, 400, { code: 'DERIV_CONNECTION_RELINK_REQUIRED', error: 'This session has no active Deriv connection for its login — reconnect the account and try again.' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const result = await forceSyncLayer(deps, session.id, String(body.layer_id || ''), actor, { queue: true });
             const armed = await req.rangeScheduler?.arm(session.id);
             if (armed === false) return sendJson(res, 200, {
-                ...result, reason: 'Force Sync was saved. The scheduler will retry the alarm handoff if the target is still eligible.',
+                ...result, scheduler_armed: false, reason: 'Force Sync was saved. The scheduler will retry the alarm handoff if the target is still eligible.',
             });
-            return sendJson(res, 200, result);
+            return sendJson(res, 200, { ...result, scheduler_armed: armed !== false });
         }
 
         if (op === 'add_layer') {
             const store = new SupabaseRangeStore(supabase);
             const session = await store.loadSession(String(body.session_id || ''));
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
-            const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
-            if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
+            const conn = await resolveSessionConnection(supabase, session);
+            if (!conn) return sendJson(res, 400, { code: 'DERIV_CONNECTION_RELINK_REQUIRED', error: 'This session has no active Deriv connection for its login — reconnect the account and try again.' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const layer = await addLayer(deps, session.id, {
                 symbol: String(body.layer && body.layer.symbol || ''),
@@ -334,8 +396,8 @@ module.exports = async (req, res) => {
                 barrier: body.layer && body.layer.barrier,
                 barrier_offset: body.layer && body.layer.barrier_offset,
             }, actor);
-            req.rangeScheduler?.arm(session.id);
-            return sendJson(res, 200, { layer });
+            const armed = await req.rangeScheduler?.arm(session.id);
+            return sendJson(res, 200, { layer, scheduler_armed: armed !== false });
         }
 
         if (op === 'stop_layer') {
@@ -351,8 +413,8 @@ module.exports = async (req, res) => {
             const store = new SupabaseRangeStore(supabase);
             const session = await store.loadSession(String(body.session_id || ''));
             if (!session || session.user_id !== user.id) return sendJson(res, 404, { error: 'Session not found' });
-            const conn = await getConnection(supabase, user.id, session.deriv_connection_id);
-            if (!conn) return sendJson(res, 400, { error: 'Deriv connection inactive' });
+            const conn = await resolveSessionConnection(supabase, session);
+            if (!conn) return sendJson(res, 400, { code: 'DERIV_CONNECTION_RELINK_REQUIRED', error: 'This session has no active Deriv connection for its login — reconnect the account and try again.' });
             const deps = buildDeps(supabase, new DerivBroker(conn.creds, supabase));
             const scope = ['one', 'selected', 'all_eligible'].includes(body.scope) ? body.scope : 'one';
             const ids = Array.isArray(body.contract_row_ids) ? body.contract_row_ids.map(String) : [];
@@ -471,11 +533,22 @@ module.exports.nextRangeEvent = async sessionId => {
 module.exports.runRangeEvents = async (sessionId, signal) => {
     const supabase = serviceClient();
     const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
-    if (!session || liveBlocked(session.account_kind)) return false;
+    if (!session) return false;
+    if (liveBlocked(session.account_kind)) {
+        await journalSchedulerSuspension(supabase, sessionId, 'live_trading_disabled');
+        return false;
+    }
 
-    const connection = await getConnection(supabase, session.user_id, session.deriv_connection_id);
-    if (!connection || connection.row.loginid !== session.loginid ||
-        connection.row.is_virtual !== (session.account_kind === 'practice')) return false;
+    const connection = await resolveSessionConnection(supabase, session);
+    if (!connection) {
+        await journalSchedulerSuspension(supabase, sessionId, 'connection_inactive');
+        return false;
+    }
+    if (connection.row.loginid !== session.loginid ||
+        connection.row.is_virtual !== (session.account_kind === 'practice')) {
+        await journalSchedulerSuspension(supabase, sessionId, 'connection_identity_mismatch');
+        return false;
+    }
     const broker = new DerivBroker(connection.creds, supabase);
     const deps = buildDeps(supabase, broker);
     await broker.run(async () => {

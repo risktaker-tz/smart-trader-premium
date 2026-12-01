@@ -173,11 +173,40 @@ export default {
             fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${params}`, { headers }),
             fetch(`${env.SUPABASE_URL}/rest/v1/range_sessions?${stoppingParams}`, { headers }),
         ]);
-        if (!res.ok) throw new Error('Range event sweep query failed');
         if (!stopping.ok) throw new Error('Range Stop sweep query failed');
-        const events = await res.json() as Array<{
-            session_id: string; due_utc: string; range_sessions: { account_kind: string };
-        }>;
+        // The joined event query depends on PostgREST resolving the
+        // range_events → range_sessions relationship. If that ever fails
+        // (schema drift, relationship ambiguity), fall back to a plain event
+        // scan plus a session-kind lookup so the recovery layer survives
+        // instead of silently dying every cron tick.
+        let events: Array<{ session_id: string; due_utc: string; range_sessions: { account_kind: string } }>;
+        if (res.ok) {
+            events = await res.json() as Array<{ session_id: string; due_utc: string; range_sessions: { account_kind: string } }>;
+        } else {
+            console.error('Range event sweep joined query failed; falling back', res.status);
+            const plainParams = new URLSearchParams({
+                select: 'session_id,due_utc',
+                status: 'eq.pending',
+                or: `(due_utc.lte.${now},and(kind.in.(entry_due,bridge_due),due_utc.lte.${horizon}))`,
+                order: 'due_utc.asc', limit: '100',
+            });
+            const fallback = await fetch(`${env.SUPABASE_URL}/rest/v1/range_events?${plainParams}`, { headers });
+            if (!fallback.ok) throw new Error('Range event sweep query failed (joined and plain forms)');
+            const raw = await fallback.json() as Array<{ session_id: string; due_utc: string }>;
+            const ids = [...new Set(raw.map(item => item.session_id))];
+            const kinds = ids.length
+                ? await fetch(`${env.SUPABASE_URL}/rest/v1/range_sessions?${
+                    new URLSearchParams({ select: 'id,account_kind', id: `in.(${ids.join(',')})` })
+                }`, { headers })
+                : null;
+            const kindRows = kinds && kinds.ok
+                ? await kinds.json() as Array<{ id: string; account_kind: string }>
+                : [];
+            const kindById = new Map(kindRows.map(row => [row.id, row.account_kind]));
+            events = raw
+                .filter(item => kindById.has(item.session_id))
+                .map(item => ({ ...item, range_sessions: { account_kind: kindById.get(item.session_id)! } }));
+        }
         const sessionsToWake = events
             .filter(event => event.range_sessions.account_kind === 'practice' ||
                 (env.PRODUCTION_TRADING_ENABLED === 'true' && Date.parse(event.due_utc) <= Date.parse(now)))

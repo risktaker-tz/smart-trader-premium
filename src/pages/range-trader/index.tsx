@@ -525,10 +525,14 @@ const RangeTraderPage = () => {
     };
 
     const stopSession = async () => {
-        if (!active || !(await guard())) return;
+        const target = active;
+        if (!target || !(await guard())) return;
         try {
-            const res = await premiumRequest('/range', { method: 'POST', body: { op: 'stop', session_id: active.session.id } });
-            if (res.ok) notify('info', 'Stop requested — open contracts keep reconciling; no further purchases.');
+            const res = await premiumRequest<{ stopped?: boolean; reason?: string }>('/range', { method: 'POST', body: { op: 'stop', session_id: target.session.id } });
+            if (res.ok && res.data?.stopped) notify('info', 'Stop accepted — no further purchases; open contracts keep reconciling until their outcome is known.');
+            else if (res.ok) notify('error', res.data?.reason
+                ? localize('Stop not applied: ') + res.data.reason
+                : localize('Stop not applied — this session is already stopped or is not active.'));
             else notify('error', res.error || 'Stop failed');
             await loadSessions();
         } finally {
@@ -542,10 +546,24 @@ const RangeTraderPage = () => {
     const defaultSyncLayer = active?.layers.find(canForceSync);
 
     const forceSync = async (layer: TLayer) => {
-        if (!active || !canForceSync(layer) || !(await guard())) return;
+        const target = active;
+        if (!target || !(await guard())) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
         setMessage(null);
+        // Surface the actual blocking reason instead of leaving the button
+        // silently disabled.
+        if (!canExtendSession) {
+            if (!connectionId) notify('error', localize('Reconnect this Deriv account before using Force Sync.'));
+            else notify('error', localize('This session cannot accept a Force Sync entry in its current state.'));
+            return;
+        }
+        if (!canForceSync(layer)) {
+            if (layer.suppress_auto_replace) notify('error', localize('This layer was stopped or sold — Force Sync is unavailable.'));
+            else if (layer.status !== 'waiting_boundary') notify('error', localize('Force Sync needs a layer waiting for its boundary.'));
+            else notify('error', localize('Settle or stop the open contract on this layer before Force Sync.'));
+            return;
+        }
         try {
             if (connectionNeedsRefresh && !await linkSelectedAccount()) return;
             if (client.loginid !== selectedLoginId) return;
@@ -569,14 +587,29 @@ const RangeTraderPage = () => {
     };
 
     const addLayer = async () => {
-        if (!active || !canExtendSession || !tradeSelection || !(await guard())) return;
+        const target = active;
+        if (!target || !(await guard())) return;
+        // Surface the actual blocking reason instead of leaving the button
+        // silently disabled.
+        if (!canExtendSession) {
+            if (!connectionId) notify('error', localize('Reconnect this Deriv account to add a layer to this session.'));
+            else notify('error', localize('This session cannot accept a layer in its current state.'));
+            return;
+        }
+        if (!tradeSelection) {
+            notify('error', localize('Select a market and contract direction first — the new layer runs its own copy of that selection.'));
+            return;
+        }
         try {
-            const res = await premiumRequest('/range', {
+            const res = await premiumRequest<{ layer?: TLayer; scheduler_armed?: boolean }>('/range', {
                 method: 'POST',
-                body: { op: 'add_layer', session_id: active.session.id, layer: tradeSelection },
+                body: { op: 'add_layer', session_id: target.session.id, layer: tradeSelection },
             });
-            if (res.ok) notify('info', 'Layer added with its own independent schedule.');
-            else notify('error', res.error || 'Could not add layer');
+            if (res.ok && res.data?.layer) {
+                notify('info', res.data.scheduler_armed === false
+                    ? 'Layer saved — its schedule continues on the next coordinator wake.'
+                    : 'Layer added with its own independent schedule.');
+            } else notify('error', res.error || 'Could not add layer');
             await loadSessions();
         } finally {
             setBusy(false);
@@ -584,9 +617,12 @@ const RangeTraderPage = () => {
     };
 
     const stopLayer = async (layerId: string) => {
-        if (!active || !(await guard())) return;
+        const target = active;
+        if (!target || !(await guard())) return;
         try {
-            await premiumRequest('/range', { method: 'POST', body: { op: 'stop_layer', session_id: active.session.id, layer_id: layerId } });
+            const res = await premiumRequest<{ stopped?: boolean }>('/range', { method: 'POST', body: { op: 'stop_layer', session_id: target.session.id, layer_id: layerId } });
+            if (res.ok) notify('info', localize('Layer stopped — its future entries are cancelled; an open contract on it keeps reconciling.'));
+            else notify('error', res.error || localize('Layer Stop failed — the layer is unchanged.'));
             await loadSessions();
         } finally {
             setBusy(false);
@@ -898,7 +934,7 @@ const RangeTraderPage = () => {
                             <Chip tone={l.suppress_auto_replace ? 'settled' : 'open'}>{l.status.replace(/_/g, ' ')}</Chip>
                             <span>{localize('next')}: {localTime(l.next_boundary_utc)}</span>
                             <span className={signed(l.cumulative_pl)}>{money(l.cumulative_pl)}</span>
-                            <button className='range-btn range-btn--ghost' disabled={busy || !canForceSync(l)}
+                            <button className='range-btn range-btn--ghost' disabled={busy || !active}
                                 aria-label={localize('Force Sync {{layer}}', { layer: l.label })}
                                 onClick={() => void forceSync(l)}>
                                 <TimerReset size={15} /> {localize('Force Sync')}
@@ -906,7 +942,7 @@ const RangeTraderPage = () => {
                             <button className='range-btn range-btn--ghost' onClick={() => stopLayer(l.id)}>{localize('Stop layer')}</button>
                         </div>
                     ))}
-                    <button className='range-btn range-btn--ghost' disabled={busy || !canExtendSession || !tradeSelection} onClick={addLayer}>
+                    <button className='range-btn range-btn--ghost' disabled={busy || !active} onClick={addLayer}>
                         {localize(`Add layer on ${symbol} · ${gridLabel(gridSeconds)}`)}
                     </button>
                 </div>

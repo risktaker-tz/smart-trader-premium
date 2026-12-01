@@ -2,6 +2,10 @@ import rangeHandler from '../../api/_premium_handlers/range.js';
 import type { Env } from './index';
 
 export class RangeCoordinator {
+    private static readonly BASE_BACKOFF_MS = 60_000;
+    private static readonly MAX_BACKOFF_MS = 300_000;
+    private static readonly BACKOFF_KEY = 'runFailureAttempts';
+
     private tail: Promise<unknown> = Promise.resolve();
     private preparation?: AbortController;
 
@@ -47,7 +51,34 @@ export class RangeCoordinator {
             const preparation = new AbortController();
             this.preparation = preparation;
             try {
-                if (await rangeHandler.runRangeEvents(sessionId, preparation.signal)) await this.arm(sessionId);
+                const ran = await rangeHandler.runRangeEvents(sessionId, preparation.signal);
+                // A completed run reset any failure streak; policy suspensions
+                // return false and keep the cron sweep as their backstop.
+                await this.state.storage.delete(RangeCoordinator.BACKOFF_KEY);
+                if (ran) await this.arm(sessionId);
+            } catch (error) {
+                // A transient failure (database, broker socket) consumed this
+                // alarm: re-arm with bounded backoff, capped at the next
+                // pending event's due time, so durable work is not stranded
+                // until the cron sweep. Never tight-loop a persistently
+                // failing runner — the delay grows to the cron cadence.
+                try {
+                    const attempts = ((await this.state.storage.get<number>(RangeCoordinator.BACKOFF_KEY)) ?? 0) + 1;
+                    await this.state.storage.put(RangeCoordinator.BACKOFF_KEY, attempts);
+                    const backoffAt = Date.now() + Math.min(
+                        RangeCoordinator.BASE_BACKOFF_MS * attempts,
+                        RangeCoordinator.MAX_BACKOFF_MS
+                    );
+                    const dueRaw = await rangeHandler.nextRangeEvent(sessionId).catch(() => null);
+                    const dueAt = dueRaw ? Math.max(Date.parse(dueRaw), Date.now()) : null;
+                    const alarmAt = dueAt !== null ? Math.min(backoffAt, dueAt) : backoffAt;
+                    if (await this.state.storage.getAlarm() !== alarmAt) {
+                        await this.state.storage.setAlarm(alarmAt);
+                    }
+                    console.error('Range coordinator run failed; re-armed with backoff', String((error as Error)?.message || error));
+                } catch {
+                    console.error('Range coordinator run failed; backoff re-arm unavailable');
+                }
             } finally {
                 this.preparation = undefined;
             }

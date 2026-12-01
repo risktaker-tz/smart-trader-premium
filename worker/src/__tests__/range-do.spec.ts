@@ -39,6 +39,7 @@ const handler = () =>
 interface FakeStorage {
     get: (key: string) => Promise<unknown>;
     put: (key: string, value: unknown) => Promise<void>;
+    delete: (key: string) => Promise<void>;
     deleteAlarm: () => Promise<void>;
     getAlarm: () => Promise<number | null>;
     setAlarm: (time: number) => Promise<void>;
@@ -52,6 +53,9 @@ const makeState = () => {
         get: async (key: string) => map.get(key),
         put: async (key: string, value: unknown) => {
             map.set(key, value);
+        },
+        delete: async (key: string) => {
+            map.delete(key);
         },
         deleteAlarm: async () => {
             calls.deleteAlarm += 1;
@@ -280,5 +284,71 @@ describe('RangeCoordinator — rescue semantics', () => {
         await running;
         expect(observedSignal!.aborted).toBe(true);
         expect(h.runRangeEvents.mock.calls.length).toBe(1);
+    });
+});
+
+describe('RangeCoordinator — transient failure backoff', () => {
+    test('a runner that throws re-arms with bounded backoff instead of stranding the wake', async () => {
+        const { coordinator, map, alarmRef } = makeDo();
+        const h = handler();
+        const sessionId = '22222222-2222-4222-8222-222222222222';
+        map.set('sessionId', sessionId);
+        h.runRangeEvents.mockRejectedValueOnce(new Error('database unreachable'));
+
+        await coordinator.alarm();
+
+        const alarmAt = alarmRef();
+        expect(alarmAt).not.toBeNull();
+        const delay = alarmAt! - Date.now();
+        expect(delay).toBeGreaterThanOrEqual(55_000); // base backoff
+        expect(delay).toBeLessThanOrEqual(305_000);   // bounded maximum
+    });
+
+    test('the backoff is capped at the next pending event due time', async () => {
+        const { coordinator, map, alarmRef } = makeDo();
+        const h = handler();
+        const sessionId = '33333333-3333-4333-8333-333333333333';
+        map.set('sessionId', sessionId);
+        h.runRangeEvents.mockRejectedValueOnce(new Error('broker socket lost'));
+        h.nextRangeEvent.mockResolvedValue(new Date(Date.now() + 20_000).toISOString());
+
+        await coordinator.alarm();
+
+        const alarmAt = alarmRef();
+        expect(alarmAt).not.toBeNull();
+        expect(alarmAt! - Date.now()).toBeLessThanOrEqual(21_000);
+    });
+
+    test('a completed run clears the failure streak and rearms normally', async () => {
+        const { coordinator, map, alarmRef } = makeDo();
+        const h = handler();
+        const sessionId = '44444444-4444-4444-8444-444444444444';
+        map.set('sessionId', sessionId);
+        // A far-future event so the failure backoff is not capped by it.
+        h.nextRangeEvent.mockResolvedValue(new Date(Date.now() + 600_000).toISOString());
+        h.runRangeEvents.mockRejectedValueOnce(new Error('first attempt fails'));
+        await coordinator.alarm();
+        expect(alarmRef()! - Date.now()).toBeGreaterThanOrEqual(55_000);
+
+        h.runRangeEvents.mockResolvedValueOnce(true);
+        h.nextRangeEvent.mockResolvedValue(new Date(Date.now() + 120_000).toISOString());
+        await coordinator.alarm();
+
+        expect(alarmRef()! - Date.now()).toBeLessThanOrEqual(125_000); // event due, not backoff
+        expect(map.get('runFailureAttempts')).toBeUndefined();        // streak reset
+    });
+
+    test('a policy suspension (false) still consumes the alarm without a backoff loop', async () => {
+        const { coordinator, map, alarmRef, calls } = makeDo();
+        const h = handler();
+        const sessionId = '55555555-5555-4555-8555-555555555555';
+        map.set('sessionId', sessionId);
+        h.runRangeEvents.mockResolvedValueOnce(false);
+
+        await coordinator.alarm();
+
+        expect(h.runRangeEvents.mock.calls.length).toBe(1);
+        expect(alarmRef()).toBeNull(); // no re-arm; cron sweep remains the backstop
+        expect(calls.deleteAlarm).toBe(0);
     });
 });

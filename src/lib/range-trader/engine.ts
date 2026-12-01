@@ -1760,14 +1760,21 @@ export const addLayer = async (
     if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
     if (TERMINAL_SESSION_STATUSES.has(session.status)) throw new EngineError('Session is terminal.', 'TERMINAL');
     const layers = await deps.store.listLayers(sessionId);
-    if (layers.length >= session.strategy.max_layers)
+    // The layer cap bounds CONCURRENT layers: retired legs (stopped, sold,
+    // completed) free their slot for a replacement instead of permanently
+    // locking the session. Sequences keep increasing across all records so
+    // labels and audit history never collide or get reused.
+    const retiredStatuses = ['stopped', 'manually_sold', 'completed'];
+    const activeLayers = layers.filter(item => !retiredStatuses.includes(item.status));
+    if (activeLayers.length >= session.strategy.max_layers)
         throw new EngineError(`Layer cap (${session.strategy.max_layers}) reached.`, 'LAYER_CAP');
     const nowIso = toUtcIso(deps.clock.nowMs());
+    const nextSeq = layers.reduce((max, item) => Math.max(max, Number(item.seq) || 0), 0) + 1;
     const layer: RangeLayer = {
         id: makeId(),
         session_id: session.id,
-        seq: layers.length + 1,
-        label: `L${layers.length + 1}`,
+        seq: nextSeq,
+        label: `L${nextSeq}`,
         config: {
             symbol: layerCmd.symbol,
             contract_type: layerCmd.contract_type,
