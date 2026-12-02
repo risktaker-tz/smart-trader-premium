@@ -18,6 +18,23 @@ const SYMBOL_PRESETS = [
     { value: 'CRASH500', label: 'Crash 500 Index' },
 ];
 
+const DURATION_PRESETS = [
+    ...[5, 10, 15, 20, 30, 45].map(value => ({ value, unit: 'm', label: `${value} min` })),
+    ...Array.from({ length: 24 }, (_, index) => ({
+        value: index + 1,
+        unit: 'h',
+        label: `${index + 1} h`,
+    })),
+    ...[1, 2, 3, 7, 14, 30].map(value => ({ value, unit: 'd', label: `${value} d` })),
+];
+
+const getDurationPreset = (value: number, unit: string) =>
+    DURATION_PRESETS.find(preset => preset.value === value && preset.unit === unit);
+
+const formatDurationPreset = ({ value, unit }: { value: number; unit: string }) => `${value}${unit}`;
+
+const CUSTOM_DURATION_MINIMUM: Record<string, number> = { s: 300, m: 5, h: 1, d: 1 };
+
 const emptyDraft = {
     id: '',
     version: 0,
@@ -76,6 +93,7 @@ const AdminSignalsPage = () => {
     const [busy, setBusy] = useState(false);
     const [showComposer, setShowComposer] = useState(false);
     const [draft, setDraft] = useState(emptyDraft);
+    const [customDuration, setCustomDuration] = useState(false);
 
     const load = useCallback(async (page = 1) => {
         setLoading(true);
@@ -107,6 +125,7 @@ const AdminSignalsPage = () => {
         } else {
             setNotice(successMessage);
             if (action !== 'signal_preview') {
+                setCustomDuration(false);
                 setDraft(emptyDraft);
                 setShowComposer(false);
             }
@@ -117,6 +136,7 @@ const AdminSignalsPage = () => {
     };
 
     const editSignal = (signal: TAdminSignal) => {
+        setCustomDuration(!getDurationPreset(signal.duration_value, signal.duration_unit));
         setDraft({
             id: signal.id,
             version: signal.version,
@@ -215,7 +235,7 @@ const AdminSignalsPage = () => {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                    <button className='premium-btn premium-btn--primary' onClick={() => { setDraft(emptyDraft); setShowComposer(!showComposer); }}>
+                    <button className='premium-btn premium-btn--primary' onClick={() => { setCustomDuration(false); setDraft(emptyDraft); setShowComposer(!showComposer); }}>
                         <Plus size={14} /> {localize('Create signal')}
                     </button>
                     <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => act('signal_reconcile', {}, localize('Reconcile complete — expired signals materialized by server clock.'))}>
@@ -283,18 +303,70 @@ const AdminSignalsPage = () => {
                             <input value={draft.barrier} onChange={e => setDraft({ ...draft, barrier: e.target.value })} placeholder='e.g. 5 or +0.5' />
                         </label>
                         <label className='premium-field'>
-                            <span>{localize('Purchase duration (minimum five minutes)')}</span>
-                            <input type='number' min={1} value={draft.duration_value} onChange={e => setDraft({ ...draft, duration_value: Number(e.target.value) })} />
-                        </label>
-                        <label className='premium-field'>
-                            <span>{localize('Duration unit')}</span>
-                            <select value={draft.duration_unit} onChange={e => setDraft({ ...draft, duration_unit: e.target.value })}>
-                                <option value='s'>seconds</option>
-                                <option value='m'>minutes</option>
-                                <option value='h'>hours</option>
-                                <option value='d'>days</option>
+                            <span>{localize('Purchase duration')}</span>
+                            <select
+                                value={customDuration ? 'custom' : formatDurationPreset({
+                                    value: draft.duration_value,
+                                    unit: draft.duration_unit,
+                                })}
+                                onChange={event => {
+                                    const selection = event.target.value;
+                                    setCustomDuration(selection === 'custom');
+                                    const preset = DURATION_PRESETS.find(item => formatDurationPreset(item) === selection);
+                                    if (preset) setDraft(current => ({
+                                        ...current,
+                                        duration_value: preset.value,
+                                        duration_unit: preset.unit,
+                                    }));
+                                }}
+                            >
+                                {DURATION_PRESETS.map(preset => (
+                                    <option key={formatDurationPreset(preset)} value={formatDurationPreset(preset)}>
+                                        {preset.label}
+                                    </option>
+                                ))}
+                                <option value='custom'>{localize('Custom duration')}</option>
                             </select>
                         </label>
+                        {customDuration && (
+                            <>
+                                <label className='premium-field'>
+                                    <span>{localize('Duration value')}</span>
+                                    <input
+                                        type='number'
+                                        min={CUSTOM_DURATION_MINIMUM[draft.duration_unit] ?? 1}
+                                        value={draft.duration_value}
+                                        step={1}
+                                        onChange={event => setDraft(current => ({
+                                            ...current,
+                                            duration_value: Number(event.target.value),
+                                        }))}
+                                    />
+                                </label>
+                                <label className='premium-field'>
+                                    <span>{localize('Duration unit')}</span>
+                                    <select
+                                        value={draft.duration_unit}
+                                        onChange={event => {
+                                            const unit = event.target.value;
+                                            setDraft(current => ({
+                                                ...current,
+                                                duration_unit: unit,
+                                                duration_value: Math.max(current.duration_value, CUSTOM_DURATION_MINIMUM[unit]),
+                                            }));
+                                        }}
+                                    >
+                                        {!Object.prototype.hasOwnProperty.call(CUSTOM_DURATION_MINIMUM, draft.duration_unit) && (
+                                            <option value={draft.duration_unit} disabled>{localize('Select a supported unit')}</option>
+                                        )}
+                                        <option value='s'>{localize('Seconds')}</option>
+                                        <option value='m'>{localize('Minutes')}</option>
+                                        <option value='h'>{localize('Hours')}</option>
+                                        <option value='d'>{localize('Days')}</option>
+                                    </select>
+                                </label>
+                            </>
+                        )}
                         <label className='premium-field'>
                             <span>{localize('Category')}</span>
                             <select value={draft.category} onChange={e => setDraft({ ...draft, category: e.target.value })}>
@@ -361,7 +433,7 @@ const AdminSignalsPage = () => {
                         <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={preview}>
                             {localize('Validate / preview')}
                         </button>
-                        <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setShowComposer(false); }}>
+                        <button className='premium-btn premium-btn--ghost' onClick={() => { setCustomDuration(false); setDraft(emptyDraft); setShowComposer(false); }}>
                             {localize('Cancel')}
                         </button>
                     </div>

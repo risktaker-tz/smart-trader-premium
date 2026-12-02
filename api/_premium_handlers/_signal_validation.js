@@ -166,6 +166,10 @@ const validateSignalExecutionDuration = signal => {
     if (!['rise_fall', 'higher_lower'].includes(signal.contract_category)) {
         return 'Select Rise/Fall or Higher/Lower for time-based Live Signal execution.';
     }
+    const envelope = DURATION_ENVELOPES[signal.contract_category];
+    if (toSeconds(value, signal.duration_unit) > toSeconds(envelope.max, envelope.maxUnit)) {
+        return 'Purchase duration exceeds the limit for this contract category.';
+    }
     return null;
 };
 
