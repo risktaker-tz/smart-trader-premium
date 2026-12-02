@@ -43,3 +43,6 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Verify Premium Worker health
+        run: |
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/api/premium/healthz | jq -e '.ok == true and .runtime == "cloudflare-worker"'
