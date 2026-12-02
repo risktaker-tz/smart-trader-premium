@@ -13,6 +13,7 @@
  */
 
 import { RangeCoordinator } from './range-do';
+import rangeHandler from '../../api/_premium_handlers/range.js';
 
 export { RangeCoordinator };
 
@@ -53,6 +54,22 @@ export function wakeRangeCoordinator(env: Env, sessionId: string, rescue = false
     const stub = env.RANGE_COORDINATOR.get(env.RANGE_COORDINATOR.idFromName(sessionId));
     return stub.fetch(new Request(`https://do/range/${sessionId}${rescue ? '/rescue' : ''}`, { method: 'POST' }));
 }
+
+// Direct execution fallback: when the Durable Object alarm cannot be armed
+// (free-tier rows-written quota exhaustion, restart race, namespace error),
+// run the due Range work in the Worker itself — no DO storage required. The
+// engine's exactly-once intent keys make this safe even if a DO alarm later
+// fires for the same events, and the trailing nextRangeEvent call finalizes a
+// requested Stop once the drain leaves no pending events (the same gate the
+// DO's arm() uses).
+const runRangeEventsDirectly = async (sessionId: string): Promise<boolean> => {
+    try {
+        await rangeHandler.runRangeEvents(sessionId, undefined);
+    } finally {
+        await rangeHandler.nextRangeEvent(sessionId).catch(() => null);
+    }
+    return true;
+};
 
 export default {
     async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -101,13 +118,19 @@ export default {
                     enabled: env.RANGE_COORDINATOR_ENABLED === 'true',
                     arm: (sessionId: string) => {
                         if (env.RANGE_COORDINATOR_ENABLED !== 'true') return Promise.resolve(false);
-                        const handoff = wakeRangeCoordinator(env, sessionId).then(response => {
-                            if (!response.ok) console.error('Range coordinator rejected an alarm request', response.status);
-                            return response.ok;
-                        }).catch(() => {
-                            console.error('Range coordinator alarm request failed');
-                            return false;
-                        });
+                        const handoff = (async () => {
+                            try {
+                                const response = await wakeRangeCoordinator(env, sessionId);
+                                if (response.ok) return true;
+                                console.error('Range coordinator rejected an alarm request', response.status);
+                            } catch {
+                                console.error('Range coordinator alarm request failed');
+                            }
+                            // The DO alarm is unavailable (tier quota, restart
+                            // race): execute the due work directly so durable
+                            // work is never stranded until the next cron sweep.
+                            return runRangeEventsDirectly(sessionId);
+                        })();
                         ctx.waitUntil(handoff);
                         return handoff;
                     },
@@ -216,9 +239,17 @@ export default {
         for (const sessionId of new Set([...sessionsToWake, ...stoppingIds])) {
             try {
                 const response = await wakeRangeCoordinator(env, sessionId, !stoppingIds.has(sessionId));
-                if (!response.ok) console.error('Range event sweep wake rejected', response.status);
+                if (!response.ok) {
+                    console.error('Range event sweep wake rejected', response.status);
+                    ctx.waitUntil(runRangeEventsDirectly(sessionId).catch(() => {
+                        console.error('Range direct execution fallback failed');
+                    }));
+                }
             } catch {
                 console.error('Range event sweep wake failed');
+                ctx.waitUntil(runRangeEventsDirectly(sessionId).catch(() => {
+                    console.error('Range direct execution fallback failed');
+                }));
             }
         }
     },

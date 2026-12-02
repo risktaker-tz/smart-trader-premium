@@ -20,13 +20,29 @@ export class RangeCoordinator {
     private async arm(sessionId: string): Promise<void> {
         const dueAt = await rangeHandler.nextRangeEvent(sessionId);
         if (!dueAt) {
-            await this.state.storage.deleteAlarm();
+            // deleteAlarm is a storage WRITE: on the Workers free tier the
+            // cron sweep re-arms draining sessions every five minutes, and an
+            // unconditional delete burns the daily rows-written quota on
+            // no-op arms. Only pay for it when an alarm is actually set.
+            if (await this.state.storage.getAlarm() !== null) {
+                await this.state.storage.deleteAlarm();
+            }
             return;
         }
 
-        await this.state.storage.put('sessionId', sessionId);
+        // Quota discipline: the sweep re-arms the SAME session repeatedly, so
+        // rewrite the pointer only when it actually changes.
+        if (await this.state.storage.get<string>('sessionId') !== sessionId) {
+            await this.state.storage.put('sessionId', sessionId);
+        }
         const alarmAt = Math.max(Date.parse(dueAt), Date.now());
-        if (await this.state.storage.getAlarm() !== alarmAt) {
+        // storage.getAlarm() returns a Date (or null); comparing it against a
+        // raw number is always unequal, which made every arm rewrite the
+        // alarm — the single largest source of free-tier rows written.
+        const current = await this.state.storage.getAlarm();
+        const currentMs = current instanceof Date ? current.getTime() :
+            (typeof current === 'number' ? current : null);
+        if (currentMs !== alarmAt) {
             await this.state.storage.setAlarm(alarmAt);
         }
     }

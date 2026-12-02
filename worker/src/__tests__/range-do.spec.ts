@@ -144,14 +144,28 @@ describe('RangeCoordinator — arming', () => {
         void state;
     });
 
-    test('no pending event deletes the alarm', async () => {
-        const { coordinator, calls } = makeDo();
+    test('a set alarm is deleted when no pending event remains', async () => {
+        const { coordinator, calls, setAlarmValue } = makeDo();
+        const h = handler();
+        h.nextRangeEvent.mockResolvedValueOnce(null);
+        setAlarmValue(Date.now() + 60_000); // a leftover alarm from a previous event
+
+        await coordinator.fetch(post('/range/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'));
+
+        expect(calls.deleteAlarm).toBe(1);
+    });
+
+    test('a no-op arm without a set alarm performs no storage writes', async () => {
+        // Free-tier quota discipline: the cron sweep re-arms draining sessions
+        // every five minutes; a no-op arm must not consume rows-written.
+        const { coordinator, calls, map } = makeDo();
         const h = handler();
         h.nextRangeEvent.mockResolvedValueOnce(null);
 
         await coordinator.fetch(post('/range/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'));
 
-        expect(calls.deleteAlarm).toBe(1);
+        expect(calls.deleteAlarm).toBe(0);
+        expect(map.has('sessionId')).toBe(false);
     });
 
     test('an unchanged alarm time is not rewritten', async () => {
