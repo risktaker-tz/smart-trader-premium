@@ -1,5 +1,6 @@
 import {
     getActiveDerivStatisticsSession,
+    resolveStatisticsAppId,
     shouldAutoConnectDerivStatisticsSession,
     STATISTICS_AUTOCONNECT_ATTEMPT_KEY,
 } from '../pages/AppStatistics';
@@ -136,5 +137,27 @@ describe('shouldAutoConnectDerivStatisticsSession', () => {
 
         window.localStorage.setItem('authToken', 'a1-auth-token');
         expect(shouldAutoConnectDerivStatisticsSession(getActiveDerivStatisticsSession(), false)).toBe(false);
+    });
+});
+
+// The App Statistics request scopes by the Deriv-App-ID header. The chain
+// used to fall back to the shared-origin localStorage config.app_id (the
+// main site writes its own OAuth client id there on every boot) and to the
+// bot-skeleton main-site constant — so this console reported the MAIN app's
+// markup statistics. The resolution is now pinned: premium DB value, else
+// the premium default; the main app id can never leak in.
+describe('resolveStatisticsAppId', () => {
+    const PREMIUM_DEFAULT_APP_ID = '3558zVCzEQFe4ptsXiUHR';
+
+    it('prefers the premium DB value (admin configured)', () => {
+        expect(resolveStatisticsAppId('configured-premium-app', PREMIUM_DEFAULT_APP_ID)).toBe('configured-premium-app');
+        expect(resolveStatisticsAppId(PREMIUM_DEFAULT_APP_ID, PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
+    });
+
+    it('falls back to the premium default and never to the shared-origin main app id', () => {
+        expect(resolveStatisticsAppId(null, PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
+        expect(resolveStatisticsAppId(undefined, PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
+        expect(resolveStatisticsAppId('', PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
+        expect(resolveStatisticsAppId('   ', PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
     });
 });

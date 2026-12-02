@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import RectangleSkeleton from '@/components/loader/rectangle-skeleton';
-import { getAppId } from '@/components/shared/utils/config/config';
 import Autocomplete from '@/components/shared_ui/autocomplete';
 import Button from '@/components/shared_ui/button';
 import { TItem } from '@/components/shared_ui/dropdown-list';
@@ -61,6 +60,16 @@ export const shouldAutoConnectDerivStatisticsSession = (
     session: ReturnType<typeof getActiveDerivStatisticsSession>,
     autoconnectAlreadyAttempted: boolean
 ) => !session && !autoconnectAlreadyAttempted;
+
+// The statistics pages must always report THIS app's numbers. Both apps share
+// the origin, and the main site writes its own OAuth client id to
+// localStorage['config.app_id'] on every boot, while the bot-skeleton
+// getAppId() falls back to that same main site id — so that key must never
+// leak into the premium statistics chain. Resolution is therefore: the
+// premium DB value (admin configured), else the premium default (the APP_ID
+// build setting). Kept pure so tests can pin it.
+export const resolveStatisticsAppId = (dbAppId: string | null | undefined, defaultAppId: string) =>
+    (dbAppId || '').trim() || defaultAppId;
 
 const STATISTICS_OAUTH_ATTEMPT_KEY = 'admin_statistics_oauth_attempted';
 export const STATISTICS_AUTOCONNECT_ATTEMPT_KEY = 'admin_statistics_autoconnect_attempted';
@@ -222,10 +231,10 @@ interface AppDetails {
 const AppStatistics: React.FC = () => {
     const { activeLoginid, isAuthorized } = useApiBase();
     const [configuredDetails, setConfiguredDetails] = useState<AppDetails>({
-        app_id: getAppId() || DEFAULT_APP_SETTINGS.app_id,
+        app_id: DEFAULT_APP_SETTINGS.app_id,
         app_markup_percentage: DEFAULT_APP_SETTINGS.app_markup_percentage,
         name: DEFAULT_APP_SETTINGS.app_name,
-        redirect_uri: window.localStorage.getItem('config.redirect_url') || DEFAULT_APP_SETTINGS.redirect_url,
+        redirect_uri: DEFAULT_APP_SETTINGS.redirect_url,
         source: 'configured',
     });
     const [appDetails, setAppDetails] = useState<AppDetails | null>(null);
@@ -311,13 +320,10 @@ const AppStatistics: React.FC = () => {
         const dbRedirectUrl = storedByKey.get('redirect_url');
 
         const nextDetails: AppDetails = {
-            app_id: dbAppId || getAppId() || DEFAULT_APP_SETTINGS.app_id,
+            app_id: resolveStatisticsAppId(dbAppId, DEFAULT_APP_SETTINGS.app_id),
             name: dbAppName || DEFAULT_APP_SETTINGS.app_name,
             app_markup_percentage: dbMarkupPercentage || DEFAULT_APP_SETTINGS.app_markup_percentage,
-            redirect_uri:
-                dbRedirectUrl ||
-                window.localStorage.getItem('config.redirect_url') ||
-                DEFAULT_APP_SETTINGS.redirect_url,
+            redirect_uri: dbRedirectUrl || DEFAULT_APP_SETTINGS.redirect_url,
             source: 'configured',
         };
 
@@ -370,7 +376,7 @@ const AppStatistics: React.FC = () => {
                 throw new Error(`Authentication failed: ${authResult.error.message || 'Please log in to Deriv'}`);
             }
 
-            const app_id = String(configured.app_id || getAppId() || '');
+            const app_id = String(configured.app_id || DEFAULT_APP_SETTINGS.app_id);
             if (!app_id) {
                 throw new Error('App ID not found in environment variables');
             }
@@ -412,7 +418,7 @@ const AppStatistics: React.FC = () => {
             }
 
             const { date_from, date_to } = getDateRange(monthIndex);
-            const appId = String(appIdOverride || configuredDetails.app_id || getAppId() || '').trim();
+            const appId = String(appIdOverride || configuredDetails.app_id || DEFAULT_APP_SETTINGS.app_id || '').trim();
             if (!appId) throw new Error('The Deriv App ID is not configured.');
 
             const endpoint = new URL('https://api.derivws.com/applications/v1/markup-statistics');
