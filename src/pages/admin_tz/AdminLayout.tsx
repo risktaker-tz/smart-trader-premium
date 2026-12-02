@@ -108,9 +108,9 @@ const AdminLayout: React.FC = () => {
         { id: ADMIN_TABS.PREMIUM_CONTACTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Contact Channels') },
         { id: ADMIN_TABS.PREMIUM_SIGNALS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Live Signals') },
         { id: ADMIN_TABS.PREMIUM_SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Settings') },
+        { id: ADMIN_TABS.STATICS, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Statistics') },
         { id: ADMIN_TABS.BOTS_MANAGEMENT, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Bots Management') },
         { id: ADMIN_TABS.TRADING_LAB, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Lab Histogram Configuration') },
-        { id: ADMIN_TABS.STATICS, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Statistics') },
         { id: ADMIN_TABS.SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Settings') },
         { id: ADMIN_TABS.STRATEGIES, icon: <Lightbulb size={20} color='var(--text-general)' />, label: localize('Strategies') },
     ];
@@ -165,9 +165,9 @@ const AdminLayout: React.FC = () => {
                 {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_SIGNALS && <AdminSignalsPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
+                {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
                 {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
                 {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
-                {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
                 {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
                 {activeTab === ADMIN_TABS.STRATEGIES && <RecommendedStrategiesManagement />}
             </div>

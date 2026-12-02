@@ -89,6 +89,27 @@ module.exports = async (req, res) => {
                 });
             }
 
+            // User Statistics for the admin Statistics panel (same three-card
+            // view the main site admin shows: total / active / inactive).
+            // Premium member lifecycle maps to the profiles status column:
+            // active = approved membership; inactive = pending_approval,
+            // rejected or suspended. Read-only, like `overview`.
+            case 'admin_get_user_statistics': {
+                const profiles = await supabase.from('profiles').select('status', { count: 'exact' });
+                if (profiles.error) throw profiles.error;
+                let active = 0;
+                for (const row of profiles.data || []) {
+                    if (row.status === 'approved') active += 1;
+                }
+                const total = profiles.count ?? (profiles.data || []).length;
+                return sendJson(res, 200, {
+                    total_users: total,
+                    active_users: active,
+                    inactive_users: total - active,
+                    updated_at: new Date().toISOString(),
+                });
+            }
+
             case 'clients': {
                 const search = String(args.search || '').toLowerCase();
                 const statusFilter = String(args.status || '');
