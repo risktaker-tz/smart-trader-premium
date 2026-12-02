@@ -117,6 +117,10 @@ const renderLayout = (initialEntry = '/admin_tz') =>
         </MemoryRouter>
     );
 
+// jsdom has no layout engine, so scrollIntoView (the tab-strip reveal
+// behaviour) does not exist there — stub it before the layout mounts.
+Element.prototype.scrollIntoView = jest.fn();
+
 const getTabLabels = () =>
     Array.from(document.querySelectorAll('.admin-layout__tab > span')).map(span => span.textContent);
 
@@ -153,6 +157,22 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
         expect(screen.getByText('statistics-stub')).toBeInTheDocument();
         // The tab order is unchanged by the interaction.
         expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
+    });
+
+    it('reveals the active tab: every activation scrolls it into view', () => {
+        renderLayout();
+
+        const scrollMock = Element.prototype.scrollIntoView as jest.Mock;
+        scrollMock.mockClear();
+
+        // Clicking further right in the strip reveals it — the newly active
+        // tab is scrolled into view (main site admin behaviour).
+        fireEvent.click(screen.getByText('Statistics'));
+        expect(scrollMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+
+        scrollMock.mockClear();
+        fireEvent.click(screen.getByText('Strategies'));
+        expect(scrollMock).toHaveBeenCalledTimes(1);
     });
 
     it('renders the dedicated Trading Lab panel with all four confidential defaults from its tab', async () => {

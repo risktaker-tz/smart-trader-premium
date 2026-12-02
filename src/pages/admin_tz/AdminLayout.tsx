@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Lightbulb } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSelector, { getActiveThemePresetId } from '@/components/layout/footer/ThemeSelector';
@@ -95,6 +95,19 @@ const AdminLayout: React.FC = () => {
         validateAdminSession().then(setIsLoggedIn);
     }, []);
 
+    // Navigation reveal (owner requirement: "as long as I keep clicking from
+    // left to right the navigation should keep revealing what's on the right
+    // side"). The main site admin's tab strip holds only seven tabs, so they
+    // all fit and every tab stays reachable. This console has thirteen tabs
+    // with the same strip styles, so the strip overflows — every activation
+    // therefore scrolls the active tab into view, reproducing the main site's
+    // observable behaviour: clicking through the strip keeps revealing what
+    // sits to its right and nothing becomes unreachable.
+    const activeTabRef = useRef<HTMLDivElement | null>(null);
+    useEffect(() => {
+        activeTabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+    }, [activeTab]);
+
     if (!isLoggedIn) {
         return <AdminLogin onLoginSuccess={() => setIsLoggedIn(true)} />;
     }
@@ -147,6 +160,7 @@ const AdminLayout: React.FC = () => {
                     {tabs.map(tab => (
                         <div
                             key={tab.id}
+                            ref={activeTab === tab.id ? activeTabRef : undefined}
                             className={`admin-layout__tab ${activeTab === tab.id ? 'admin-layout__tab--active' : ''}`}
                             onClick={() => handleTabChange(tab.id)}
                         >

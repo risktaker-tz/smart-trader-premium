@@ -186,3 +186,95 @@ export const generateDerivOAuthUrl = async (requestedScopes = 'trade') => {
 
     return url.toString();
 };
+
+// ---------------------------------------------------------------------
+// Statistics OAuth (admin App Statistics) rides the main site's client.
+//
+// The markup-commissions grant needs `trade payment application_read`, and
+// Deriv's OAuth server rejects THIS app's client for it ("The OAuth 2.0
+// Client is not allowed to request scope 'payment'") — the Premium client is
+// registered for trade only. The main site admin (dsmarttraders.com/admin_tz)
+// performs the exact same grant through ITS OAuth client, which is allowed
+// those scopes, so the statistics flow mirrors the main site's OAuth call
+// precisely: same client id (config.app_id override honoured, same fallback),
+// same /callback redirect (same safe-callback rule), same state/verifier
+// storage keys. Both apps share the origin, so the MAIN /callback page
+// exchanges the code exactly as it does on the main site, writes the shared
+// session keys (authToken / session_token / callback_token / active_loginid /
+// accountsList) and returns to the premium statistics deep link through the
+// main return-path key, where the statistics session resolver picks the
+// session up. The member login flow above stays on the Premium client and
+// the premium_deriv_* keys — completely untouched.
+// ---------------------------------------------------------------------
+const STATISTICS_OAUTH_CLIENT_FALLBACK = '33Iv4avyjrjcCHpv0zWZi';
+const STATISTICS_OAUTH_STATE_KEY = 'deriv_oauth_state';
+const STATISTICS_OAUTH_CODE_VERIFIER_KEY = 'deriv_oauth_code_verifier';
+const STATISTICS_OAUTH_RETURN_PATH_KEY = 'deriv_oauth_return_path';
+
+const getStatisticsOAuthClientId = () =>
+    safeStorageGet(window.localStorage, 'config.app_id')?.trim() || STATISTICS_OAUTH_CLIENT_FALLBACK;
+
+const getStatisticsOAuthRedirectUri = () => {
+    // The main site's safe-callback rule: same origin, /callback path only —
+    // anything else falls back to the origin's own /callback.
+    const configured_redirect_url = safeStorageGet(window.localStorage, 'config.redirect_url')?.trim();
+
+    if (configured_redirect_url) {
+        try {
+            const url = new URL(configured_redirect_url, window.location.origin);
+            if (url.pathname === '/' || url.pathname === '') {
+                url.pathname = '/callback';
+            }
+            if (url.pathname === '/callback' && url.origin === window.location.origin) {
+                return url.toString();
+            }
+        } catch {
+            // Fall through to the origin's own /callback.
+        }
+    }
+
+    return new URL('/callback', window.location.origin).href;
+};
+
+export const setStoredStatisticsOauthReturnPath = (returnPath: string) => {
+    // Same base-path-aware validation as the premium return path, but stored
+    // under the MAIN site's return-path key so its /callback page sends the
+    // browser back to the premium statistics deep link.
+    const safeReturnPath = getSafeReturnPath(returnPath);
+    if (!safeReturnPath) return false;
+    safeStorageSet(window.sessionStorage, STATISTICS_OAUTH_RETURN_PATH_KEY, safeReturnPath);
+    safeStorageSet(window.localStorage, STATISTICS_OAUTH_RETURN_PATH_KEY, safeReturnPath);
+    return true;
+};
+
+export const generateDerivStatisticsOAuthUrl = async (requestedScopes: string) => {
+    if (!window.crypto?.subtle) {
+        throw new Error('Secure Deriv OAuth is not available in this browser context.');
+    }
+
+    const code_verifier = randomBase64Url(64);
+    const code_challenge = await createCodeChallenge(code_verifier);
+    const state = randomBase64Url(24);
+    const redirect_uri = getStatisticsOAuthRedirectUri();
+    const scope = normalizeDerivOAuthScopes(requestedScopes);
+    const client_id = getStatisticsOAuthClientId();
+
+    // State + verifier live under the MAIN site's OAuth keys so its /callback
+    // page owns the exchange; the premium_deriv_* keys stay reserved for the
+    // member login flow.
+    safeStorageSet(window.sessionStorage, STATISTICS_OAUTH_STATE_KEY, state);
+    safeStorageSet(window.sessionStorage, STATISTICS_OAUTH_CODE_VERIFIER_KEY, code_verifier);
+    safeStorageSet(window.localStorage, STATISTICS_OAUTH_STATE_KEY, state);
+    safeStorageSet(window.localStorage, STATISTICS_OAUTH_CODE_VERIFIER_KEY, code_verifier);
+
+    const url = new URL('https://auth.deriv.com/oauth2/auth');
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('client_id', client_id);
+    url.searchParams.set('redirect_uri', redirect_uri);
+    url.searchParams.set('scope', scope);
+    url.searchParams.set('state', state);
+    url.searchParams.set('code_challenge', code_challenge);
+    url.searchParams.set('code_challenge_method', 'S256');
+
+    return url.toString();
+};

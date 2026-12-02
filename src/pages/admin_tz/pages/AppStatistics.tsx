@@ -14,7 +14,7 @@ import {
     parseMarkupStatisticsResponse,
     TMarkupStatistics,
 } from '@/utils/deriv-markup-statistics';
-import { generateDerivOAuthUrl, setStoredOauthReturnPath } from '@/utils/deriv-oauth';
+import { generateDerivStatisticsOAuthUrl, setStoredStatisticsOauthReturnPath } from '@/utils/deriv-oauth';
 import { DEFAULT_APP_SETTINGS, getAllAppSettings } from '@/utils/supabase/appSettings';
 import { Localize } from '@deriv-com/translations';
 
@@ -500,9 +500,15 @@ const AppStatistics: React.FC = () => {
 
     const reconnectForStatistics = async () => {
         try {
-            setStoredOauthReturnPath(STATISTICS_RETURN_PATH);
+            // The statistics grant rides the main site's OAuth client (see
+            // deriv-oauth.ts): Deriv's OAuth server rejects this app's own
+            // client for the `payment` scope, while the main site admin's
+            // client is allowed `trade payment application_read`. Same
+            // origin, so the main /callback page exchanges the code exactly
+            // as it does on dsmarttraders.com/admin_tz and lands back here.
+            setStoredStatisticsOauthReturnPath(STATISTICS_RETURN_PATH);
             window.sessionStorage.setItem(STATISTICS_OAUTH_ATTEMPT_KEY, 'true');
-            window.location.assign(await generateDerivOAuthUrl('trade payment application_read'));
+            window.location.assign(await generateDerivStatisticsOAuthUrl('trade payment application_read'));
         } catch (err) {
             window.sessionStorage.removeItem(STATISTICS_OAUTH_ATTEMPT_KEY);
             setError(err instanceof Error ? err.message : 'Could not start the Deriv statistics authorization.');
