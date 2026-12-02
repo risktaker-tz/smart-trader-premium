@@ -10,6 +10,7 @@
 const {
     consumeRateLimit,
     getUserFromRequest,
+    getEntitlement,
     getProfile,
     prepareCors,
     readJsonBody,
@@ -17,12 +18,13 @@ const {
     serviceClient,
 } = require('./_prem');
 const { effectiveStatus } = require('./_signal_validation');
+const { buildSignalTakePlan } = require('./_signal_take_plan');
 
 const MEMBER_COLUMNS =
     'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,' +
     'duration_value,duration_unit,publish_at,entry_window_start,entry_window_end,preferred_entry_at,' +
     'signal_expires_at,suggested_stake,max_recommended_stake,max_recovery_attempts,progression_type,' +
-    'stop_on_first_win,status,current_revision,version,published_at,updated_at';
+    'stop_on_first_win,status,current_revision,version,published_at,updated_at,deleted_at';
 
 /** Active membership gate — identical rule to the /me endpoint. */
 const requireActiveMember = async (supabase, user) => {
@@ -212,6 +214,52 @@ module.exports = async (req, res) => {
             const body = await readJsonBody(req);
             const signalId = String(body?.signal_id || '');
             const action = String(body?.action || '');
+            if (action === 'take') {
+                const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+                const connectionId = String(body.deriv_connection_id || '');
+                if (!uuid.test(signalId) || !uuid.test(connectionId)) {
+                    return sendJson(res, 400, { error: 'Select a signal and a saved Deriv account.' });
+                }
+                if (req.rangeScheduler?.enabled !== true) {
+                    return sendJson(res, 503, { error: 'Signal scheduling is currently unavailable.' });
+                }
+                const [signalLookup, connectionLookup, settings] = await Promise.all([
+                    supabase.from('signals').select(MEMBER_COLUMNS).eq('id', signalId).maybeSingle(),
+                    supabase.from('deriv_connections').select('id,is_virtual').eq('id', connectionId)
+                        .eq('user_id', user.id).eq('status', 'active').is('revoked_at', null).maybeSingle(),
+                    getEntitlement(supabase),
+                ]);
+                if (signalLookup.error) throw signalLookup.error;
+                if (connectionLookup.error) throw connectionLookup.error;
+                if (!signalLookup.data || signalLookup.data.deleted_at) return sendJson(res, 404, { error: 'Signal not found.' });
+                if (!connectionLookup.data) return sendJson(res, 400, { error: 'Select an active Deriv connection.' });
+                if (!settings.globalNewBuysEnabled || !settings.autonomousEnabled ||
+                    (!connectionLookup.data.is_virtual && process.env.PRODUCTION_TRADING_ENABLED !== 'true')) {
+                    return sendJson(res, 403, { error: 'New purchases are paused for this account.' });
+                }
+
+                const result = buildSignalTakePlan(signalLookup.data, body, settings);
+                if (result.error) return sendJson(res, result.status, { error: result.error });
+
+                const { data, error } = await supabase.rpc('fn_premium_take_signal', {
+                    p_user_id: user.id,
+                    p_signal_id: signalId,
+                    p_connection_id: connectionId,
+                    p_version: Number(body.version),
+                    p_plan: result.plan,
+                });
+                if (error) throw error;
+                if (data?.error) return sendJson(res, data.status, { error: data.error });
+                if (!data?.session_id) throw new Error('Signal scheduling did not return a session.');
+                let armed = false;
+                try {
+                    armed = (await req.rangeScheduler.arm(data.session_id)) !== false;
+                } catch {
+                    // The pending event remains visible to the scheduler sweep.
+                }
+                return sendJson(res, data.already_taken ? 200 : 201, { ...data, scheduler_armed: armed });
+            }
+
             if (!signalId || !['follow', 'unfollow'].includes(action)) {
                 return sendJson(res, 400, { error: 'signal_id and action (follow|unfollow) required' });
             }

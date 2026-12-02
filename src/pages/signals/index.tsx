@@ -4,6 +4,7 @@ import { useTranslations } from '@deriv-com/translations';
 import './signals.scss';
 import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
+import TakeSignalDialog from './TakeSignalDialog';
 
 type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
 
@@ -54,6 +55,7 @@ const SignalsPage = () => {
     const requestId = useRef(0);
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<TSignalDetail | null>(null);
+    const [takeSignal, setTakeSignal] = useState<TSignal | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
 
     const load = useCallback(
@@ -114,7 +116,7 @@ const SignalsPage = () => {
                     <h2>{localize('Live Signals')}</h2>
                     <p className='signals-page__hint'>
                         {localize(
-                            'Time-bounded trade ideas published by the administrator. Following a signal only adds it to your watchlist — it never places an order on your account.'
+                            'Time-bounded trade ideas published by the administrator. Follow adds a signal to your watchlist. Take Signal lets you review settings and confirm automatic purchases.'
                         )}
                     </p>
                 </div>
@@ -196,6 +198,14 @@ const SignalsPage = () => {
                                 . {localize('Recommendations only — outcomes are never guaranteed.')}
                             </p>
                             <div className='signals-card__actions'>
+                                {signal.status === 'live' && ['rise_fall', 'higher_lower'].includes(signal.contract_category) &&
+                                    (signal.duration.unit === 's' ? signal.duration.value >= 300 :
+                                        signal.duration.unit === 'm' ? signal.duration.value >= 5 :
+                                            ['h', 'd'].includes(signal.duration.unit)) && (
+                                    <button className='signals-btn signals-btn--primary' type='button' onClick={() => setTakeSignal(signal)}>
+                                        {localize('Take Signal')}
+                                    </button>
+                                )}
                                 <button
                                     className={`signals-btn ${signal.following ? 'signals-btn--ghost' : 'signals-btn--primary'}`}
                                     disabled={busyId === signal.id}
@@ -218,6 +228,8 @@ const SignalsPage = () => {
                     {localize('Load older signals')}
                 </button>
             )}
+
+            {takeSignal && <TakeSignalDialog signal={takeSignal} onClose={() => setTakeSignal(null)} />}
 
             {detail && (
                 <div className='signals-drawer' role='dialog' aria-modal='true' aria-label={localize('Signal details')}>
@@ -250,7 +262,7 @@ const SignalsPage = () => {
                                 <li>{localize('Suggested stake')}: {detail.signal.risk_guidance.suggested_stake ?? localize('none')}</li>
                                 <li>{localize('Maximum recommended stake')}: {detail.signal.risk_guidance.max_recommended_stake ?? localize('none')}</li>
                                 <li>{localize('Recovery')}: {detail.signal.risk_guidance.max_recovery_attempts} × {detail.signal.risk_guidance.progression_type} · {detail.signal.risk_guidance.stop_on_first_win ? localize('stop on first win') : localize('no first-win stop')}</li>
-                                <li className='signals-warning'>{localize('These are recommendations only. They do not execute orders, do not apply themselves, and recovery never guarantees a win.')}</li>
+                                <li className='signals-warning'>{localize('Guidance is optional. You choose which settings to use when taking a signal.')}</li>
                             </ul>
                         </section>
                         <section>

@@ -1,0 +1,89 @@
+const { nextBoundaryMs } = require('../_range_core/clock');
+const { RANGE_MIN_SECONDS } = require('../_range_core/types');
+const { effectiveStatus, validateSignalExecutionDuration } = require('./_signal_validation');
+
+const SETTINGS = {
+    none: { min: 0, max: 0 },
+    martingale: { min: 1, max: 5 },
+    add: { min: 0.01, max: 100000 },
+    percentage: { min: 0.01, max: 100 },
+    compound_win: { min: 0, max: 0 },
+    compound_loss: { min: 0, max: 0 },
+};
+
+const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
+    const reject = (error, status = 400) => ({ error, status });
+    if (effectiveStatus(signal, now) !== 'live') return reject('This signal is no longer live.', 409);
+    if (Number(input.version) !== signal.version) return reject('This signal was updated. Review its latest settings.', 409);
+    const durationError = validateSignalExecutionDuration(signal);
+    if (durationError) return reject(durationError);
+    if (!['call', 'put'].includes(signal.direction)) return reject('Unsupported signal direction.');
+
+    const adminEnd = Date.parse(signal.signal_expires_at);
+    const entryOpen = Date.parse(signal.entry_window_start);
+    const entryClose = Date.parse(signal.entry_window_end);
+    const userEnd = Date.parse(input.expires_at);
+    if (![adminEnd, entryOpen, entryClose, userEnd].every(Number.isFinite) || userEnd <= now || userEnd > adminEnd) {
+        return reject('Choose a cutoff after now and no later than the published signal expiry.');
+    }
+
+    const preferred = Date.parse(signal.preferred_entry_at);
+    const earliest = Math.max(now, entryOpen, Number.isFinite(preferred) ? preferred : entryOpen);
+    const firstEntry = nextBoundaryMs(earliest, RANGE_MIN_SECONDS);
+    const deadline = Math.min(userEnd, entryClose, adminEnd);
+    if (firstEntry >= deadline) return reject('No scheduled entry remains before the cutoff.', 409);
+
+    const base = Number(input.stake);
+    const maxStake = Number(input.max_stake);
+    if (!Number.isFinite(base) || !Number.isFinite(maxStake) || base <= 0 || maxStake < base || maxStake > 100000) {
+        return reject('Enter a positive stake and a maximum stake that is at least as large.');
+    }
+
+    const system = input.money_management?.system;
+    const rawParameter = Number(input.money_management?.parameter ?? 0);
+    const bounds = Object.prototype.hasOwnProperty.call(SETTINGS, system) ? SETTINGS[system] : null;
+    if (!bounds || !Number.isFinite(rawParameter) || rawParameter < bounds.min || rawParameter > bounds.max) {
+        return reject('Check the selected money management method and amount.');
+    }
+    const maxTrades = Number(input.max_trades);
+    const recoveryRounds = Number(input.recovery_rounds ?? 0);
+    if (!Number.isSafeInteger(maxTrades) || maxTrades < 1 || maxTrades > limits.maxTradesPerSession ||
+        !Number.isSafeInteger(recoveryRounds) || recoveryRounds < 0 || recoveryRounds > limits.maxRecoveryRounds) {
+        return reject('Trade or recovery limits are outside the Premium limits.');
+    }
+    const higherLower = signal.contract_category === 'higher_lower';
+    const barrier = String(signal.barrier ?? '').trim();
+    if (higherLower && !/^[+-]?\d+(?:\.\d+)?$/.test(barrier)) return reject('The published Higher/Lower signal needs a price barrier.');
+    return {
+        plan: {
+            first_entry_utc: new Date(firstEntry).toISOString(),
+            member_expires_at: new Date(userEnd).toISOString(),
+            strategy: {
+                duration_value: signal.duration_value,
+                duration_unit: signal.duration_unit,
+                grid_seconds: RANGE_MIN_SECONDS,
+                trading_deadline_utc: new Date(deadline).toISOString(),
+                base_stake: base,
+                max_stake: maxStake,
+                max_layer_stake: maxStake,
+                max_open_exposure: maxStake,
+                max_daily_loss: maxStake * maxTrades,
+                max_layers: 1,
+                max_trades_per_session: maxTrades,
+                max_recovery_rounds: recoveryRounds,
+                recovery_enabled: system === 'martingale' && recoveryRounds > 0,
+                recovery_multiplier: system === 'martingale' ? rawParameter : 1,
+                money_management: { system, parameter: rawParameter },
+            },
+            layer: {
+                symbol: signal.symbol,
+                contract_type: signal.direction.toUpperCase(),
+                direction: signal.direction,
+                barrier: higherLower && !/^[+-]/.test(barrier) ? barrier : null,
+                barrier_offset: higherLower && /^[+-]/.test(barrier) ? barrier : null,
+            },
+        },
+    };
+};
+
+module.exports = { buildSignalTakePlan };
