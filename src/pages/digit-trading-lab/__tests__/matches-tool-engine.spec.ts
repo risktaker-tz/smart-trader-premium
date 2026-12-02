@@ -1,6 +1,7 @@
 import {
     buildMatchesScannerResult,
     createMatchesDistribution,
+    EXCLUDED_TRADING_LAB_TOOLS,
     filterMatchesScannerMarkets,
     getMatchesScannerMarketGroup,
     getMatchesSequenceDecision,
@@ -11,7 +12,6 @@ import {
     resolveMatchesDigit,
     resolveMatchesRank,
     sortMatchesScannerResults,
-    EXCLUDED_TRADING_LAB_TOOLS,
     TRADING_LAB_CONTRACT_TYPE_OPTIONS,
 } from '../matches-tool-engine';
 
@@ -25,15 +25,24 @@ describe('Trading Lab Matches Tool', () => {
         100
     );
 
-    it('keeps the exact owner-approved six-tool order (blueprint §3.3)', () => {
-        // Excluded source tools were removed by the approved exclusions pass;
-        // the lab ships exactly these six, in this order.
+    it('keeps the exact owner-approved tool order (fifteen approved tools)', () => {
+        // The nine wired contract families joined the six previously approved
+        // tools; the lab ships exactly these fifteen, in main-app order.
         expect(TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value)).toEqual([
             'over_under',
             'even_odd',
             'rise_fall',
             'rise_fall_boom_crash',
+            'only_ups_downs',
             'high_low_tick',
+            'in_out_contracts',
+            'between_contracts',
+            'touch_no_touch',
+            'reset_call_put',
+            'multipliers',
+            'turbo_options',
+            'asian_options',
+            'vanilla_options',
             'digit_trading_automation_v2',
         ]);
     });

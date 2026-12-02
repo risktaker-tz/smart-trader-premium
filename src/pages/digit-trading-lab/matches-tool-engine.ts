@@ -50,17 +50,31 @@ export type FreshMatchesLiveTick = {
     tick: NonNullable<MatchesLiveTickMessage['tick']>;
 };
 
-// Smart Traders Premium — owner-approved tool whitelist (blueprint §3.3):
-// exactly six Trading Lab tools. Every other source tool is excluded from the
-// selector; persisted state that references an excluded value fails closed to
-// the first approved tool (see the sanitize helper below).
+// Smart Traders Premium — owner-approved tool whitelist (blueprint §3.3, as
+// extended by the Trading Lab contract wiring handoff): fifteen Trading Lab
+// tools. Every other source tool is excluded from the selector; persisted
+// state that references an excluded value fails closed to the first approved
+// tool (see the sanitize helper below). Labels and ordering follow the main
+// Smart Traders Trading Lab registry.
 export const TRADING_LAB_CONTRACT_TYPE_OPTIONS = [
     { value: 'over_under', label: 'Over/Under' },
     { value: 'even_odd', label: 'Even/Odd' },
     { value: 'rise_fall', label: 'Rise/Fall' },
     // Rise/Fall Boom and Crash Indices.
     { value: 'rise_fall_boom_crash', label: 'Rise/Fall Boom and Crash Indices' },
+    { value: 'only_ups_downs', label: 'Only Ups/Downs' },
     { value: 'high_low_tick', label: 'High/Low Tick' },
+    // New contract families — independent cards with their own execution
+    // state and contract-specific parameters (see deriv-contract-catalog.ts).
+    // They reuse the shared supervised Trading Lab execution path.
+    { value: 'in_out_contracts', label: 'In/Out (Ends Out/Goes Out)' },
+    { value: 'between_contracts', label: 'Ends Between/Stays Between' },
+    { value: 'touch_no_touch', label: 'Touch/No Touch' },
+    { value: 'reset_call_put', label: 'Reset Call/Put' },
+    { value: 'multipliers', label: 'Multipliers' },
+    { value: 'turbo_options', label: 'Turbo Options' },
+    { value: 'asian_options', label: 'Asian Options' },
+    { value: 'vanilla_options', label: 'Vanilla Options' },
     { value: 'digit_trading_automation_v2', label: 'Digit Trading Automation V2' },
 ] as const;
 
@@ -73,16 +87,7 @@ export const EXCLUDED_TRADING_LAB_TOOLS = [
     'matches_tool',
     'differs_tool',
     'rise_fall_tool',
-    'only_ups_downs',
-    'in_out_contracts',
-    'between_contracts',
-    'touch_no_touch',
-    'reset_call_put',
     'accumulators',
-    'multipliers',
-    'turbo_options',
-    'asian_options',
-    'vanilla_options',
     'hybrid_automation',
     'digit_trading_automation',
     'strategy_builder',

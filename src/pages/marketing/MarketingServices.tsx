@@ -48,9 +48,9 @@ const MarketingServices = () => (
             </section>
 
             <section className='mkt-section'>
-                <h2>Six approved Trading Lab tools</h2>
+                <h2>Fifteen approved Trading Lab tools</h2>
                 <p className='mkt-muted'>
-                    The lab is deliberately scoped: six owner-approved tool categories, each tuned and tested,
+                    The lab is deliberately scoped: fifteen owner-approved tool categories, each tuned and tested,
                     with shorter-duration trades staying in the supervised in-browser flow.
                 </p>
                 <div className='mkt-grid'>
@@ -59,7 +59,16 @@ const MarketingServices = () => (
                         ['Even / Odd', 'Parity trading with live digit distribution feedback.'],
                         ['Rise / Fall', 'Directional entries with trend identification support.'],
                         ['Rise/Fall Boom & Crash', 'Purpose-built behaviour for Boom and Crash indices.'],
+                        ['Only Ups / Downs', 'Streak continuation entries on supported tick markets.'],
                         ['High / Low Tick', 'Tick-level barriers with fresh-tick validation.'],
+                        ['In/Out (Ends Out / Goes Out)', 'Upper and lower barrier pair trades with distinct outcome rules.'],
+                        ['Ends Between / Stays Between', 'Range trades between two barriers, settled inside the barrier pair.'],
+                        ['Touch / No Touch', 'One-touch barrier contracts with market-supported durations.'],
+                        ['Reset Call / Put', 'Reset contracts on the broker’s at-the-money barrier.'],
+                        ['Multipliers', 'Leveraged Up / Down positions with broker trade limits and early close.'],
+                        ['Turbo Options', 'Short-duration knock-out contracts with side-appropriate barriers.'],
+                        ['Asian Options', 'Average-price Up / Down contracts on supported tick durations.'],
+                        ['Vanilla Options', 'Call and put contracts on broker-provided strikes.'],
                         ['Digits Trading Automation V2', 'The advanced hybrid automation engine with editable recovery.'],
                     ].map(([title, copy]) => (
                         <div className='mkt-card' key={title}>

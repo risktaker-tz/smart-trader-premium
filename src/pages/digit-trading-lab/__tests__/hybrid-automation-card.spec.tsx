@@ -29,16 +29,25 @@ afterEach(() => {
 });
 
 describe('Hybrid Automation registration (blueprint §10.1)', () => {
-    it('keeps the approved six-tool registry (excluded source tools removed)', () => {
+    it('keeps the approved fifteen-tool registry (excluded source tools removed)', () => {
         const labels = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value);
-        // The approved exclusions trimmed the source's 26 tools to exactly six;
+        // The exclusions trim the source's 26 tools to exactly fifteen;
         // Digit Trading Automation V2 retains its identity at the end.
         expect(labels).toEqual([
             'over_under',
             'even_odd',
             'rise_fall',
             'rise_fall_boom_crash',
+            'only_ups_downs',
             'high_low_tick',
+            'in_out_contracts',
+            'between_contracts',
+            'touch_no_touch',
+            'reset_call_put',
+            'multipliers',
+            'turbo_options',
+            'asian_options',
+            'vanilla_options',
             'digit_trading_automation_v2',
         ]);
     });

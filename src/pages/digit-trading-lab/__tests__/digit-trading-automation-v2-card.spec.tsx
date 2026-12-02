@@ -44,13 +44,22 @@ describe('Digit Trading Automation V2 registration (UI-01) — Premium whitelist
         const values = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value);
         const v2Index = values.indexOf('digit_trading_automation_v2');
         expect(v2Index).toBeGreaterThan(-1);
-        // Premium whitelist: exactly six approved tools, V2 among them.
+        // Premium whitelist: fifteen approved tools, V2 among them.
         expect(values).toEqual([
             'over_under',
             'even_odd',
             'rise_fall',
             'rise_fall_boom_crash',
+            'only_ups_downs',
             'high_low_tick',
+            'in_out_contracts',
+            'between_contracts',
+            'touch_no_touch',
+            'reset_call_put',
+            'multipliers',
+            'turbo_options',
+            'asian_options',
+            'vanilla_options',
             'digit_trading_automation_v2',
         ]);
         expect(values[v2Index]).toBe('digit_trading_automation_v2');
