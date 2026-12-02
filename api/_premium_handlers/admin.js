@@ -502,16 +502,29 @@ module.exports = async (req, res) => {
             }
 
             case 'signal_list': {
+                const pageSize = 40;
+                const page = Number(args.page ?? 1);
+                if (!Number.isSafeInteger(page) || page < 1 || page > Math.floor(Number.MAX_SAFE_INTEGER / pageSize)) {
+                    return sendJson(res, 400, { error: 'Invalid signal list page' });
+                }
+                const start = (page - 1) * pageSize;
+                const now = new Date();
                 const { data, error } = await supabase
                     .from('signals')
                     .select('*')
-                    .order('updated_at', { ascending: false })
-                    .limit(200);
+                    .is('deleted_at', null)
+                    .order('created_at', { ascending: false })
+                    .order('id', { ascending: false })
+                    .range(start, start + pageSize);
                 if (error) throw error;
-                const withEffective = (data || []).map(row => ({ ...row, effective_status: effectiveStatus(row) }));
-                const counts = {};
-                for (const row of withEffective) counts[row.effective_status] = (counts[row.effective_status] || 0) + 1;
-                return sendJson(res, 200, { signals: withEffective, counts, server_time: new Date().toISOString() });
+                const rows = data || [];
+                const signals = rows.slice(0, pageSize)
+                    .map(row => ({ ...row, effective_status: effectiveStatus(row, now.getTime()) }));
+                return sendJson(res, 200, {
+                    signals,
+                    next_page: rows.length > pageSize ? page + 1 : null,
+                    server_time: now.toISOString(),
+                });
             }
 
             case 'signal_create': {

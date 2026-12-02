@@ -69,7 +69,7 @@ const KPI_KEYS = ['draft', 'scheduled', 'live', 'paused', 'revoked', 'expired_pe
 const AdminSignalsPage = () => {
     const { localize } = useTranslations();
     const [signals, setSignals] = useState<TAdminSignal[]>([]);
-    const [counts, setCounts] = useState<Record<string, number>>({});
+    const [nextPage, setNextPage] = useState<number | null>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
@@ -77,15 +77,18 @@ const AdminSignalsPage = () => {
     const [showComposer, setShowComposer] = useState(false);
     const [draft, setDraft] = useState(emptyDraft);
 
-    const load = useCallback(async () => {
+    const load = useCallback(async (page = 1) => {
         setLoading(true);
         setError('');
-        const response = await premiumAdminAction<{ signals: TAdminSignal[]; counts: Record<string, number> }>('signal_list');
+        const response = await premiumAdminAction<{ signals: TAdminSignal[]; next_page: number | null }>('signal_list', { page });
         if (!response.ok) {
             setError(response.error || localize('Failed to load signals.'));
         } else {
-            setSignals((response.data?.signals || []).filter(s => !s.deleted_at));
-            setCounts(response.data?.counts || {});
+            const incoming = response.data?.signals || [];
+            setSignals(current => page === 1
+                ? incoming
+                : [...current, ...incoming.filter(signal => !current.some(existing => existing.id === signal.id))]);
+            setNextPage(response.data?.next_page ?? null);
         }
         setLoading(false);
     }, [localize]);
@@ -181,15 +184,21 @@ const AdminSignalsPage = () => {
         setBusy(false);
     };
 
-    const kpis = useMemo(
-        () =>
-            KPI_KEYS.map(key => ({
-                key,
-                label: STATUS_LABEL[key] || key,
-                value: counts[key] || 0,
-            })),
-        [counts]
-    );
+    const { kpis, orderedSignals } = useMemo(() => {
+        const counts = new Map<string, number>();
+        const current: TAdminSignal[] = [];
+        const history: TAdminSignal[] = [];
+        for (const signal of signals) {
+            const status = signal.effective_status;
+            counts.set(status, (counts.get(status) ?? 0) + 1);
+            if (['revoked', 'expired_pending_settlement', 'archived'].includes(status)) history.push(signal);
+            else current.push(signal);
+        }
+        return {
+            kpis: KPI_KEYS.map(key => ({ key, label: STATUS_LABEL[key], value: counts.get(key) ?? 0 })),
+            orderedSignals: [...current, ...history],
+        };
+    }, [signals]);
 
     return (
         <div className='premium-page'>
@@ -212,7 +221,7 @@ const AdminSignalsPage = () => {
                     <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => act('signal_reconcile', {}, localize('Reconcile complete — expired signals materialized by server clock.'))}>
                         <RefreshCw size={14} /> {localize('Reconcile expiry')}
                     </button>
-                    <button className='premium-btn premium-btn--ghost' onClick={load} disabled={busy}>
+                    <button className='premium-btn premium-btn--ghost' onClick={() => void load()} disabled={busy}>
                         {localize('Refresh')}
                     </button>
                 </div>
@@ -221,6 +230,7 @@ const AdminSignalsPage = () => {
             {notice && <div className='premium-alert premium-alert--info'>{notice}</div>}
             {error && <div className='premium-alert premium-alert--error'>{error}</div>}
 
+            <p className='premium-page__hint'>{localize('Status counts for loaded signals')}</p>
             <div className='signals-admin-kpis'>
                 {kpis.map(kpi => (
                     <div key={kpi.key} className='signals-admin-kpi'>
@@ -376,7 +386,7 @@ const AdminSignalsPage = () => {
                             <tr><td colSpan={6}>{localize('No signals yet — create the first one.')}</td></tr>
                         )}
                         {!loading &&
-                            signals.map(signal => (
+                            orderedSignals.map(signal => (
                                 <tr key={signal.id}>
                                     <td>
                                         <strong>{signal.title}</strong>
@@ -443,6 +453,11 @@ const AdminSignalsPage = () => {
                     </tbody>
                 </table>
             </div>
+            {nextPage !== null && (
+                <button className='premium-btn premium-btn--ghost' disabled={loading || busy} onClick={() => void load(nextPage)}>
+                    {localize('Load older signals')}
+                </button>
+            )}
             <p className='premium-page__hint' style={{ marginTop: 10 }}>
                 {localize(
                     'Revocation, pause and expiry are enforced server-side on every request: a stale browser can never act on a signal that is no longer actionable. Publisher outcomes are editorial reference records — member P/L is only ever computed from that member’s own verified Deriv contracts.'

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
 import { useTranslations } from '@deriv-com/translations';
 import './signals.scss';
@@ -50,20 +50,33 @@ const SignalsPage = () => {
     const [tab, setTab] = useState<TTab>('live');
     const [signals, setSignals] = useState<TSignal[]>([]);
     const [loading, setLoading] = useState(true);
+    const [nextHistoryPage, setNextHistoryPage] = useState<number | null>(null);
+    const requestId = useRef(0);
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<TSignalDetail | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
 
     const load = useCallback(
-        async (which: TTab) => {
+        async (which: TTab, page = 1) => {
+            const currentRequest = ++requestId.current;
             setLoading(true);
             setError('');
-            const response = await premiumRequest<{ signals: TSignal[] }>('/signals', { query: { tab: which } });
+            if (page === 1) {
+                setSignals([]);
+                setNextHistoryPage(null);
+            }
+            const response = await premiumRequest<{ signals: TSignal[]; next_page?: number | null }>('/signals', {
+                query: { tab: which, page: String(page) },
+            });
+            if (requestId.current !== currentRequest) return;
             if (!response.ok) {
                 setError(response.error || localize('Failed to load signals.'));
-                setSignals([]);
             } else {
-                setSignals(response.data?.signals || []);
+                const results = response.data?.signals || [];
+                setSignals(previous => page === 1
+                    ? results
+                    : [...previous, ...results.filter(signal => !previous.some(item => item.id === signal.id))]);
+                setNextHistoryPage(response.data?.next_page ?? null);
             }
             setLoading(false);
         },
@@ -71,7 +84,8 @@ const SignalsPage = () => {
     );
 
     useEffect(() => {
-        load(tab);
+        void load(tab);
+        return () => { requestId.current += 1; };
     }, [tab, load]);
 
     const openDetail = async (id: string) => {
@@ -198,6 +212,12 @@ const SignalsPage = () => {
                     );
                 })}
             </div>
+
+            {tab === 'history' && nextHistoryPage !== null && (
+                <button className='signals-btn signals-btn--ghost' disabled={loading} onClick={() => void load('history', nextHistoryPage)}>
+                    {localize('Load older signals')}
+                </button>
+            )}
 
             {detail && (
                 <div className='signals-drawer' role='dialog' aria-modal='true' aria-label={localize('Signal details')}>

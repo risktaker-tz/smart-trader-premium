@@ -143,6 +143,32 @@ module.exports = async (req, res) => {
                 });
             }
 
+            if (tab === 'history') {
+                const page = Number(url.searchParams.get('page') || '1');
+                if (!Number.isSafeInteger(page) || page < 1 || page > Math.floor(Number.MAX_SAFE_INTEGER / 40)) {
+                    return sendJson(res, 400, { error: 'Invalid signal history page' });
+                }
+                const pageSize = 40;
+                const start = (page - 1) * pageSize;
+                const now = new Date().toISOString();
+                const { data: history, error } = await supabase
+                    .from('signals')
+                    .select(MEMBER_COLUMNS)
+                    .is('deleted_at', null)
+                    .neq('status', 'draft')
+                    .or(`status.in.(revoked,expired_pending_settlement,archived),signal_expires_at.lte.${now}`)
+                    .order('publish_at', { ascending: false, nullsFirst: false })
+                    .order('created_at', { ascending: false })
+                    .order('id', { ascending: false })
+                    .range(start, start + pageSize);
+                if (error) throw error;
+                return sendJson(res, 200, {
+                    signals: (history || []).slice(0, pageSize).map(row => toMemberDto(row, followedIds.has(row.id))),
+                    next_page: (history || []).length > pageSize ? page + 1 : null,
+                    server_time: now,
+                });
+            }
+
             const { data: all, error: allError } = await supabase
                 .from('signals')
                 .select(MEMBER_COLUMNS)
@@ -161,10 +187,6 @@ module.exports = async (req, res) => {
                     break;
                 case 'paused':
                     selected = withStatus.filter(x => x.status === 'paused');
-                    break;
-                case 'history':
-                    selected = withStatus.filter(x =>
-                        ['revoked', 'expired_pending_settlement', 'archived'].includes(x.status));
                     break;
                 case 'mine':
                     selected = withStatus.filter(x => followedIds.has(x.row.id));

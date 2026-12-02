@@ -150,7 +150,7 @@ const validateSignalPayload = payload => {
 // reported as live/actionable regardless of scheduler health.
 const effectiveStatus = (row, nowMs = Date.now()) => {
     if (row.deleted_at) return 'soft_deleted';
-    if (['revoked', 'archived', 'expired_pending_settlement'].includes(row.status)) return row.status;
+    if (['draft', 'revoked', 'archived', 'expired_pending_settlement'].includes(row.status)) return row.status;
     if (row.signal_expires_at && new Date(row.signal_expires_at).getTime() <= nowMs) return 'expired_pending_settlement';
     if (row.status === 'scheduled' && row.publish_at && new Date(row.publish_at).getTime() <= nowMs) return 'live';
     return row.status;
