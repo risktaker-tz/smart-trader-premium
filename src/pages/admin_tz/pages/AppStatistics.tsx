@@ -8,11 +8,7 @@ import analysis_api from '@/external/bot-skeleton/services/api/analysis-api';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { V2GetActiveClientId, V2GetActiveToken } from '@/external/bot-skeleton/services/api/appId';
 import { useApiBase } from '@/hooks/useApiBase';
-import {
-    getMarkupStatisticsError,
-    parseMarkupStatisticsResponse,
-    TMarkupStatistics,
-} from '@/utils/deriv-markup-statistics';
+import { parseMarkupStatisticsForApp, TMarkupStatistics } from '@/utils/deriv-markup-statistics';
 import { generateDerivStatisticsOAuthUrl, setStoredStatisticsOauthReturnPath } from '@/utils/deriv-oauth';
 import { DEFAULT_APP_SETTINGS, getAllAppSettings } from '@/utils/supabase/appSettings';
 import { Localize } from '@deriv-com/translations';
@@ -70,6 +66,41 @@ export const shouldAutoConnectDerivStatisticsSession = (
 // build setting). Kept pure so tests can pin it.
 export const resolveStatisticsAppId = (dbAppId: string | null | undefined, defaultAppId: string) =>
     (dbAppId || '').trim() || defaultAppId;
+
+// One row of Deriv's `app_list` response ("List all of the account's OAuth
+// applications"). The numeric app_id is what the markup statistics breakdown
+// is grouped by.
+export type TDerivAppListRow = {
+    app_id?: number | string;
+    name?: string;
+    redirect_uri?: string;
+    app_markup_percentage?: number | string;
+    active?: number | string;
+};
+
+// Deriv scopes every statistics call to the developer account, never to a
+// single application: `app_markup_statistics` returns rows for ALL of the
+// account's applications and takes no app_id parameter, and the OAuth token's
+// own client determines which application `app_get` describes. This console
+// rides the main site's OAuth client for its grant (see reconnectForStatistics),
+// so the application to report must be picked explicitly. The Premium
+// application is self-identified from the account's application list by its
+// registered redirect — exact match on the configured redirect, else the
+// redirect containing /premium. Kept pure so tests can pin it.
+const normalizeRedirectUri = (value: unknown) =>
+    String(value || '')
+        .trim()
+        .replace(/\/+$/, '');
+
+export const selectOwnApplicationRow = (rows: unknown, configuredRedirectUri: string): TDerivAppListRow | null => {
+    const list = Array.isArray(rows) ? (rows as TDerivAppListRow[]) : [];
+    const target = normalizeRedirectUri(configuredRedirectUri);
+    return (
+        list.find(row => target && normalizeRedirectUri(row.redirect_uri) === target) ||
+        list.find(row => normalizeRedirectUri(row.redirect_uri).includes('/premium')) ||
+        null
+    );
+};
 
 const STATISTICS_OAUTH_ATTEMPT_KEY = 'admin_statistics_oauth_attempted';
 export const STATISTICS_AUTOCONNECT_ATTEMPT_KEY = 'admin_statistics_autoconnect_attempted';
@@ -238,6 +269,10 @@ const AppStatistics: React.FC = () => {
         source: 'configured',
     });
     const [appDetails, setAppDetails] = useState<AppDetails | null>(null);
+    // Numeric id of THIS application as registered with Deriv, self-identified
+    // from the account's application list; the markup statistics breakdown is
+    // filtered to rows carrying this id, never summed account-wide.
+    const [premiumAppId, setPremiumAppId] = useState<number | null>(null);
     const [markupStats, setMarkupStats] = useState<TMarkupStatistics | null>(null);
     const [appDetailsLoading, setAppDetailsLoading] = useState(false);
     const [markupStatsLoading, setMarkupStatsLoading] = useState(false);
@@ -350,7 +385,7 @@ const AppStatistics: React.FC = () => {
         return `${day}/${month}/${year}`;
     };
 
-    const fetchAppDetails = async () => {
+    const fetchAppDetails = async (): Promise<number | null> => {
         setAppDetailsLoading(true);
         try {
             await analysis_api.init();
@@ -376,29 +411,38 @@ const AppStatistics: React.FC = () => {
                 throw new Error(`Authentication failed: ${authResult.error.message || 'Please log in to Deriv'}`);
             }
 
-            const app_id = String(configured.app_id || DEFAULT_APP_SETTINGS.app_id);
-            if (!app_id) {
-                throw new Error('App ID not found in environment variables');
+            // The token's own application is whichever OAuth client issued the
+            // grant, so app_get would describe that client's app — not
+            // necessarily this one. app_list returns every application the
+            // account owns, each with its numeric app_id and registered
+            // redirect; THIS application is picked by its redirect.
+            const listResponse = await analysis_api.api.send({ app_list: 1 });
+
+            if (listResponse?.error) {
+                throw new Error(listResponse.error.message || 'Failed to list Deriv applications');
             }
 
-            const response = await analysis_api.api.send({
-                app_get: app_id,
+            const ownRow = selectOwnApplicationRow(
+                listResponse?.app_list,
+                configured.redirect_uri || DEFAULT_APP_SETTINGS.redirect_url
+            );
+
+            if (!ownRow || !Number.isFinite(Number(ownRow.app_id))) {
+                throw new Error(
+                    'This Deriv account has no application registered for the Premium redirect (…/premium/callback). Log in with the account that owns it.'
+                );
+            }
+
+            const numericAppId = Number(ownRow.app_id);
+            setPremiumAppId(numericAppId);
+            setAppDetails({
+                app_id: ownRow.app_id ?? configured.app_id,
+                app_markup_percentage: ownRow.app_markup_percentage ?? configured.app_markup_percentage,
+                name: ownRow.name || configured.name,
+                redirect_uri: ownRow.redirect_uri || configured.redirect_uri,
+                source: 'deriv',
             });
-
-            if (response?.error) {
-                throw new Error(response.error.message || 'Failed to fetch app details');
-            }
-
-            if (response?.app_get) {
-                const { app_id: id, app_markup_percentage, name, redirect_uri } = response.app_get;
-                setAppDetails({
-                    app_id: id || configured.app_id,
-                    app_markup_percentage: app_markup_percentage ?? configured.app_markup_percentage,
-                    name: name || configured.name,
-                    redirect_uri: redirect_uri || configured.redirect_uri,
-                    source: 'deriv',
-                });
-            }
+            return numericAppId;
         } catch (err) {
             console.error('Error fetching app details:', err);
             throw err;
@@ -407,7 +451,7 @@ const AppStatistics: React.FC = () => {
         }
     };
 
-    const fetchMarkupStats = async (monthIndex: number, appIdOverride?: string | number) => {
+    const fetchMarkupStats = async (monthIndex: number, appIdOverride?: number | null) => {
         setMarkupStatsLoading(true);
         setError(null);
         try {
@@ -417,40 +461,46 @@ const AppStatistics: React.FC = () => {
                 throw new Error('Please log in to your Deriv account first to view markup statistics');
             }
 
-            const { date_from, date_to } = getDateRange(monthIndex);
-            const appId = String(appIdOverride || configuredDetails.app_id || DEFAULT_APP_SETTINGS.app_id || '').trim();
-            if (!appId) throw new Error('The Deriv App ID is not configured.');
-
-            const endpoint = new URL('https://api.derivws.com/applications/v1/markup-statistics');
-            endpoint.searchParams.set('date_from', date_from.slice(0, 10));
-            endpoint.searchParams.set('date_to', date_to.slice(0, 10));
-
-            const apiResponse = await fetch(endpoint, {
-                method: 'GET',
-                headers: {
-                    Accept: 'application/json',
-                    Authorization: `Bearer ${session.token}`,
-                    'Deriv-App-ID': appId,
-                },
-            });
-            const response = await apiResponse.json().catch(() => ({}));
-
-            if (!apiResponse.ok) {
-                if (apiResponse.status === 401 || apiResponse.status === 403) setNeedsStatisticsAccess(true);
+            const numericAppId = appIdOverride ?? premiumAppId;
+            if (!Number.isFinite(numericAppId)) {
                 throw new Error(
-                    getMarkupStatisticsError(
-                        response,
-                        apiResponse.status === 403
-                            ? 'This Deriv login does not have application_read access for the configured App ID.'
-                            : 'Failed to fetch markup statistics.'
-                    )
+                    'The Premium application could not be identified in this Deriv account, so the markup cannot be scoped to it.'
                 );
+            }
+
+            const { date_from, date_to } = getDateRange(monthIndex);
+
+            await analysis_api.init();
+            if (!analysis_api.api) {
+                throw new Error('Failed to initialize API connection');
+            }
+
+            const authResult = await analysis_api.api.authorize(session.token);
+            if (authResult?.error) {
+                throw new Error(`Authentication failed: ${authResult.error.message || 'Please log in to Deriv'}`);
+            }
+
+            // Deriv's app_markup_statistics reports per-application rows for
+            // the whole developer account; the row of THIS application is
+            // selected by its numeric app_id (see parseMarkupStatisticsForApp).
+            const response = await analysis_api.api.send({
+                app_markup_statistics: 1,
+                date_from,
+                date_to,
+            });
+
+            if (response?.error) {
+                const message = String(response.error.message || 'Failed to fetch markup statistics.');
+                if (/authoriz|permission|scope/i.test(message) || Number(response.error.code) === 401) {
+                    setNeedsStatisticsAccess(true);
+                }
+                throw new Error(message);
             }
 
             setNeedsStatisticsAccess(false);
             window.sessionStorage.removeItem(STATISTICS_OAUTH_ATTEMPT_KEY);
             window.sessionStorage.removeItem(STATISTICS_AUTOCONNECT_ATTEMPT_KEY);
-            setMarkupStats(parseMarkupStatisticsResponse(response));
+            setMarkupStats(parseMarkupStatisticsForApp(response, numericAppId));
         } catch (err) {
             console.error('Error fetching markup stats:', err);
             setError(err instanceof Error ? err.message : 'Failed to fetch markup statistics');
@@ -485,9 +535,10 @@ const AppStatistics: React.FC = () => {
             return;
         }
 
+        let liveAppId: number | null = null;
         if (!appDetails) {
             try {
-                await fetchAppDetails();
+                liveAppId = await fetchAppDetails();
             } catch (err) {
                 console.warn('Live app details are unavailable; continuing with configured details.', err);
                 setAppDetails(configured);
@@ -495,7 +546,7 @@ const AppStatistics: React.FC = () => {
         }
 
         try {
-            await fetchMarkupStats(selectedMonth, configured.app_id);
+            await fetchMarkupStats(selectedMonth, liveAppId ?? premiumAppId);
         } catch (err) {
             setMarkupStats(null);
             setError(
@@ -512,6 +563,9 @@ const AppStatistics: React.FC = () => {
             // client is allowed `trade payment application_read`. Same
             // origin, so the main /callback page exchanges the code exactly
             // as it does on dsmarttraders.com/admin_tz and lands back here.
+            // Because that token therefore belongs to the main site's client,
+            // this page identifies THIS application through app_list
+            // (selectOwnApplicationRow) and scopes every statistic to it.
             setStoredStatisticsOauthReturnPath(STATISTICS_RETURN_PATH);
             window.sessionStorage.setItem(STATISTICS_OAUTH_ATTEMPT_KEY, 'true');
             window.location.assign(await generateDerivStatisticsOAuthUrl('trade payment application_read'));

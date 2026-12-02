@@ -1,6 +1,7 @@
 import {
     getActiveDerivStatisticsSession,
     resolveStatisticsAppId,
+    selectOwnApplicationRow,
     shouldAutoConnectDerivStatisticsSession,
     STATISTICS_AUTOCONNECT_ATTEMPT_KEY,
 } from '../pages/AppStatistics';
@@ -159,5 +160,35 @@ describe('resolveStatisticsAppId', () => {
         expect(resolveStatisticsAppId(undefined, PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
         expect(resolveStatisticsAppId('', PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
         expect(resolveStatisticsAppId('   ', PREMIUM_DEFAULT_APP_ID)).toBe(PREMIUM_DEFAULT_APP_ID);
+    });
+});
+
+// The statistics token belongs to the OAuth client that issued the grant (the
+// main site's client), so THIS application must be picked from the account's
+// app_list by its registered redirect — app_get would only describe the
+// token's own client, and the breakdown rows must be filtered by the numeric
+// app_id of that picked application.
+describe('selectOwnApplicationRow', () => {
+    const rows = [
+        { app_id: 33, name: 'SMART TRADERS', redirect_uri: 'https://dsmarttraders.com/callback' },
+        { app_id: 3558, name: 'Smart Traders Premium', redirect_uri: 'https://dsmarttraders.com/premium/callback' },
+    ];
+
+    it('selects the application registered for the Premium redirect', () => {
+        expect(selectOwnApplicationRow(rows, 'https://dsmarttraders.com/premium/callback')).toBe(rows[1]);
+    });
+
+    it('tolerates trailing slashes on the configured redirect', () => {
+        expect(selectOwnApplicationRow(rows, 'https://dsmarttraders.com/premium/callback/')).toBe(rows[1]);
+    });
+
+    it('falls back to the /premium redirect when no exact match exists', () => {
+        expect(selectOwnApplicationRow([rows[0], rows[1]], 'https://example.com/other')).toBe(rows[1]);
+    });
+
+    it('returns null when the Premium application is not registered or the list is unusable', () => {
+        expect(selectOwnApplicationRow([rows[0]], 'https://dsmarttraders.com/premium/callback')).toBeNull();
+        expect(selectOwnApplicationRow([], 'https://dsmarttraders.com/premium/callback')).toBeNull();
+        expect(selectOwnApplicationRow('not-a-list', 'https://dsmarttraders.com/premium/callback')).toBeNull();
     });
 });
