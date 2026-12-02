@@ -22,22 +22,22 @@ const toFiniteNumber = (value: unknown): number => {
     return Number.isFinite(number) ? number : 0;
 };
 
-const extractBreakdownRows = (response: unknown): TMarkupBreakdown[] => {
+const extractBreakdownRows = (response: unknown): TMarkupBreakdown[] | undefined => {
     const responseRecord = asRecord(response);
     const payload = responseRecord.data ?? responseRecord.app_markup_statistics ?? response ?? {};
     const payloadRecord = asRecord(payload);
     return Array.isArray(payload)
         ? payload.map(item => asRecord(item))
-        : (
-              [payloadRecord.breakdown, payloadRecord.applications, payloadRecord.statistics].find(Array.isArray) ?? []
-          ).map(item => asRecord(item));
+        : [payloadRecord.breakdown, payloadRecord.applications, payloadRecord.statistics]
+              .find(Array.isArray)
+              ?.map(item => asRecord(item));
 };
 
 export const parseMarkupStatisticsResponse = (response: unknown): TMarkupStatistics => {
     const responseRecord = asRecord(response);
     const payload = responseRecord.data ?? responseRecord.app_markup_statistics ?? response ?? {};
     const payloadRecord = asRecord(payload);
-    const breakdown = extractBreakdownRows(response);
+    const breakdown = extractBreakdownRows(response) ?? [];
 
     const totalMarkup =
         payloadRecord.total_app_markup_usd ?? payloadRecord.total_markup_usd ?? payloadRecord.app_markup_usd;
@@ -75,24 +75,27 @@ export const getMarkupStatisticsError = (response: unknown, fallback: string): s
     return String(firstError.message || detail.message || error.message || fallback);
 };
 
-// Deriv's `app_markup_statistics` reports the developer account's markup as
-// per-application rows ("breakdown" grouped by app_id) — the call itself takes
-// no app_id parameter, so which numbers belong to WHICH application is only
-// decided by the caller. The statistics console must report THIS application
-// only: rows whose app_id matches the application identified via app_list.
-// Zeros are returned when the id is unusable or no row matches (no markup
-// recorded for that application in the period) — never the account-wide sum,
-// which is dominated by the developer's other applications.
+const getReportingAppId = (value: unknown): string =>
+    typeof value === 'string' || typeof value === 'number' ? String(value).trim() : '';
+
+export const hasOnlyLegacyMarkupAppIds = (response: unknown): boolean => {
+    const rows = extractBreakdownRows(response);
+    return Boolean(rows?.length && rows.every(row => /^[1-9]\d*$/.test(getReportingAppId(row.app_id))));
+};
+
+// The response totals include every application. Use the selected application's
+// rows and compare app IDs as strings so OAuth client IDs retain their identity.
 export const parseMarkupStatisticsForApp = (
     response: unknown,
     appId: number | string | null | undefined
-): TMarkupStatistics => {
-    const wanted = Number(appId);
-    if (!Number.isFinite(wanted)) return { total_app_markup_usd: 0, total_transactions_count: 0 };
+): TMarkupStatistics | null => {
+    const wanted = getReportingAppId(appId);
+    const rows = extractBreakdownRows(response);
+    if (!wanted || !rows || rows.some(row => !getReportingAppId(row.app_id))) return null;
 
-    return extractBreakdownRows(response).reduce<TMarkupStatistics>(
+    return rows.reduce<TMarkupStatistics>(
         (totals, item) =>
-            Number(item.app_id) === wanted
+            getReportingAppId(item.app_id) === wanted
                 ? {
                       total_app_markup_usd:
                           totals.total_app_markup_usd +

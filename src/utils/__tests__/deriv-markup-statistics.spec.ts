@@ -1,5 +1,6 @@
 import {
     getMarkupStatisticsError,
+    hasOnlyLegacyMarkupAppIds,
     parseMarkupStatisticsForApp,
     parseMarkupStatisticsResponse,
 } from '../deriv-markup-statistics';
@@ -81,14 +82,31 @@ describe('parseMarkupStatisticsForApp', () => {
         });
     });
 
-    it('returns zeros when the application id is unusable or no breakdown exists', () => {
-        expect(parseMarkupStatisticsForApp(response, null)).toEqual({
+    it('matches the configured OAuth ID in the REST breakdown and ignores account totals', () => {
+        const restResponse = {
+            data: {
+                total_app_markup_usd: 120,
+                breakdown: [
+                    { app_id: 'MainOAuthId', app_markup_usd: 100, contract_count: 40 },
+                    { app_id: 'PremiumOAuthId', app_markup_usd: 20, contract_count: 5 },
+                ],
+            },
+        };
+        expect(hasOnlyLegacyMarkupAppIds(restResponse)).toBe(false);
+        expect(parseMarkupStatisticsForApp(restResponse, 'PremiumOAuthId')).toEqual({
+            total_app_markup_usd: 20,
+            total_transactions_count: 5,
+        });
+    });
+
+    it('distinguishes a legacy reporting period from an empty or missing breakdown', () => {
+        expect(hasOnlyLegacyMarkupAppIds(response)).toBe(true);
+        expect(hasOnlyLegacyMarkupAppIds({ data: { breakdown: [] } })).toBe(false);
+        expect(parseMarkupStatisticsForApp({ data: { breakdown: [] } }, 'PremiumOAuthId')).toEqual({
             total_app_markup_usd: 0,
             total_transactions_count: 0,
         });
-        expect(parseMarkupStatisticsForApp({}, 3558)).toEqual({
-            total_app_markup_usd: 0,
-            total_transactions_count: 0,
-        });
+        expect(parseMarkupStatisticsForApp({ data: { total_app_markup_usd: 120 } }, 3558)).toBeNull();
+        expect(parseMarkupStatisticsForApp(response, null)).toBeNull();
     });
 });

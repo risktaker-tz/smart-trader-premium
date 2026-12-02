@@ -29,7 +29,7 @@ jobs:
           SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
       - name: Verify current production baseline
         run: |
-          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "0390cb467b7aa4de9c477598df7cab8760c32cec"'
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e --arg previous "fb0eb7d244684394e5fa2429098e7af8725e8461" --arg fallback "0390cb467b7aa4de9c477598df7cab8760c32cec" '.commit == $previous or .commit == $fallback'
       - name: Deploy to Cloudflare Workers
         run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
         env:

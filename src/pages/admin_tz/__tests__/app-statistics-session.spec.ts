@@ -182,8 +182,11 @@ describe('selectOwnApplicationRow', () => {
         expect(selectOwnApplicationRow(rows, 'https://dsmarttraders.com/premium/callback/')).toBe(rows[1]);
     });
 
-    it('falls back to the /premium redirect when no exact match exists', () => {
-        expect(selectOwnApplicationRow([rows[0], rows[1]], 'https://example.com/other')).toBe(rows[1]);
+    it('rejects a different Premium callback or an ambiguous registration', () => {
+        expect(selectOwnApplicationRow(rows, 'https://example.com/other')).toBeNull();
+        expect(
+            selectOwnApplicationRow([...rows, { ...rows[1], app_id: 10 }], rows[1].redirect_uri)
+        ).toBeNull();
     });
 
     it('returns null when the Premium application is not registered or the list is unusable', () => {
