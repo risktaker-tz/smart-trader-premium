@@ -915,8 +915,8 @@ const RangeTraderPage = () => {
                 </div>
             ) : null}
 
-            {reconnectRequired ? (
-                <button className='range-btn range-btn--primary' disabled={busy} onClick={reconnectDeriv}>
+            {selectedLoginId || reconnectRequired ? (
+                <button className={`range-btn ${reconnectRequired ? 'range-btn--primary' : 'range-btn--ghost'}`} disabled={busy} onClick={reconnectDeriv}>
                     {localize('Reconnect to Deriv')}
                 </button>
             ) : null}
