@@ -238,8 +238,8 @@ const AdminSignalsPage = () => {
                         <input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder='Rise bias on Volatility 100 (1s)' />
                     </label>
                     <label className='premium-field'>
-                        <span>{localize('Market rationale / admin commentary (member-visible)')}</span>
-                        <textarea rows={2} value={draft.market_rationale} onChange={e => setDraft({ ...draft, market_rationale: e.target.value })} />
+                        <span>{localize('Signal description')}</span>
+                        <textarea rows={3} maxLength={1000} value={draft.market_rationale} onChange={e => setDraft({ ...draft, market_rationale: e.target.value })} />
                     </label>
                     <div className='premium-grid-2'>
                         <label className='premium-field'>

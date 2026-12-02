@@ -151,6 +151,7 @@ const SignalsPage = () => {
                                 )}
                             </div>
                             <h3>{signal.title}</h3>
+                            {signal.rationale && <p className='signals-card__rationale'>{signal.rationale}</p>}
                             <p className='signals-card__market'>
                                 <strong>{signal.symbol_label || signal.symbol}</strong> · {signal.contract_category.replace(/_/g, ' ')}
                             </p>
