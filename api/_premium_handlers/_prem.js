@@ -34,13 +34,25 @@ const serviceClient = () => {
     });
 };
 
-const getUserFromRequest = async req => {
+const getUserFromRequest = async (req, { allowInactiveMembership = false } = {}) => {
     const token = getBearerToken(req);
     if (!token) return null;
     const supabase = serviceClient();
     const { data, error } = await supabase.auth.getUser(token);
     if (error || !data?.user) return null;
-    return data.user;
+    const user = data.user;
+    const email = user.email?.trim().toLowerCase();
+    const [profile, banLookup] = await Promise.all([
+        getProfile(supabase, user.id),
+        email && (user.email_confirmed_at || user.confirmed_at)
+            ? supabase.from('premium_email_bans').select('normalized_email').eq('normalized_email', email).maybeSingle()
+            : null,
+    ]);
+    if (banLookup?.error) throw banLookup.error;
+    if (!profile) return null;
+    const status = banLookup?.data ? 'banned' : profile.status;
+    if (['removed', 'banned'].includes(status) && !allowInactiveMembership) return null;
+    return { ...user, premiumMembershipStatus: status };
 };
 
 const getProfile = async (supabase, userId) => {

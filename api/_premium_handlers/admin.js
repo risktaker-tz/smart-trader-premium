@@ -22,7 +22,7 @@ const {
 
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
-    'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
+    'client_remove', 'client_ban', 'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
     'set_incident_status', 'admin_set_setting', 'strategy_publish',
     'signal_create', 'signal_update', 'signal_publish', 'signal_pause',
     'signal_resume', 'signal_revoke', 'signal_delete', 'signal_purge_expired', 'signal_reconcile',
@@ -210,6 +210,27 @@ module.exports = async (req, res) => {
                 return sendJson(res, 200, await callRpc('fn_set_profile_status', {
                     p_user_id: args.user_id, p_status: args.status, p_actor: 'admin', p_reason: args.reason || null,
                 }));
+
+            case 'client_remove':
+            case 'client_ban': {
+                const userId = String(args.user_id || '');
+                if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+                    return sendJson(res, 400, { error: 'Invalid client ID' });
+                }
+                const banning = action === 'client_ban';
+                let verifiedEmail = null;
+                if (banning) {
+                    const { data, error } = await supabase.auth.admin.getUserById(userId);
+                    if (error) throw error;
+                    if (data?.user?.email_confirmed_at) verifiedEmail = data.user.email || null;
+                }
+                const result = await callRpc('fn_premium_change_client_lifecycle', {
+                    p_user_id: userId,
+                    p_action: banning ? 'ban' : 'remove',
+                    p_verified_email: verifiedEmail,
+                });
+                return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
+            }
 
             case 'set_trading':
                 return sendJson(res, 409, { error: 'Trading access follows approved, active Premium membership.' });

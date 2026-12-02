@@ -15,7 +15,7 @@ module.exports = async (req, res) => {
         res.end();
         return;
     }
-    if (req.method !== 'GET') return sendJson(res, 405, { error: 'Method not allowed' });
+    if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed' });
 
     const { allowed } = consumeRateLimit(req, 'premium:me', 120, 60000);
         if (!allowed) {
@@ -23,13 +23,26 @@ module.exports = async (req, res) => {
     }
 
     try {
-        const user = await getUserFromRequest(req);
+        const user = await getUserFromRequest(req, { allowInactiveMembership: true });
         if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
         const profile = await getProfile(supabase, user.id);
         if (!profile) return sendJson(res, 404, { error: 'Profile not found' });
 
         const emailConfirmed = Boolean(user.email_confirmed_at || user.confirmed_at);
+        const status = user.premiumMembershipStatus || profile.status;
+        if (req.method === 'POST') {
+            const body = await readJsonBody(req);
+            if (body?.action !== 'reapply') return sendJson(res, 400, { error: 'Invalid membership action' });
+            if (!emailConfirmed) return sendJson(res, 403, { error: 'Verify your email to reapply' });
+            if (status === 'banned') return sendJson(res, 403, { error: 'This member is permanently banned' });
+            const { data: result, error } = await supabase.rpc('fn_premium_change_client_lifecycle', {
+                p_user_id: user.id,
+                p_action: 'reapply',
+            });
+            if (error) throw error;
+            return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
+        }
 
         const [{ data: subscription }, { data: permission }, { data: claims }, { data: redemptions }] =
             await Promise.all([
@@ -61,7 +74,7 @@ module.exports = async (req, res) => {
         const activeSub = (subscription || []).find(
             s => s.status === 'active' && s.starts_at <= nowIso && s.expires_at > nowIso
         );
-        const hasActive = Boolean(activeSub) && profile.status === 'approved';
+        const hasActive = Boolean(activeSub) && status === 'approved';
 
         // Update last-seen (non-fatal).
         supabase.from('profiles')
@@ -74,7 +87,7 @@ module.exports = async (req, res) => {
                 id: profile.id,
                 email: profile.email,
                 display_name: profile.display_name,
-                status: profile.status,
+                status,
                 rejection_reason: profile.rejection_reason,
                 created_at: profile.created_at,
             },

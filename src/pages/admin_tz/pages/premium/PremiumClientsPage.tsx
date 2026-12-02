@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BadgeCheck, RefreshCw, ShieldOff, XCircle } from 'lucide-react';
+import { BadgeCheck, Ban, RefreshCw, ShieldOff, Trash2, XCircle } from 'lucide-react';
 import { useTranslations } from '@deriv-com/translations';
 import { premiumAdminAction } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
@@ -117,6 +117,8 @@ const PremiumClientsPage = () => {
                     <option value='approved'>{localize('Approved')}</option>
                     <option value='rejected'>{localize('Rejected')}</option>
                     <option value='suspended'>{localize('Suspended')}</option>
+                    <option value='removed'>{localize('Removed')}</option>
+                    <option value='banned'>{localize('Banned')}</option>
                 </select>
             </div>
             <div className='premium-table-wrap'>
@@ -191,42 +193,62 @@ const PremiumClientsPage = () => {
                     </div>
 
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                        <button
-                            className='premium-btn premium-btn--primary'
-                            disabled={busy}
-                            onClick={() =>
-                                act(
-                                    () => premiumAdminAction('approve_user', { user_id: selected.profile.id }),
-                                    'Access approved. Trading is available when the subscription is active.'
-                                )
-                            }
-                        >
-                            <BadgeCheck size={14} /> {localize('Approve access')}
-                        </button>
-                        <button
-                            className='premium-btn premium-btn--ghost'
-                            disabled={busy}
-                            onClick={() =>
-                                act(
-                                    () => premiumAdminAction('set_status', { user_id: selected.profile.id, status: 'rejected', reason: 'Rejected by admin' }),
-                                    'Application rejected.'
-                                )
-                            }
-                        >
-                            <XCircle size={14} /> {localize('Reject')}
-                        </button>
-                        <button
-                            className='premium-btn premium-btn--ghost'
-                            disabled={busy}
-                            onClick={() =>
-                                act(
-                                    () => premiumAdminAction('set_status', { user_id: selected.profile.id, status: 'suspended', reason: 'Suspended by admin' }),
-                                    'Account suspended and subscription revoked.'
-                                )
-                            }
-                        >
-                            <ShieldOff size={14} /> {localize('Suspend')}
-                        </button>
+                        {!['removed', 'banned'].includes(selected.profile.status) && (
+                            <>
+                                <button
+                                    className='premium-btn premium-btn--primary'
+                                    disabled={busy}
+                                    onClick={() =>
+                                        act(
+                                            () => premiumAdminAction('approve_user', { user_id: selected.profile.id }),
+                                            'Access approved. Trading is available when the subscription is active.'
+                                        )
+                                    }
+                                >
+                                    <BadgeCheck size={14} /> {localize('Approve access')}
+                                </button>
+                                <button
+                                    className='premium-btn premium-btn--ghost'
+                                    disabled={busy}
+                                    onClick={() =>
+                                        act(
+                                            () => premiumAdminAction('set_status', { user_id: selected.profile.id, status: 'rejected', reason: 'Rejected by admin' }),
+                                            'Application rejected.'
+                                        )
+                                    }
+                                >
+                                    <XCircle size={14} /> {localize('Reject')}
+                                </button>
+                                <button
+                                    className='premium-btn premium-btn--ghost'
+                                    disabled={busy}
+                                    onClick={() =>
+                                        act(
+                                            () => premiumAdminAction('set_status', { user_id: selected.profile.id, status: 'suspended', reason: 'Suspended by admin' }),
+                                            'Account suspended and subscription revoked.'
+                                        )
+                                    }
+                                >
+                                    <ShieldOff size={14} /> {localize('Suspend')}
+                                </button>
+                            </>
+                        )}
+                        {!['removed', 'banned'].includes(selected.profile.status) && (
+                            <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => {
+                                if (!window.confirm(localize('Delete this membership? The client loses access and must reapply.'))) return;
+                                void act(() => premiumAdminAction('client_remove', { user_id: selected.profile.id }), localize('Membership removed.'));
+                            }}>
+                                <Trash2 size={14} /> {localize('Delete client')}
+                            </button>
+                        )}
+                        {selected.profile.status !== 'banned' && (
+                            <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => {
+                                if (!window.confirm(localize('Permanently ban this client from Premium and block reapplication?'))) return;
+                                void act(() => premiumAdminAction('client_ban', { user_id: selected.profile.id }), localize('Client permanently banned.'));
+                            }}>
+                                <Ban size={14} /> {localize('Ban client')}
+                            </button>
+                        )}
                     </div>
 
                     <section className='premium-section'>

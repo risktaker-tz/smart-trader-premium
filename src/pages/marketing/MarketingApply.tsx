@@ -5,6 +5,7 @@ import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
 import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '@/utils/supabase/client';
 import {
     fetchPremiumMe,
+    premiumRequest,
     redeemAccessCode,
     signOutPremium,
     submitPaymentClaim,
@@ -53,6 +54,19 @@ const MarketingApply = () => {
         } finally {
             setChecking(false);
         }
+    };
+
+    const reapply = async () => {
+        setBusy(true);
+        setError('');
+        const response = await premiumRequest('/me', { method: 'POST', body: { action: 'reapply' } });
+        if (response.ok) {
+            setNotice('Your new application is awaiting review.');
+            await refresh();
+        } else {
+            setError(response.error || 'Could not reapply. Please try again.');
+        }
+        setBusy(false);
     };
 
     useEffect(() => {
@@ -303,7 +317,25 @@ const MarketingApply = () => {
                     </div>
                 )}
 
-                {!checking && me && !approved && (
+                {!checking && me && ['removed', 'banned'].includes(status || '') && (
+                    <div className='mkt-form-card' style={{ maxWidth: 640 }}>
+                        <h2>Membership status</h2>
+                        <p role='status'>{status === 'banned'
+                            ? 'This membership is permanently banned.'
+                            : 'Your membership was removed. Submit a fresh application to request access.'}</p>
+                        {status === 'removed' && (
+                            <button className='mkt-btn mkt-btn--primary' type='button' disabled={busy} onClick={() => void reapply()}>
+                                Reapply
+                            </button>
+                        )}
+                        {error && <div className='mkt-alert mkt-alert--error' role='alert'>{error}</div>}
+                        <button className='mkt-btn mkt-btn--ghost' type='button' onClick={async () => { await signOutPremium(); await refresh(); }}>
+                            Sign out
+                        </button>
+                    </div>
+                )}
+
+                {!checking && me && !approved && !['removed', 'banned'].includes(status || '') && (
                     <div className='mkt-form-card' style={{ maxWidth: 640 }}>
                         <h2 style={{ margin: '0 0 4px', fontSize: '1.2rem' }}>Membership status</h2>
                         <p className='mkt-muted' style={{ margin: 0, fontSize: '0.9rem' }}>{me.profile.email}</p>
