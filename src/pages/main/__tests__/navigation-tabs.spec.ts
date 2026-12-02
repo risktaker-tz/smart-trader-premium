@@ -37,17 +37,26 @@ describe('premium navigation tabs', () => {
         }
     });
 
-    it('trades the Trading Lab registry down to the six approved tools', () => {
+    it('exposes the Trading Lab registry with the fifteen approved tools', () => {
         const values = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map((option: { value: string }) => option.value);
         expect(values).toEqual([
             'over_under',
             'even_odd',
             'rise_fall',
             'rise_fall_boom_crash',
+            'only_ups_downs',
             'high_low_tick',
+            'in_out_contracts',
+            'between_contracts',
+            'touch_no_touch',
+            'reset_call_put',
+            'multipliers',
+            'turbo_options',
+            'asian_options',
+            'vanilla_options',
             'digit_trading_automation_v2',
         ]);
-        expect(EXCLUDED_TRADING_LAB_TOOLS).toHaveLength(20);
+        expect(EXCLUDED_TRADING_LAB_TOOLS).toHaveLength(11);
         for (const excluded of EXCLUDED_TRADING_LAB_TOOLS) {
             expect(values).not.toContain(excluded);
         }

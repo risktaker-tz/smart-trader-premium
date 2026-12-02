@@ -93,9 +93,11 @@ describe('Rise/Fall Boom and Crash Indices — placement', () => {
         const values = TRADING_LAB_CONTRACT_TYPE_OPTIONS.map(option => option.value);
         const index = values.indexOf('rise_fall_boom_crash');
         expect(index).toBe(values.indexOf('rise_fall') + 1);
-        // rise_fall_tool was excluded by the approved pass; the approved
-        // neighbour after Rise/Fall Boom & Crash is High/Low Tick.
-        expect(values[index + 1]).toBe('high_low_tick');
+        // rise_fall_tool was excluded by the approved pass; with the nine
+        // wired families in main-app order, the approved neighbour after
+        // Rise/Fall Boom & Crash is Only Ups/Downs.
+        expect(values[index + 1]).toBe('only_ups_downs');
+        expect(values[index + 2]).toBe('high_low_tick');
         expect(TRADING_LAB_CONTRACT_TYPE_OPTIONS[index].label).toBe('Rise/Fall Boom and Crash Indices');
     });
 
