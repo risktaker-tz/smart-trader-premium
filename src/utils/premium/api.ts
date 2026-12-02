@@ -76,6 +76,15 @@ export type TPremiumMe = {
     server_time: string;
 };
 
+export type TPublishedStrategy = { id: number; title: string; content: string };
+
+export const fetchPublishedStrategies = async () => {
+    const response = await fetch(`${API_BASE}/config?view=strategies`);
+    if (!response.ok) throw new Error('Could not load strategies.');
+    const payload: { strategies: TPublishedStrategy[] } = await response.json();
+    return payload.strategies;
+};
+
 export const fetchPremiumMe = () => premiumRequest<TPremiumMe>('/me');
 
 export const submitPaymentClaim = (body: { method: string; reference?: string; note?: string }) =>

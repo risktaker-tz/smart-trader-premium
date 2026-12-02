@@ -40,12 +40,6 @@ export const getPublishedStrategyRecommendations = (posts: TAdminGuide[]): TAdmi
         .filter(post => post.is_published !== false && post.post_type === 'strategy' && !post.is_archived && Boolean(post.strategy_json) && !isAdminPostExpired(post))
         .sort((first, second) => (first.featured_order || 0) - (second.featured_order || 0) || second.id - first.id);
 
-export const getPublishedStrategyPosts = (posts: TAdminGuide[]) =>
-    posts
-        .filter(post => post.post_type === 'strategy' && post.is_published && !post.is_archived && !isAdminPostExpired(post))
-        .sort((first, second) => second.id - first.id)
-        .map(({ id, title, content }) => ({ id, title, content }));
-
 export const getFeaturedStrategyRecommendations = (posts: TAdminGuide[]): TAdminGuide[] =>
     getPublishedStrategyRecommendations(posts).filter(post => post.is_featured === true);
 

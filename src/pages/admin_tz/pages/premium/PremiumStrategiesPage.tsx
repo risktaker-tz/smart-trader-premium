@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslations } from '@deriv-com/translations';
-import { fetchAdminGuides, getNextAdminGuideId, getPublishedStrategyPosts, saveAdminGuides } from '@/utils/supabase/adminGuides';
+import { fetchPublishedStrategies, premiumAdminAction, TPublishedStrategy } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
 
 const PremiumStrategiesPage = () => {
     const { localize } = useTranslations();
-    const [posts, setPosts] = useState<Awaited<ReturnType<typeof fetchAdminGuides>>>([]);
+    const [posts, setPosts] = useState<TPublishedStrategy[]>([]);
     const [title, setTitle] = useState('');
     const [description, setDescription] = useState('');
     const [busy, setBusy] = useState(false);
@@ -16,7 +16,7 @@ const PremiumStrategiesPage = () => {
 
     useEffect(() => {
         let active = true;
-        fetchAdminGuides()
+        fetchPublishedStrategies()
             .then(current => { if (active && !publishing.current) setPosts(current); })
             .catch(() => { if (active) setError(localize('Could not load strategies.')); });
         return () => { active = false; };
@@ -31,26 +31,17 @@ const PremiumStrategiesPage = () => {
         setError('');
         setNotice('');
         try {
-            const current = await fetchAdminGuides();
-            const now = new Date().toISOString();
-            const next: typeof current = [...current, {
-                id: getNextAdminGuideId(current),
+            const response = await premiumAdminAction<{ strategies: TPublishedStrategy[] }>('strategy_publish', {
                 title: title.trim(),
-                content: description.trim(),
-                post_type: 'strategy',
-                created_at: now,
-                updated_at: now,
-                priority: 'normal',
-                expires_at: null,
-                is_published: true,
-            }];
-            if (!(await saveAdminGuides(next))) throw new Error('Publish failed');
-            setPosts(next);
+                description: description.trim(),
+            });
+            if (!response.ok || !response.data) throw new Error(response.error || 'Could not publish strategy.');
+            setPosts(response.data.strategies);
             setTitle('');
             setDescription('');
             setNotice(localize('Strategy published.'));
-        } catch {
-            setError(localize('Could not publish the strategy. Please try again.'));
+        } catch (error) {
+            setError(error instanceof Error ? error.message : localize('Could not publish the strategy.'));
         } finally {
             publishing.current = false;
             setBusy(false);
@@ -77,7 +68,7 @@ const PremiumStrategiesPage = () => {
                     </button>
                 </div>
             </form>
-            {getPublishedStrategyPosts(posts).map(post => (
+            {posts.map(post => (
                 <article className='premium-section' key={post.id}>
                     <h3>{post.title}</h3>
                     <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{post.content}</p>

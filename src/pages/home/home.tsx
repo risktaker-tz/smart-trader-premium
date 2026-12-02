@@ -5,9 +5,10 @@ import { useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { useStore } from '@/hooks/useStore';
-import { fetchAdminGuides, getActiveNotifications, getPublishedStrategyPosts, TAdminGuide } from '@/utils/supabase/adminGuides';
+import { fetchAdminGuides, getActiveNotifications, TAdminGuide } from '@/utils/supabase/adminGuides';
 import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
+import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 
 type THomeProps = {
@@ -32,6 +33,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         maximumFractionDigits: 2,
     });
     const currency = client.getCurrency?.() || '';
+    const [strategies, setStrategies] = useState<TPublishedStrategy[]>([]);
     const [adminPosts, setAdminPosts] = useState<TAdminGuide[]>([]);
     const [isBellOpen, setIsBellOpen] = useState(false);
     const [readIds, setReadIds] = useState<string[]>(() => {
@@ -44,6 +46,9 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
 
     useEffect(() => {
         let isMounted = true;
+        fetchPublishedStrategies()
+            .then(posts => { if (isMounted) setStrategies(posts); })
+            .catch(() => {});
         fetchAdminGuides()
             .then(posts => {
                 if (isMounted) setAdminPosts(posts);
@@ -97,7 +102,6 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         ];
     }, [adminPosts, loginid]);
 
-    const strategies = getPublishedStrategyPosts(adminPosts);
     const unreadNotifications = notifications.filter(notification => !readIds.includes(notification.notification_id));
 
     const persistReadIds = (nextReadIds: string[]) => {

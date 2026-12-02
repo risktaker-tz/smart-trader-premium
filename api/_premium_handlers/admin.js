@@ -5,6 +5,7 @@
  * by the SQL functions themselves; role checks are enforced here (owner-admin
  * only in this release).
  */
+const { publishStrategy } = require('./_strategy_posts');
 const { validateChannelPayload } = require('./_contact_validation');
 const { validateSignalPayload, effectiveStatus } = require('./_signal_validation');
 const {
@@ -22,7 +23,7 @@ const {
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
-    'set_incident_status', 'admin_set_setting',
+    'set_incident_status', 'admin_set_setting', 'strategy_publish',
     'signal_create', 'signal_update', 'signal_publish', 'signal_pause',
     'signal_resume', 'signal_revoke', 'signal_delete', 'signal_purge_expired', 'signal_reconcile',
 ]);
@@ -362,6 +363,17 @@ module.exports = async (req, res) => {
                     .order('key');
                 if (error) throw error;
                 return sendJson(res, 200, { settings: data });
+            }
+
+            case 'strategy_publish': {
+                const title = typeof args.title === 'string' ? args.title.trim() : '';
+                const description = typeof args.description === 'string' ? args.description.trim() : '';
+                if (!title || title.length > 120 || !description || description.length > 6000) {
+                    return sendJson(res, 400, { error: 'Enter a strategy name and description within the stated limits.' });
+                }
+                const strategies = await publishStrategy(supabase, title, description);
+                if (!strategies) return sendJson(res, 409, { error: 'Strategies changed. Try publishing again.' });
+                return sendJson(res, 201, { strategies });
             }
 
             case 'contact_list': {

@@ -2,7 +2,7 @@ import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
-import { fetchAdminGuides, getPublishedStrategyPosts } from '@/utils/supabase/adminGuides';
+import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
@@ -89,12 +89,12 @@ const MktStats = () => {
  */
 const MarketingHome = () => {
     const [featured, setFeatured] = useState<TChannel | null>(null);
-    const [strategies, setStrategies] = useState<ReturnType<typeof getPublishedStrategyPosts>>([]);
+    const [strategies, setStrategies] = useState<TPublishedStrategy[]>([]);
 
     useEffect(() => {
         let mounted = true;
-        fetchAdminGuides()
-            .then(posts => { if (mounted) setStrategies(getPublishedStrategyPosts(posts)); })
+        fetchPublishedStrategies()
+            .then(posts => { if (mounted) setStrategies(posts); })
             .catch(() => {});
         fetch(`${BASE}/api/premium/contacts`)
             .then(response => (response.ok ? response.json() : null))

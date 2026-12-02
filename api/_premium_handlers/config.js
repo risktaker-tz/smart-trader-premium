@@ -1,3 +1,4 @@
+const { getStrategyPosts, readStrategySettings } = require('./_strategy_posts');
 const { serviceClient, getAppSettings, consumeRateLimit, prepareCors, sendJson } = require('./_prem');
 
 // Public runtime configuration for the Premium client (no secrets).
@@ -15,6 +16,10 @@ module.exports = async (req, res) => {
     }
     try {
         const supabase = serviceClient();
+        if (req.query?.view === 'strategies') {
+            const { posts } = await readStrategySettings(supabase);
+            return sendJson(res, 200, { strategies: getStrategyPosts(posts) });
+        }
         const settings = await getAppSettings(supabase);
         return sendJson(res, 200, {
             app_id: settings.app_id || process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR',
