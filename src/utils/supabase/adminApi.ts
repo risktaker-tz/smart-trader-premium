@@ -3,6 +3,8 @@ export type TAdminApiResult<T> = {
     error: Error | null;
 };
 
+const ADMIN_API_URL = `${process.env.PREMIUM_BASE_PATH || '/premium'}/api/admin`;
+
 const getAdminSessionToken = () => sessionStorage.getItem('admin_session_token') || '';
 
 const parseResponse = async <T>(response: Response): Promise<TAdminApiResult<T>> => {
@@ -14,7 +16,7 @@ const parseResponse = async <T>(response: Response): Promise<TAdminApiResult<T>>
 };
 
 export const adminApiLogin = async <T>(username: string, password: string): Promise<TAdminApiResult<T>> => {
-    const response = await fetch('/api/admin', {
+    const response = await fetch(ADMIN_API_URL, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'login', username, password }),
@@ -29,7 +31,7 @@ export const adminApiLogin = async <T>(username: string, password: string): Prom
 export const adminApiValidate = async (): Promise<boolean> => {
     const token = getAdminSessionToken();
     if (!token) return false;
-    const response = await fetch('/api/admin', {
+    const response = await fetch(ADMIN_API_URL, {
         method: 'POST',
         headers: {
             Authorization: `Bearer ${token}`,
@@ -45,7 +47,7 @@ export const adminApiValidate = async (): Promise<boolean> => {
 export const adminRpc = async <T>(action: string, args: Record<string, unknown> = {}): Promise<TAdminApiResult<T>> => {
     const token = getAdminSessionToken();
     if (!token) return { data: null, error: new Error('Admin session is missing.') };
-    const response = await fetch('/api/admin', {
+    const response = await fetch(ADMIN_API_URL, {
         method: 'POST',
         headers: {
             Authorization: `Bearer ${token}`,

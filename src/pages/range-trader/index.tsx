@@ -192,6 +192,8 @@ const Chip = ({ tone, children }: { tone: string; children: React.ReactNode }) =
 /* ================================================================== */
 /* Page                                                               */
 /* ================================================================== */
+const RANGE_RECONNECT_ACCOUNT = 'premium_range_reconnect_account';
+
 const RangeTraderPage = () => {
     const { client, run_panel } = useStore();
     const selectedLoginId = client.loginid;
@@ -348,7 +350,9 @@ const RangeTraderPage = () => {
     const reconnectDeriv = async () => {
         setStoredOauthReturnPath(window.location.pathname + window.location.search + window.location.hash);
         try {
-            window.location.assign(await generateDerivOAuthUrl());
+            const url = await generateDerivOAuthUrl();
+            sessionStorage.setItem(RANGE_RECONNECT_ACCOUNT, JSON.stringify([selectedLoginId, isPractice, getDerivOAuthIssuedAt()]));
+            window.location.assign(url);
         } catch {
             notify('error', localize('Could not open Deriv sign-in. Try again.'));
         }
@@ -375,6 +379,28 @@ const RangeTraderPage = () => {
         await loadConnections();
         return res.data.connection.id;
     };
+
+    // Complete an explicit reconnect on OAuth return, even for an already-scheduled session.
+    // Consume once before linking so a rerender cannot replay the request or a trade.
+    const issuedAt = getDerivOAuthIssuedAt();
+    useEffect(() => {
+        const pending = sessionStorage.getItem(RANGE_RECONNECT_ACCOUNT);
+        if (!pending || !selectedLoginId || !issuedAt) return;
+        let expected;
+        try {
+            expected = JSON.parse(pending);
+        } catch {
+            sessionStorage.removeItem(RANGE_RECONNECT_ACCOUNT);
+            return;
+        }
+        if (!Array.isArray(expected) || expected[0] !== selectedLoginId || expected[1] !== isPractice ||
+            issuedAt <= expected[2] || !client.getToken(selectedLoginId)) return;
+        sessionStorage.removeItem(RANGE_RECONNECT_ACCOUNT);
+        void linkSelectedAccount().then(id => {
+            if (id) notify('info', localize('Deriv account reconnected.'));
+            else setReconnectRequired(true);
+        });
+    }, [selectedLoginId, isPractice, issuedAt, client, linkSelectedAccount]);
 
     const connectAccount = async () => {
         setBusy(true);
@@ -627,14 +653,17 @@ const RangeTraderPage = () => {
 
     const forceSync = async (layer: TLayer) => {
         const target = active;
-        if (!target || !(await guard())) return;
+        if (!target || busy) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
         setMessage(null);
         // Surface the actual blocking reason instead of leaving the button
         // silently disabled.
         if (!canExtendSession) {
-            if (!connectionId) notify('error', localize('Reconnect this Deriv account before using Force Sync.'));
+            if (!connectionId) {
+                setReconnectRequired(true);
+                notify('error', localize('Reconnect this Deriv account before using Force Sync.'));
+            }
             else notify('error', localize('This session cannot accept a Force Sync entry in its current state.'));
             return;
         }
@@ -644,13 +673,23 @@ const RangeTraderPage = () => {
             else notify('error', localize('Settle or stop the open contract on this layer before Force Sync.'));
             return;
         }
+        if (!(await guard())) return;
         try {
             if (connectionNeedsRefresh && !await linkSelectedAccount()) return;
             if (client.loginid !== selectedLoginId) return;
-            const res = await premiumRequest<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }>('/range', {
+            const submit = () => premiumRequest<{ code?: string; queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }>('/range', {
                 method: 'POST',
-                body: { op: 'force_sync', session_id: active.session.id, layer_id: layer.id },
+                body: { op: 'force_sync', session_id: target.session.id, layer_id: layer.id },
             });
+            let res = await submit();
+            // Only this explicit pre-queue rejection is safe to retry.
+            if (res.data?.code === 'DERIV_CONNECTION_RELINK_REQUIRED' && connection?.auth_method !== 'api_token') {
+                if (client.loginid !== selectedLoginId || !await linkSelectedAccount() || client.loginid !== selectedLoginId) return;
+                res = await submit();
+            }
+            if (res.data?.code === 'DERIV_CONNECTION_RELINK_REQUIRED' || res.data?.code === 'DERIV_REAUTH_REQUIRED') {
+                setReconnectRequired(true);
+            }
             if (res.ok && res.data) {
                 notify(
                     'info',

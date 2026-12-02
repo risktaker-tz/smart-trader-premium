@@ -662,6 +662,9 @@ module.exports = async (req, res) => {
         if (error?.code === 'NOT_FOUND') {
             return sendJson(res, 404, { code: error.code, error: error.message });
         }
+        if (error?.code === 'BROKER_KEY_CONFIGURATION') {
+            return sendJson(res, 503, { code: error.code, error: error.message });
+        }
         if (error?.code === 'BROKER_CREDENTIAL_UNREADABLE') {
             console.warn('Range Trader broker connection failed', { stage: 'stored_credential' });
             return sendJson(res, 409, {

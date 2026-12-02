@@ -108,24 +108,26 @@ const getEntitlement = async supabase => {
 // ---------------------------------------------------------------------
 // AES-256-GCM encryption for Deriv tokens at rest
 // ---------------------------------------------------------------------
-const getEncryptionKey = () => {
-    const raw = process.env.PREMIUM_ENCRYPTION_KEY || process.env.COPY_TRADING_ENCRYPTION_KEY;
-    if (raw && /^[0-9a-f]{64}$/i.test(raw)) return Buffer.from(raw, 'hex');
-    if (raw) {
-        const buf = Buffer.from(raw, 'base64');
-        if (buf.length === 32) return buf;
-    }
-    if (SUPABASE_SERVICE_ROLE_KEY) {
-        // Deterministic fallback tied to the server-only service key; rotation
-        // supported via PREMIUM_ENCRYPTION_KEY.
-        return crypto.createHash('sha256').update(`premium:${SUPABASE_SERVICE_ROLE_KEY}`).digest();
+const parseEncryptionKey = raw => {
+    if (typeof raw !== 'string') return null;
+    if (/^[0-9a-f]{64}$/i.test(raw)) return Buffer.from(raw, 'hex');
+    if (/^[A-Za-z0-9+/]{43}=?$/.test(raw)) {
+        const key = Buffer.from(raw, 'base64');
+        if (key.length === 32) return key;
     }
     return null;
 };
 
+const getEncryptionKey = () => {
+    const key = parseEncryptionKey(process.env.PREMIUM_ENCRYPTION_KEY);
+    if (key) return key;
+    throw Object.assign(new Error('Premium broker credential encryption is not configured correctly.'), {
+        code: 'BROKER_KEY_CONFIGURATION', statusCode: 503,
+    });
+};
+
 const encryptSecret = plaintext => {
     const key = getEncryptionKey();
-    if (!key) throw new Error('Encryption not configured');
     const iv = crypto.randomBytes(12);
     const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
     const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
@@ -137,13 +139,25 @@ const encryptSecret = plaintext => {
 };
 
 const decryptSecret = (encrypted, iv, tag) => {
-    const key = getEncryptionKey();
-    if (!key) throw new Error('Encryption not configured');
-    try {
-        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'));
+    const current = getEncryptionKey();
+    const open = key => {
+        const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(iv, 'base64'), { authTagLength: 16 });
         decipher.setAuthTag(Buffer.from(tag, 'base64'));
         return Buffer.concat([decipher.update(Buffer.from(encrypted, 'base64')), decipher.final()]).toString('utf8');
+    };
+    try {
+        return open(current);
     } catch {
+        // Read compatibility for existing rows written by the former fallback policy.
+        // All new and re-linked rows are sealed exclusively with the Premium key.
+        const legacyKeys = [parseEncryptionKey(process.env.COPY_TRADING_ENCRYPTION_KEY)];
+        if (SUPABASE_SERVICE_ROLE_KEY) {
+            legacyKeys.push(crypto.createHash('sha256').update(`premium:${SUPABASE_SERVICE_ROLE_KEY}`).digest());
+        }
+        for (const key of legacyKeys) {
+            if (!key || key.equals(current)) continue;
+            try { return open(key); } catch { /* Try the next historical format. */ }
+        }
         throw Object.assign(new Error('The saved broker connection could not be read.'), {
             code: 'BROKER_CREDENTIAL_UNREADABLE',
         });
