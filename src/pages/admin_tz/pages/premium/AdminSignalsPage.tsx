@@ -29,8 +29,8 @@ const emptyDraft = {
     contract_category: 'rise_fall',
     direction: 'call',
     barrier: '',
-    duration_value: 1,
-    duration_unit: 'd',
+    duration_value: 5,
+    duration_unit: 'm',
     publish_at: '',
     entry_window_start: '',
     entry_window_end: '',
@@ -262,18 +262,18 @@ const AdminSignalsPage = () => {
                         </label>
                         <label className='premium-field'>
                             <span>{localize('Contract type')}</span>
-                            <select value={draft.contract_category} onChange={e => setDraft({ ...draft, contract_category: e.target.value, direction: e.target.value === 'rise_fall' || e.target.value === 'higher_lower' || e.target.value === 'multiplier' ? 'call' : e.target.value === 'accumulator' ? 'call' : 'even' })}>
+                            <select value={draft.contract_category} onChange={e => setDraft({ ...draft, contract_category: e.target.value, direction: 'call' })}>
+                                {!['rise_fall', 'higher_lower'].includes(draft.contract_category) && (
+                                    <option value={draft.contract_category} disabled>{draft.contract_category.replace(/_/g, ' ')}</option>
+                                )}
                                 <option value='rise_fall'>Rise/Fall</option>
                                 <option value='higher_lower'>Higher/Lower</option>
-                                <option value='over_under'>Over/Under (ticks)</option>
-                                <option value='even_odd'>Even/Odd (ticks)</option>
-                                <option value='matches_differs'>Matches/Differs (ticks)</option>
                             </select>
                         </label>
                         <label className='premium-field'>
                             <span>{localize('Direction')}</span>
                             <select value={draft.direction} onChange={e => setDraft({ ...draft, direction: e.target.value })}>
-                                {['call', 'put', 'over', 'under', 'even', 'odd'].map(dir => (
+                                {['call', 'put'].map(dir => (
                                     <option key={dir} value={dir}>{dir}</option>
                                 ))}
                             </select>
@@ -283,13 +283,13 @@ const AdminSignalsPage = () => {
                             <input value={draft.barrier} onChange={e => setDraft({ ...draft, barrier: e.target.value })} placeholder='e.g. 5 or +0.5' />
                         </label>
                         <label className='premium-field'>
-                            <span>{localize('Contract duration value')}</span>
+                            <span>{localize('Purchase duration (minimum five minutes)')}</span>
                             <input type='number' min={1} value={draft.duration_value} onChange={e => setDraft({ ...draft, duration_value: Number(e.target.value) })} />
                         </label>
                         <label className='premium-field'>
                             <span>{localize('Duration unit')}</span>
                             <select value={draft.duration_unit} onChange={e => setDraft({ ...draft, duration_unit: e.target.value })}>
-                                <option value='s'>seconds (ticks for digit contracts)</option>
+                                <option value='s'>seconds</option>
                                 <option value='m'>minutes</option>
                                 <option value='h'>hours</option>
                                 <option value='d'>days</option>

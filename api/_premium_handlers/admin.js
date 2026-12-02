@@ -7,7 +7,7 @@
  */
 const { publishStrategy } = require('./_strategy_posts');
 const { validateChannelPayload } = require('./_contact_validation');
-const { validateSignalPayload, effectiveStatus } = require('./_signal_validation');
+const { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus } = require('./_signal_validation');
 const {
     audit,
     consumeRateLimit,
@@ -553,6 +553,8 @@ module.exports = async (req, res) => {
                 if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
                 const v = result.value;
                 const status = v.publish_at && new Date(v.publish_at) > new Date() ? 'scheduled' : 'draft';
+                const executionError = status === 'scheduled' && validateSignalExecutionDuration(v);
+                if (executionError) return sendJson(res, 400, { error: executionError });
                 const { data, error } = await supabase
                     .from('signals')
                     .insert({
@@ -597,6 +599,8 @@ module.exports = async (req, res) => {
                 }
                 const result = validateSignalPayload({ ...previous, ...args });
                 if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
+                const executionError = previous.status !== 'draft' && validateSignalExecutionDuration(result.value);
+                if (executionError) return sendJson(res, 400, { error: executionError });
                 const newRevision = previous.current_revision + 1;
                 const { data, error } = await supabase
                     .from('signals')
@@ -636,6 +640,8 @@ module.exports = async (req, res) => {
                 if (!['draft', 'paused', 'scheduled'].includes(previous.status)) {
                     return sendJson(res, 409, { error: `Cannot publish from status ${previous.status}` });
                 }
+                const executionError = validateSignalExecutionDuration(previous);
+                if (executionError) return sendJson(res, 400, { error: executionError });
                 const publishAt = args.publish_at ? new Date(args.publish_at) : new Date();
                 const status = publishAt > new Date() ? 'scheduled' : 'live';
                 const { data, error } = await supabase
@@ -684,6 +690,8 @@ module.exports = async (req, res) => {
                 }
                 if (previous.status !== 'paused') return sendJson(res, 409, { error: 'Only paused signals can resume' });
                 const target = previous.publish_at && new Date(previous.publish_at) > new Date() ? 'scheduled' : 'live';
+                const executionError = validateSignalExecutionDuration(previous);
+                if (executionError) return sendJson(res, 400, { error: executionError });
                 const { data, error } = await supabase
                     .from('signals')
                     .update({ status: target, version: previous.version + 1, updated_at: new Date().toISOString() })

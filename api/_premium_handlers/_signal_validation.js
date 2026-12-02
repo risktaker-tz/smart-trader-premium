@@ -3,6 +3,8 @@
  * Values the broker does not support for a market are rejected here before
  * publication; the admin composer gets the same rules for preview.
  */
+const { RANGE_MIN_SECONDS } = require('../_range_core/types');
+
 const SYMBOL_PATTERN = /^[A-Z0-9_]{3,32}$/;
 
 const CONTRACT_DIRECTIONS = {
@@ -156,4 +158,15 @@ const effectiveStatus = (row, nowMs = Date.now()) => {
     return row.status;
 };
 
-module.exports = { validateSignalPayload, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };
+const validateSignalExecutionDuration = signal => {
+    const value = Number(signal.duration_value);
+    if (!Number.isSafeInteger(value) || toSeconds(value, signal.duration_unit) < RANGE_MIN_SECONDS) {
+        return 'Live Signal contracts must have a duration of at least five minutes.';
+    }
+    if (!['rise_fall', 'higher_lower'].includes(signal.contract_category)) {
+        return 'Select Rise/Fall or Higher/Lower for time-based Live Signal execution.';
+    }
+    return null;
+};
+
+module.exports = { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };
