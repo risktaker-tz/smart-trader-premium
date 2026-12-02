@@ -24,7 +24,7 @@ const ACTIONS_MUTATING = new Set([
     'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
     'set_incident_status', 'admin_set_setting',
     'signal_create', 'signal_update', 'signal_publish', 'signal_pause',
-    'signal_resume', 'signal_revoke', 'signal_delete', 'signal_reconcile',
+    'signal_resume', 'signal_revoke', 'signal_delete', 'signal_purge_expired', 'signal_reconcile',
 ]);
 
 module.exports = async (req, res) => {
@@ -337,9 +337,18 @@ module.exports = async (req, res) => {
                 if (!/^premium_[a-z_]+$/.test(key)) {
                     return sendJson(res, 400, { error: 'Only premium_* settings can be changed here' });
                 }
+                const value = String(args.value);
+                if (key === 'premium_autonomous_enabled' && !['true', 'false'].includes(value)) {
+                    return sendJson(res, 400, { error: 'Autonomous trading must be true or false' });
+                }
                 const { error } = await supabase
                     .from('app_settings')
-                    .upsert({ key, value: String(args.value), description: args.description || null, updated_at: new Date().toISOString() });
+                    .upsert({
+                        key,
+                        value,
+                        ...(args.description == null ? {} : { description: args.description }),
+                        updated_at: new Date().toISOString(),
+                    }, { onConflict: 'key' });
                 if (error) throw error;
                 await audit(supabase, 'admin', 'admin_set_setting', 'app_setting', key, null, { value: String(args.value) }, args.reason || null, null);
                 return sendJson(res, 200, { success: true });
@@ -672,6 +681,35 @@ module.exports = async (req, res) => {
                 if (error) throw error;
                 await audit(supabase, 'admin', 'signal_delete', 'signal', args.id,
                     { deleted: false }, { deleted: true }, String(args.reason || 'soft delete'), null);
+                return sendJson(res, 200, { deleted: true });
+            }
+
+            case 'signal_purge_expired': {
+                const { data: signal, error: lookupError } = await supabase
+                    .from('signals')
+                    .select('id,status,version,signal_expires_at')
+                    .eq('id', args.id)
+                    .maybeSingle();
+                if (lookupError) throw lookupError;
+                if (!signal) return sendJson(res, 404, { error: 'Signal not found' });
+                const now = new Date();
+                if (signal.status === 'draft' || Date.parse(signal.signal_expires_at) > now.getTime()) {
+                    return sendJson(res, 409, { error: 'Only expired signals can be permanently deleted' });
+                }
+
+                const { data: deleted, error } = await supabase
+                    .from('signals')
+                    .delete()
+                    .eq('id', signal.id)
+                    .eq('version', signal.version)
+                    .neq('status', 'draft')
+                    .lte('signal_expires_at', now.toISOString())
+                    .select('id')
+                    .maybeSingle();
+                if (error) throw error;
+                if (!deleted) return sendJson(res, 409, { error: 'Signal changed. Refresh and try again.' });
+                await audit(supabase, 'admin', 'signal_purge_expired', 'signal', signal.id,
+                    { status: signal.status }, { permanently_deleted: true }, null, null);
                 return sendJson(res, 200, { deleted: true });
             }
 

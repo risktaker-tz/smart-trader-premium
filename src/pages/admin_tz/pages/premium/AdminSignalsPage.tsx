@@ -50,7 +50,7 @@ const STATUS_LABEL: Record<string, string> = {
     live: 'Live',
     paused: 'Paused',
     revoked: 'Revoked',
-    expired_pending_settlement: 'Expired — awaiting settlement',
+    expired_pending_settlement: 'Expired',
     archived: 'Archived',
     soft_deleted: 'Deleted',
 };
@@ -416,7 +416,22 @@ const AdminSignalsPage = () => {
                                         <button className='premium-btn premium-btn--ghost' disabled={busy || ['revoked', 'archived'].includes(signal.effective_status)} onClick={() => editSignal(signal)}>
                                             {localize('Edit')}
                                         </button>
-                                        <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => { if (window.confirm(localize('Soft-delete this signal? History and performance evidence are preserved.'))) act('signal_delete', { id: signal.id, reason: 'soft delete' }, localize('Soft-deleted.')); }}>
+                                        <button
+                                            className='premium-btn premium-btn--ghost'
+                                            disabled={busy}
+                                            onClick={() => {
+                                                const expired = signal.status !== 'draft' && Date.parse(signal.signal_expires_at) <= Date.now();
+                                                const message = expired
+                                                    ? 'Permanently delete this expired signal and its signal history for everyone?'
+                                                    : 'Soft-delete this signal? History and performance evidence are preserved.';
+                                                if (!window.confirm(localize(message))) return;
+                                                void act(
+                                                    expired ? 'signal_purge_expired' : 'signal_delete',
+                                                    { id: signal.id },
+                                                    localize(expired ? 'Signal permanently deleted.' : 'Signal deleted.')
+                                                );
+                                            }}
+                                        >
                                             {localize('Delete')}
                                         </button>
                                         <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => { const status = window.prompt(localize('Record publisher reference outcome for this signal (won | lost | void) — editorial record, NOT a member trade:')); if (status) act('signal_record_reference_outcome', { id: signal.id, status, reason: 'manual evidence' }, localize('Reference outcome recorded.')); }}>

@@ -5,7 +5,7 @@ import { useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { useStore } from '@/hooks/useStore';
-import { fetchAdminGuides, getActiveNotifications, TAdminGuide } from '@/utils/supabase/adminGuides';
+import { fetchAdminGuides, getActiveNotifications, getPublishedStrategyPosts, TAdminGuide } from '@/utils/supabase/adminGuides';
 import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
@@ -97,6 +97,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         ];
     }, [adminPosts, loginid]);
 
+    const strategies = getPublishedStrategyPosts(adminPosts);
     const unreadNotifications = notifications.filter(notification => !readIds.includes(notification.notification_id));
 
     const persistReadIds = (nextReadIds: string[]) => {
@@ -259,6 +260,19 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
                         </button>
                     ))}
                 </div>
+                {strategies.length > 0 && (
+                    <section aria-label={localize('Strategies')}>
+                        <h2>{localize('Strategies')}</h2>
+                        <div className='smart-home__cards'>
+                            {strategies.map(strategy => (
+                                <article className='smart-home__card' key={strategy.id}>
+                                    <strong>{strategy.title}</strong>
+                                    <span style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{strategy.content}</span>
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                )}
             </div>
         </section>
     );

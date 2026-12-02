@@ -19,7 +19,7 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     live: { label: 'Live', className: 'signals-badge--live' },
     scheduled: { label: 'Upcoming', className: 'signals-badge--upcoming' },
     paused: { label: 'Paused', className: 'signals-badge--paused' },
-    expired_pending_settlement: { label: 'Expired — awaiting settlement', className: 'signals-badge--expired' },
+    expired_pending_settlement: { label: 'Expired', className: 'signals-badge--expired' },
     archived: { label: 'Archived', className: 'signals-badge--expired' },
     revoked: { label: 'Revoked', className: 'signals-badge--revoked' },
 };

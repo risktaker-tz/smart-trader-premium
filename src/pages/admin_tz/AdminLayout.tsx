@@ -1,19 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lightbulb } from 'lucide-react';
+import { Lightbulb, ShieldCheck } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSelector, { getActiveThemePresetId } from '@/components/layout/footer/ThemeSelector';
 import Button from '@/components/shared_ui/button';
 import { ADMIN_TAB_NAMES, ADMIN_TABS } from '@/constants/admin-contents';
 import useThemeSwitcher from '@/hooks/useThemeSwitcher';
 import AdminLogin from '@/pages/admin/components/admin-login';
-import RecommendedStrategiesManagement from '@/pages/admin/components/recommended-strategies-management';
 import { clearAdminSession, hasAdminSession, validateAdminSession } from '@/utils/supabase/adminSession';
 import {
     LabelPairedBarsCaptionRegularIcon,
     LabelPairedBriefcaseCaptionRegularIcon,
     LabelPairedChartMixedCaptionRegularIcon,
     LabelPairedCircleUserCaptionRegularIcon,
-    LabelPairedFileShieldCaptionRegularIcon,
     LabelPairedGearCaptionRegularIcon,
 } from '@deriv/quill-icons';
 import { useTranslations } from '@deriv-com/translations';
@@ -25,6 +23,7 @@ import AdminSignalsPage from './pages/premium/AdminSignalsPage';
 import PremiumClientsPage from './pages/premium/PremiumClientsPage';
 import PremiumOverviewPage from './pages/premium/PremiumOverviewPage';
 import PremiumSettingsPage from './pages/premium/PremiumSettingsPage';
+import PremiumStrategiesPage from './pages/premium/PremiumStrategiesPage';
 import PremiumTradingDeskPage from './pages/premium/PremiumTradingDeskPage';
 import SettingsPage from './pages/SettingsPage';
 import StatisticsPage from './pages/StatisticsPage';
@@ -117,14 +116,14 @@ const AdminLayout: React.FC = () => {
         { id: ADMIN_TABS.PREMIUM_CLIENTS, icon: <LabelPairedCircleUserCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Clients') },
         { id: ADMIN_TABS.PREMIUM_BILLING, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Payments & Codes') },
         { id: ADMIN_TABS.PREMIUM_TRADING, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Desk') },
-        { id: ADMIN_TABS.PREMIUM_AUDIT, icon: <LabelPairedFileShieldCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Audit & Security') },
+        { id: ADMIN_TABS.PREMIUM_AUDIT, icon: <ShieldCheck size={20} color='var(--text-general)' aria-hidden='true' />, label: localize('Audit & Security') },
         { id: ADMIN_TABS.PREMIUM_CONTACTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Contact Channels') },
         { id: ADMIN_TABS.PREMIUM_SIGNALS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Live Signals') },
-        { id: ADMIN_TABS.PREMIUM_SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Settings') },
         { id: ADMIN_TABS.STATICS, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Statistics') },
         { id: ADMIN_TABS.BOTS_MANAGEMENT, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Bots Management') },
         { id: ADMIN_TABS.TRADING_LAB, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Lab Histogram Configuration') },
         { id: ADMIN_TABS.SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Settings') },
+        { id: ADMIN_TABS.PREMIUM_SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Settings') },
         { id: ADMIN_TABS.STRATEGIES, icon: <Lightbulb size={20} color='var(--text-general)' />, label: localize('Strategies') },
     ];
 
@@ -183,7 +182,7 @@ const AdminLayout: React.FC = () => {
                 {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
                 {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
                 {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
-                {activeTab === ADMIN_TABS.STRATEGIES && <RecommendedStrategiesManagement />}
+                {activeTab === ADMIN_TABS.STRATEGIES && <PremiumStrategiesPage />}
             </div>
         </div>
     );

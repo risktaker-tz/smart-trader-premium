@@ -2,6 +2,7 @@ import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
+import { fetchAdminGuides, getPublishedStrategyPosts } from '@/utils/supabase/adminGuides';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
@@ -88,9 +89,13 @@ const MktStats = () => {
  */
 const MarketingHome = () => {
     const [featured, setFeatured] = useState<TChannel | null>(null);
+    const [strategies, setStrategies] = useState<ReturnType<typeof getPublishedStrategyPosts>>([]);
 
     useEffect(() => {
         let mounted = true;
+        fetchAdminGuides()
+            .then(posts => { if (mounted) setStrategies(getPublishedStrategyPosts(posts)); })
+            .catch(() => {});
         fetch(`${BASE}/api/premium/contacts`)
             .then(response => (response.ok ? response.json() : null))
             .then(data => {
@@ -229,6 +234,19 @@ const MarketingHome = () => {
                     </div>
                 </section>
 
+                {strategies.length > 0 && (
+                    <section className='mkt-section' aria-label='Strategies'>
+                        <h2>Strategies</h2>
+                        <div className='mkt-grid'>
+                            {strategies.map(strategy => (
+                                <article className='mkt-card' key={strategy.id}>
+                                    <h3>{strategy.title}</h3>
+                                    <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{strategy.content}</p>
+                                </article>
+                            ))}
+                        </div>
+                    </section>
+                )}
                 <RiskNotice />
             </main>
             );

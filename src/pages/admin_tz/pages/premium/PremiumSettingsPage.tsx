@@ -17,7 +17,7 @@ const PREMIUM_SETTING_LABELS: Record<string, string> = {
 const PremiumSettingsPage = () => {
     const { localize } = useTranslations();
     const [settings, setSettings] = useState<TSetting[]>([]);
-    const [, setLoading] = useState(true);
+    const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -42,15 +42,16 @@ const PremiumSettingsPage = () => {
         load();
     }, [load]);
 
-    const saveSetting = async (key: string) => {
+    const saveSetting = async (key: string, value: string) => {
         setBusy(true);
         setNotice('');
         setError('');
         try {
-            const response = await premiumAdminAction('admin_set_setting', { key, value: drafts[key] ?? '', reason: 'premium settings edit' });
+            const response = await premiumAdminAction('admin_set_setting', { key, value, reason: 'premium settings edit' });
             if (!response.ok) throw new Error(response.error || 'Save failed');
-            setNotice(`${key} saved.`);
-            await load();
+            setSettings(current => current.map(setting => (setting.key === key ? { ...setting, value } : setting)));
+            setDrafts(current => ({ ...current, [key]: value }));
+            setNotice(localize('Setting saved.'));
         } catch (err) {
             setError((err as Error)?.message || 'Save failed');
         } finally {
@@ -64,10 +65,10 @@ const PremiumSettingsPage = () => {
                 <div>
                     <h2>{localize('Premium Settings')}</h2>
                     <p className='premium-page__hint'>
-                        {localize('Risk ceilings and release gates for retained Premium features only. Excluded-tool settings do not exist in this build.')}
+                        {localize('Manage Premium trading switches and risk limits.')}
                     </p>
                 </div>
-                <button className='premium-btn premium-btn--ghost' onClick={load} disabled={busy}>
+                <button className='premium-btn premium-btn--ghost' onClick={load} disabled={busy || loading}>
                     <RefreshCw size={14} /> {localize('Refresh')}
                 </button>
             </div>
@@ -78,10 +79,32 @@ const PremiumSettingsPage = () => {
                     <h3>{localize(PREMIUM_SETTING_LABELS[setting.key] || setting.key)}</h3>
                     <p className='premium-page__hint'>{setting.description || setting.key}</p>
                     <div className='premium-filters'>
-                        <input value={drafts[setting.key] ?? ''} onChange={e => setDrafts({ ...drafts, [setting.key]: e.target.value })} />
-                        <button className='premium-btn premium-btn--secondary' disabled={busy} onClick={() => saveSetting(setting.key)}>
-                            {localize('Save')}
-                        </button>
+                        {setting.key === 'premium_autonomous_enabled' ? (
+                            <select
+                                aria-label={localize(PREMIUM_SETTING_LABELS[setting.key])}
+                                value={setting.value === 'false' ? 'false' : 'true'}
+                                disabled={busy || loading}
+                                onChange={event => void saveSetting(setting.key, event.target.value)}
+                            >
+                                <option value='true'>{localize('True')}</option>
+                                <option value='false'>{localize('False')}</option>
+                            </select>
+                        ) : (
+                            <>
+                                <input
+                                    aria-label={localize(PREMIUM_SETTING_LABELS[setting.key] || setting.key)}
+                                    value={drafts[setting.key] ?? ''}
+                                    onChange={event => setDrafts(current => ({ ...current, [setting.key]: event.target.value }))}
+                                />
+                                <button
+                                    className='premium-btn premium-btn--secondary'
+                                    disabled={busy || loading}
+                                    onClick={() => void saveSetting(setting.key, drafts[setting.key] ?? '')}
+                                >
+                                    {localize('Save')}
+                                </button>
+                            </>
+                        )}
                     </div>
                 </section>
             ))}

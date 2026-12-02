@@ -2,12 +2,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import AdminLayout from '../AdminLayout';
 
-// The admin navigation order is a product requirement:
-// Premium console (Command Center → Clients → Payments & Codes → Trading Desk
-// → Audit & Security → Premium Settings) → Statistics (owner requirement:
-// directly between Premium Settings and Bots Management so both User and App
-// Statistics sit with the Premium console) → shared utilities (Bots Management
-// → Trading Lab Histogram Configuration → Settings → Strategies).
+// Settings and Premium Settings are adjacent, and the navigation order is pinned below.
 // Excluded modules (Competitions, Mobile Services) are gone from Premium.
 // The Trading Lab histogram defaults live in their OWN dedicated panel.
 
@@ -31,7 +26,7 @@ jest.mock('@/pages/admin/components/competition-management', () => ({
     default: () => <div>competitions-stub</div>,
 }));
 
-jest.mock('@/pages/admin/components/recommended-strategies-management', () => ({
+jest.mock('@/pages/admin_tz/pages/premium/PremiumStrategiesPage', () => ({
     __esModule: true,
     default: () => <div>strategies-stub</div>,
 }));
@@ -102,11 +97,11 @@ const EXPECTED_TAB_ORDER = [
     'Audit & Security',
     'Contact Channels',
     'Live Signals',
-    'Premium Settings',
     'Statistics',
     'Bots Management',
     'Trading Lab Histogram Configuration',
     'Settings',
+    'Premium Settings',
     'Strategies',
 ];
 
@@ -140,15 +135,16 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
         expect(screen.queryByText('Mobile Services')).not.toBeInTheDocument();
     });
 
-    it('places the Statistics tab directly between Premium Settings and Bots Management', () => {
+    it('places Premium Settings after Settings and keeps Statistics beside Bots Management', () => {
         renderLayout();
 
         const labels = getTabLabels();
-        const settingsIndex = labels.indexOf('Premium Settings');
+        const settingsIndex = labels.indexOf('Settings');
+        const premiumSettingsIndex = labels.indexOf('Premium Settings');
         const statisticsIndex = labels.indexOf('Statistics');
         const botsIndex = labels.indexOf('Bots Management');
 
-        expect(statisticsIndex).toBe(settingsIndex + 1);
+        expect(premiumSettingsIndex).toBe(settingsIndex + 1);
         expect(botsIndex).toBe(statisticsIndex + 1);
 
         // The tab mounts the Statistics panel with its User/App sub-tabs.
