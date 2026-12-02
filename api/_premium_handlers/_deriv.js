@@ -299,6 +299,29 @@ const listRecentOpenContracts = async (creds, socketPromise) =>
         }));
     }, socketPromise);
 
+// Settled-contract history for unknown-buy reconciliation: an empty open
+// portfolio is insufficient evidence because the buy may have already
+// executed and settled before the acknowledgment was lost. Bounded window
+// (the broker's profit_table limit), most recent first.
+const listRecentSettledContracts = async (creds, socketPromise) =>
+    withSocket(creds, async socket => {
+        const response = await sendDeriv(socket, { profit_table: 1, limit: 50, sort: 'purchase_time', desc: 1 });
+        const items = response.profit_table?.transactions || [];
+        return items.map(t => ({
+            contract_id: t.contract_id,
+            transaction_id: t.transaction_id,
+            symbol: t.symbol,
+            contract_type: t.contract_type,
+            stake: toNumber(t.buy_price),
+            payout: toNumber(t.payout),
+            profit: toNumber(t.profit),
+            sell_price: toNumber(t.sell_price),
+            purchase_time: t.purchase_time ? Number(t.purchase_time) * 1000 : null,
+            expiry_time: t.expiry_time ? Number(t.expiry_time) * 1000 : null,
+            longcode: t.longcode,
+        }));
+    }, socketPromise);
+
 module.exports = {
     DERIV_APP_ID,
     getAuthenticatedWebSocketUrl,
@@ -312,4 +335,5 @@ module.exports = {
     quoteEarlySale,
     sellContract,
     listRecentOpenContracts,
+    listRecentSettledContracts,
 };

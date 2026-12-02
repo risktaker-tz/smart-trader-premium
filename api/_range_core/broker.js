@@ -154,6 +154,26 @@ class MockBroker {
             currency: c.currency,
         }));
     }
+    async listRecentSettledContracts() {
+        const hidden = new Set(this.cfg.hideSettledFromHistory ?? []);
+        const settled = [...this.contracts.values()]
+            .filter(c => c.settled && !hidden.has(c.contract_id))
+            .sort((a, b) => b.purchaseMs - a.purchaseMs);
+        const limit = this.cfg.settledHistoryLimit ?? Number.POSITIVE_INFINITY;
+        const computed = settled.slice(0, limit).map(c => ({
+            contract_id: c.contract_id,
+            symbol: c.symbol,
+            contract_type: c.contract_type,
+            stake: c.stake,
+            payout: c.payout,
+            profit: c.status === 'won' ? round2(c.payout - c.stake) : round2(-c.stake),
+            purchase_timeMs: c.purchaseMs,
+            expiry_timeMs: c.expiryMs,
+            loginid: c.loginid,
+            currency: c.currency,
+        }));
+        return [...(this.cfg.seedHistory ?? []), ...computed].slice(0, limit);
+    }
     async sell(contractId) {
         const c = this.contracts.get(contractId);
         if (!c)

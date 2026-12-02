@@ -256,6 +256,17 @@ class DerivBroker {
         }));
     }
 
+    async listRecentSettledContracts() {
+        const rows = await this.withSocket(socket => deriv.listRecentSettledContracts(this.creds, Promise.resolve(socket)));
+        return rows.map(row => ({
+            ...row,
+            contract_id: String(row.contract_id),
+            purchase_timeMs: row.purchase_time,
+            expiry_timeMs: row.expiry_time,
+            loginid: this.creds.loginid,
+        }));
+    }
+
     async sell(contractId) {
         try {
             const s = await this.withSocket(socket => deriv.sellContract(this.creds, { contract_id: contractId }, Promise.resolve(socket)));

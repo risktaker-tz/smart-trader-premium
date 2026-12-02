@@ -1215,3 +1215,127 @@ test('reconciliation persists actual expiry and drift when a purchase receipt om
     expect(checked.expiry_time_utc).toBe(new Date(T0 + G15 * 1000 + 800).toISOString());
     expect(checked.expiry_drift_ms).toBe(800);
 });
+
+test('S16: lost buy ack reconciles against settled history — attach once, settle once, never replace', async () => {
+    // The audit's unsafe case: the contract settled before reconciliation, so
+    // the open portfolio is empty and the old code treated the buy as not
+    // executed — risking a duplicate purchase.
+    const h = harness({ loseBuyResponse: true, priceWalk: () => 1002 }); // CALL wins, contract_type stays CALL
+    h.clock.setTo(T0);
+    const session = await startSession(h.deps(), buildCmd());
+    await processDueEvents(h.deps(), session.id);
+    expect(h.broker.stats.buys).toBe(1); // buy submitted, response lost
+
+    // Past expiry: the contract settles — it is invisible to the open portfolio.
+    h.clock.setTo(T0 + G15 * 1000 + 800 + 2_000);
+    await h.broker.openContract('C1000'); // deterministic mock settle (lazy on read)
+    await processDueEvents(h.deps(), session.id);
+
+    const intent = h.store.intents.find(i => i.status === 'confirmed');
+    expect(intent).toBeDefined();
+    expect(intent!.broker_contract_id).toMatch(/^C\d+$/);
+    const resolved = h.store.journal.find(e => e.kind === 'buy_outcome_resolved');
+    expect(resolved?.detail).toMatchObject({ matched_via: 'settled_history' });
+    // A settlement watch was queued for the attached contract.
+    const watch = (await h.store.listPendingEvents(session.id)).find(e => e.kind === 'settlement_reconcile' && e.payload?.broker_contract_id);
+    expect(watch).toBeDefined();
+    expect(h.broker.stats.buys).toBe(1); // no replacement purchase
+
+    // Settlement lands exactly once with signed P/L.
+    h.clock.setTo(T0 + G15 * 1000 + 800 + 2_000 + (h.deps().reconcilePollMs ?? 1000) + 1);
+    await processDueEvents(h.deps(), session.id);
+    expect(h.store.settlements.filter(s => s.broker_contract_id === intent!.broker_contract_id)).toHaveLength(1);
+    expect(h.broker.stats.buys).toBe(1);
+});
+
+test('S17: multiple plausible settled candidates keep the unknown buy unresolved and blocked', async () => {
+    const h = harness({
+        loseBuyResponse: true,
+        priceWalk: () => 1002,
+        hideSettledFromHistory: ['C1000'],
+        seedHistory: [
+            { contract_id: 'H1', symbol: 'R_100', contract_type: 'CALL', stake: 1, payout: 1.95, profit: 0.95, purchase_timeMs: T0 + 100 - 15_000, expiry_timeMs: T0 + 900_000, loginid: 'VRX12345', currency: 'USD' },
+            { contract_id: 'H2', symbol: 'R_100', contract_type: 'CALL', stake: 1, payout: 1.95, profit: -1, purchase_timeMs: T0 + 100 + 15_000, expiry_timeMs: T0 + 900_000, loginid: 'VRX12345', currency: 'USD' },
+        ],
+    });
+    h.clock.setTo(T0);
+    const session = await startSession(h.deps(), buildCmd());
+    await processDueEvents(h.deps(), session.id);
+    expect(h.broker.stats.buys).toBe(1);
+    h.clock.setTo(T0 + 900_801); // past expiry: the lost contract settles out of the portfolio
+    await h.broker.openContract('C1000');
+    h.clock.setTo(T0 + 6_000); // the reconciliation event is due 5s after the lost buy
+    await processDueEvents(h.deps(), session.id);
+
+    const intent = h.store.intents.find(i => i.status === 'outcome_unknown');
+    expect(intent).toBeDefined();
+    expect((await h.store.loadSession(session.id))?.status).toBe('buy_outcome_unknown');
+    const resolved = h.store.journal.find(e => e.kind === 'buy_outcome_resolved');
+    expect(resolved?.detail).toMatchObject({ matched_via: 'ambiguous_settled_history', candidates: 2 });
+    expect(h.store.incidents.some(i => i.kind === 'buy_ambiguous')).toBe(true);
+    // No settlement, no replacement purchase, no grid resume.
+    expect(h.store.settlements).toHaveLength(0);
+    expect(h.broker.stats.buys).toBe(1);
+    const layerId = (await h.store.listLayers(session.id))[0].id;
+    await expect(forceSyncLayer(h.deps(), session.id, layerId, 'user:u1')).rejects.toThrow(/Force Sync entry/);
+});
+
+test('S18: settled history not covering the intent window stays unresolved on a bounded recheck', async () => {
+    const h = harness({
+        loseBuyResponse: true,
+        priceWalk: () => 1002,
+        hideSettledFromHistory: ['C1000'],
+        seedHistory: [
+            // Only one visible settled contract and it is far NEWER than the
+            // lost buy — the fetched window does not reach the intent yet.
+            { contract_id: 'H9', symbol: 'R_100', contract_type: 'CALL', stake: 1, payout: 1.95, profit: -1, purchase_timeMs: T0 + 700_000, expiry_timeMs: T0 + 1_600_000, loginid: 'VRX12345', currency: 'USD' },
+        ],
+    });
+    h.clock.setTo(T0);
+    const session = await startSession(h.deps(), buildCmd());
+    await processDueEvents(h.deps(), session.id);
+    expect(h.broker.stats.buys).toBe(1);
+    h.clock.setTo(T0 + 900_801); // past expiry: the lost contract settles out of the portfolio
+    await h.broker.openContract('C1000');
+    h.clock.setTo(T0 + 6_000); // the reconciliation event is due 5s after the lost buy
+    await processDueEvents(h.deps(), session.id);
+
+    const intent = h.store.intents.find(i => i.status === 'outcome_unknown');
+    expect(intent).toBeDefined(); // NOT aborted — evidence incomplete
+    const recheck = (await h.store.listPendingEvents(session.id)).find(
+        e => e.kind === 'settlement_reconcile' && e.payload?.reconcile_unknown_intent === intent!.id
+    );
+    expect(recheck).toBeDefined();
+    expect(recheck!.payload?.reconcile_retries).toBe(1);
+    expect(Date.parse(recheck!.due_utc)).toBe(h.clock.nowMs() + 30_000);
+    const resolved = h.store.journal.find(e => e.kind === 'buy_outcome_resolved');
+    expect(resolved?.detail).toMatchObject({ matched_via: 'history_window_uncovered', attempt: 1 });
+    expect(h.store.settlements).toHaveLength(0);
+});
+
+test('S19: rate-limited reconcile retries past the Retry-After deadline with bounded backoff and jitter', async () => {
+    const h = harness();
+    h.clock.setTo(T0);
+    const session = await startSession(h.deps(), buildCmd());
+    await processDueEvents(h.deps(), session.id);
+    const [contract] = await h.store.listOpenContracts(session.id);
+    const expiry = Date.parse(contract.expiry_time_utc ?? '');
+    const deadline = expiry + 21_000; // Deriv Retry-After
+    h.broker.openContract = async () => {
+        throw Object.assign(new Error('Deriv requested a connection cooldown.'), {
+            statusCode: 429, brokerRateLimited: true, retryAtMs: deadline,
+        });
+    };
+    h.clock.setTo(expiry + 2_000);
+    await processDueEvents(h.deps(), session.id);
+
+    const retries = (await h.store.listPendingEvents(session.id))
+        .filter(e => e.kind === 'settlement_reconcile' || e.kind === 'pre_expiry');
+    expect(retries.length).toBeGreaterThanOrEqual(1);
+    for (const retry of retries) {
+        const due = Date.parse(retry.due_utc);
+        // minimum wait (deadline) + 30s base backoff, at most +20s jitter
+        expect(due).toBeGreaterThanOrEqual(deadline + 30_000);
+        expect(due).toBeLessThanOrEqual(deadline + 50_000);
+    }
+});

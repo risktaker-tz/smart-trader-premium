@@ -1058,8 +1058,17 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
                 (e as { statusCode?: number })?.statusCode !== 401) {
                 const now = deps.clock.nowMs();
                 const retryCount = Number(event.payload?.reconcile_retries ?? 0) + 1;
-                const retryAt = isBrokerRateLimit(e) ? brokerRetryAt(now, e)
+                // §6.3: Deriv's Retry-After is only the minimum wait. Repeated
+                // throttles grow a bounded backoff (with jitter) after that
+                // deadline, so the reconcile chain makes one useful retry per
+                // cycle instead of re-tripping the limiter on a fixed cadence.
+                const minimumWait = isBrokerRateLimit(e) ? brokerRetryAt(now, e)
                     : now + Math.min(60_000, 5_000 * 2 ** Math.min(retryCount - 1, 4));
+                const retryAt = isBrokerRateLimit(e)
+                    ? minimumWait +
+                      Math.min(15 * 60_000, 30_000 * 2 ** Math.min(retryCount - 1, 5)) +
+                      Math.floor(Math.random() * 20_000)
+                    : minimumWait;
                 await deps.store.putEvent(makeEvent({
                     id: makeId(),
                     sessionId: event.session_id,
@@ -1503,12 +1512,123 @@ const reconcileEvent = async (
                 );
                 return { ...base, action: 'unknown_resolved_matched' };
             }
-            // No match after a bounded window → the buy did not execute; abort
-            // the intent and resume the grid at the next eligible boundary.
+            // An empty open portfolio is insufficient evidence (§5): the buy
+            // may have executed and settled before the acknowledgment was
+            // lost. Correlate against the account's settled-contract history
+            // with the strongest available evidence before treating the buy
+            // as not executed.
+            const intentTime = intent.submitted_utc != null ? Date.parse(intent.submitted_utc) : null;
+            const settled = await deps.broker.listRecentSettledContracts();
+            const candidates = settled.filter(p =>
+                p.symbol === layer.config.symbol &&
+                p.contract_type === layer.config.contract_type &&
+                p.purchase_timeMs != null && intentTime != null &&
+                Math.abs(p.purchase_timeMs - intentTime) < 60_000
+            );
+            if (candidates.length === 1) {
+                // A late acknowledgment proved acceptance — attach the contract
+                // and settle it exactly once, including after Stop.
+                const match = candidates[0];
+                intent.status = 'confirmed';
+                intent.broker_contract_id = match.contract_id;
+                await deps.store.saveIntent(intent);
+                await journal(deps, session.id, layer.id, 'buy_outcome_resolved', {
+                    broker_contract_id: match.contract_id,
+                    detail: { matched_via: 'settled_history' },
+                });
+                const contract: RangeContract = {
+                    id: makeId(),
+                    session_id: session.id,
+                    layer_id: layer.id,
+                    intent_id: intent.id,
+                    broker_contract_id: match.contract_id,
+                    loginid: session.loginid,
+                    is_virtual: session.account_kind === 'practice',
+                    symbol: match.symbol,
+                    contract_type: match.contract_type,
+                    currency: match.currency,
+                    stake: match.stake,
+                    payout: null,
+                    purchase_time_utc: match.purchase_timeMs != null ? toUtcIso(match.purchase_timeMs) : null,
+                    expiry_time_utc: match.expiry_timeMs != null ? toUtcIso(match.expiry_timeMs) : null,
+                    expiry_drift_ms: null,
+                    status: 'open',
+                    profit: null,
+                    sell_requested: false,
+                    sold_for: null,
+                    sold_utc: null,
+                    created_at: toUtcIso(deps.clock.nowMs()),
+                    updated_at: toUtcIso(deps.clock.nowMs()),
+                };
+                await deps.store.saveContract(contract);
+                if (session.status !== 'stop_requested' && !TERMINAL_SESSION_STATUSES.has(session.status)) {
+                    session.status = 'open';
+                    await deps.store.saveSession(session);
+                }
+                await deps.store.putEvent(
+                    makeEvent({
+                        id: makeId(),
+                        sessionId: session.id,
+                        layerId: layer.id,
+                        kind: 'settlement_reconcile',
+                        dueMs: (match.expiry_timeMs ?? deps.clock.nowMs()) + (deps.reconcilePollMs ?? 2000),
+                        dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', match.expiry_timeMs ?? 0),
+                        nowMs: deps.clock.nowMs(),
+                        payload: { broker_contract_id: match.contract_id },
+                    })
+                );
+                return { ...base, action: 'unknown_resolved_matched' };
+            }
+            if (candidates.length > 1) {
+                // Multiple plausible candidates require further evidence: keep
+                // the request unresolved and visible; replacement purchases
+                // stay blocked while ambiguity remains.
+                await journal(deps, session.id, layer.id, 'buy_outcome_resolved', {
+                    detail: { matched_via: 'ambiguous_settled_history', candidates: candidates.length },
+                });
+                await incident(deps, 'buy_ambiguous', 'warn',
+                    'Multiple settled contracts matched the lost buy — manual review required before this layer trades again.',
+                    session.id, layer.id);
+                return { ...base, action: 'unknown_resolved_ambiguous' };
+            }
+            // No candidate at all. The evidence is only complete when the
+            // settled-history window actually reaches back past the intent —
+            // otherwise the contract could be outside the fetched history.
+            const historyTimes = settled
+                .map(p => p.purchase_timeMs)
+                .filter((t): t is number => typeof t === 'number');
+            const covered = historyTimes.length === 0 ||
+                Math.min(...historyTimes) <= (intentTime ?? 0) - 60_000;
+            if (!covered) {
+                // Stay unresolved (visible) and recheck on a bounded cadence
+                // rather than guessing the outcome.
+                const attempt = Number(event.payload?.reconcile_retries ?? 0) + 1;
+                if (attempt <= 10) {
+                    await deps.store.putEvent(
+                        makeEvent({
+                            id: makeId(),
+                            sessionId: session.id,
+                            layerId: layer.id,
+                            kind: 'settlement_reconcile',
+                            dueMs: deps.clock.nowMs() + Math.min(300_000, 30_000 * 2 ** Math.min(attempt - 1, 4)),
+                            dedupeKey: buildDedupeKey(layer.id, 'settlement_reconcile', Date.now()),
+                            nowMs: deps.clock.nowMs(),
+                            payload: { reconcile_unknown_intent: intent.id, reconcile_retries: attempt },
+                        })
+                    );
+                }
+                await journal(deps, session.id, layer.id, 'buy_outcome_resolved', {
+                    detail: { matched_via: 'history_window_uncovered', attempt },
+                });
+                return { ...base, action: 'unknown_resolved_uncovered' };
+            }
+            // Covered window with no candidate in portfolio or history — the
+            // buy did not execute; abort the intent and resume the grid at the
+            // next eligible boundary.
             intent.status = 'aborted';
-            intent.error = 'No broker position matched the lost buy response — treated as not executed.';
+            intent.error = 'No broker position or settled contract matched the lost buy response — treated as not executed.';
             await deps.store.saveIntent(intent);
-            await journal(deps, session.id, layer.id, 'buy_outcome_resolved', { detail: { matched_via: 'none' } });
+            await journal(deps, session.id, layer.id, 'buy_outcome_resolved', { detail: { matched_via: 'none_history_covered' } });
             if (session.status !== 'stop_requested' && !TERMINAL_SESSION_STATUSES.has(session.status)) {
                 session.status = 'waiting_boundary';
                 await deps.store.saveSession(session);

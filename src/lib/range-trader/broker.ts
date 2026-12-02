@@ -112,7 +112,28 @@ export interface Broker {
     buy(proposalId: string, maxPrice: number): Promise<BuyResult | { outcome: 'unknown' }>;
     openContract(contractId: string): Promise<OpenContractView>;
     portfolio(): Promise<PortfolioPosition[]>;
+    /** Most recent settled contracts (bounded history) for unknown-buy reconciliation. */
+    listRecentSettledContracts(): Promise<SettledHistoryPosition[]>;
     sell(contractId: string): Promise<{ sold_for: number; error?: string } | { outcome: 'unknown' }>;
+}
+
+/**
+ * A settled contract as reported by the broker's bounded history (the
+ * profit_table window). An unknown buy that already settled never appears in
+ * the open portfolio, so reconciliation needs this evidence before it may
+ * declare the buy "not executed".
+ */
+export interface SettledHistoryPosition {
+    contract_id: string;
+    symbol: string;
+    contract_type: string;
+    stake: number;
+    payout: number | null;
+    profit: number | null;
+    purchase_timeMs: number | null;
+    expiry_timeMs: number | null;
+    loginid: string;
+    currency: string;
 }
 
 /* ------------------------------------------------------------------ */
@@ -137,6 +158,12 @@ export interface MockBrokerConfig {
     families?: ContractFamilyInfo[];
     symbols?: SymbolInfo[];
     balance?: number;
+    /** Bounded history window for listRecentSettledContracts (profit_table limit). */
+    settledHistoryLimit?: number;
+    /** Contract ids kept out of the settled history (window-coverage simulation). */
+    hideSettledFromHistory?: string[];
+    /** Synthetic settled-history rows prepended for reconciliation tests. */
+    seedHistory?: SettledHistoryPosition[];
 }
 
 export class MockBroker implements Broker {
@@ -308,6 +335,27 @@ export class MockBroker implements Broker {
                 loginid: c.loginid,
                 currency: c.currency,
             }));
+    }
+
+    async listRecentSettledContracts(): Promise<SettledHistoryPosition[]> {
+        const hidden = new Set(this.cfg.hideSettledFromHistory ?? []);
+        const settled = [...this.contracts.values()]
+            .filter(c => c.settled && !hidden.has(c.contract_id))
+            .sort((a, b) => b.purchaseMs - a.purchaseMs);
+        const limit = this.cfg.settledHistoryLimit ?? Number.POSITIVE_INFINITY;
+        const computed = settled.slice(0, limit).map(c => ({
+            contract_id: c.contract_id,
+            symbol: c.symbol,
+            contract_type: c.contract_type,
+            stake: c.stake,
+            payout: c.payout,
+            profit: c.status === 'won' ? round2(c.payout - c.stake) : round2(-c.stake),
+            purchase_timeMs: c.purchaseMs,
+            expiry_timeMs: c.expiryMs,
+            loginid: c.loginid,
+            currency: c.currency,
+        }));
+        return [...(this.cfg.seedHistory ?? []), ...computed].slice(0, limit);
     }
 
     async sell(contractId: string): Promise<{ sold_for: number } | { outcome: 'unknown' }> {
