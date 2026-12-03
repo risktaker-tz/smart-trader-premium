@@ -49,6 +49,7 @@ const SignalsPage = () => {
     const requestId = useRef(0);
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<TSignalDetail | null>(null);
+    const detailsPanel = useRef<HTMLElement | null>(null);
     const [takeSignal, setTakeSignal] = useState<TSignal | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -84,10 +85,20 @@ const SignalsPage = () => {
         return () => { requestId.current += 1; };
     }, [tab, load]);
 
+    useEffect(() => {
+        if (detail) detailsPanel.current?.scrollIntoView?.({ block: 'nearest' });
+    }, [detail]);
+
     const openDetail = async (id: string) => {
+        setError('');
         setBusyId(id);
         const response = await premiumRequest<TSignalDetail>('/signals', { query: { id } });
-        if (response.ok && response.data?.signal) setDetail(response.data);
+        if (response.ok && response.data?.signal) {
+            setTakeSignal(null);
+            setDetail(response.data);
+        } else {
+            setError(response.error || localize('Could not load signal details.'));
+        }
         setBusyId(null);
     };
 
@@ -200,7 +211,7 @@ const SignalsPage = () => {
                                     (signal.duration.unit === 's' ? signal.duration.value >= 300 :
                                         signal.duration.unit === 'm' ? signal.duration.value >= 5 :
                                             ['h', 'd'].includes(signal.duration.unit)) && (
-                                    <button className='signals-btn signals-btn--primary' type='button' onClick={() => setTakeSignal(signal)}>
+                                    <button className='signals-btn signals-btn--primary' type='button' onClick={() => { setDetail(null); setTakeSignal(signal); }}>
                                         {localize('Take Signal')}
                                     </button>
                                 )}
@@ -230,9 +241,9 @@ const SignalsPage = () => {
             {takeSignal && <TakeSignalDialog signal={takeSignal} onClose={() => setTakeSignal(null)} />}
 
             {detail && (
-                <div className='signals-drawer' role='dialog' aria-modal='true' aria-label={localize('Signal details')}>
-                    <div className='signals-drawer__inner'>
-                        <div className='signals-drawer__head'>
+                <section ref={detailsPanel} className='signals-inline-panel' aria-label={localize('Signal details')}>
+                    <div className='signals-inline-panel__content'>
+                        <div className='signals-inline-panel__head'>
                             <h3>{detail.signal.title}</h3>
                             <button className='signals-btn signals-btn--ghost' onClick={() => setDetail(null)} aria-label={localize('Close')}>
                                 <X size={16} />
@@ -295,7 +306,7 @@ const SignalsPage = () => {
                             </ul>
                         </section>
                     </div>
-                </div>
+                </section>
             )}
         </div>
     );

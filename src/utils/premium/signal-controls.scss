@@ -4,8 +4,7 @@
     --signal-control-border: #737d90;
     --signal-action-accent: var(--prem-accent-deep, #d0262f);
 
-    &.signals-page,
-    &.signals-drawer {
+    &.signals-page {
         --signal-control-ink: var(--text-general, #1a1f36);
         --signal-control-bg: var(--grouped-section-background, #fff);
     }
@@ -92,5 +91,37 @@
 @media (max-width: 480px) {
     .premium-signal-controls .premium-grid-2 {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+
+.signals-inline-panel {
+    margin-block: 18px;
+    padding: clamp(16px, 3vw, 24px);
+    border: 1px solid var(--signal-control-border);
+    border-radius: 12px;
+    background: var(--signal-control-bg);
+    scroll-margin: 20px;
+
+    &__content {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+
+    &__head {
+        display: flex;
+        align-items: start;
+        justify-content: space-between;
+        gap: 12px;
+
+        h3 {
+            margin: 0;
+            font-size: 20px;
+        }
+    }
+
+    .premium-section {
+        margin: 0;
     }
 }

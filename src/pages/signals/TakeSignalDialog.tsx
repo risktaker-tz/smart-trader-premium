@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
 import type { TSignal } from './types';
@@ -15,6 +15,7 @@ const toLocalInput = (iso: string) => {
 };
 
 const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () => void }) => {
+    const panel = useRef<HTMLElement | null>(null);
     const [connections, setConnections] = useState<TConnection[]>([]);
     const [connectionId, setConnectionId] = useState('');
     const [loading, setLoading] = useState(true);
@@ -35,6 +36,10 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     const system = SIGNAL_MONEY_MANAGEMENT.find(item => item.value === method);
     const account = connections.find(item => item.id === connectionId);
     const suggestion = signalMoneyManagementLabel(signal.risk_guidance.progression_type);
+
+    useEffect(() => {
+        panel.current?.scrollIntoView?.({ block: 'nearest' });
+    }, []);
 
     useEffect(() => {
         let active = true;
@@ -85,9 +90,9 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     };
 
     return (
-        <div className='signals-drawer premium-signal-controls' role='dialog' aria-modal='true' aria-label='Take Signal'>
-            <div className='signals-drawer__inner'>
-                <div className='signals-drawer__head'>
+        <section ref={panel} className='signals-inline-panel' aria-label='Take Signal'>
+            <div className='signals-inline-panel__content'>
+                <div className='signals-inline-panel__head'>
                     <h3>Take Signal</h3>
                     <button className='signals-btn signals-btn--ghost' type='button' disabled={busy} onClick={onClose}>Close</button>
                 </div>
@@ -183,7 +188,7 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                     </form>
                 )}
             </div>
-        </div>
+        </section>
     );
 };
 
