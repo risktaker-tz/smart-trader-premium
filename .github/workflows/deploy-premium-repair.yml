@@ -29,7 +29,7 @@ jobs:
           SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
       - name: Verify current production baseline
         run: |
-          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "9bb9aa2b7d32b6888ea01052071d7fd0d62ae047"'
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "b4aeb1a028ba75cff50f593efffb1af70b650145"'
       - name: Deploy to Cloudflare Workers
         run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
         env:
@@ -43,3 +43,6 @@ jobs:
             sleep 5
           done
           exit 1
+      - name: Verify Premium Worker health
+        run: |
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/api/premium/healthz | jq -e '.ok == true and .runtime == "cloudflare-worker"'
