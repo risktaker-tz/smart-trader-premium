@@ -9,7 +9,7 @@ import { TAdminSignal } from './types';
 import { SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { nextOpenSignalBoundary } from '@/utils/premium/signal-opening';
-import { nextBoundaryMs } from '@/lib/range-trader/clock';
+import { nextBoundaryMs } from '../../../../lib/range-trader/clock';
 import { loadSignalCatalog, type SignalMarket, type SignalContractFamily, type SignalDurationRange } from '@/utils/premium/signal-catalog';
 import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
 
