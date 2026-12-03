@@ -1,9 +1,10 @@
 import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
 import { localize as translate, useTranslations } from '@deriv-com/translations';
 import './signals.scss';
+import { useStore } from '@/hooks/useStore';
 import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
 import { signalDirectionLabel, signalMoneyManagementLabel } from '@/utils/premium/signal-display';
@@ -53,10 +54,11 @@ const fmtDuration = (value: number, unit: string) => {
 const SignalsPage = () => {
     const { localize } = useTranslations();
     const navigate = useNavigate();
-    const { search } = useLocation();
+    const { client } = useStore();
     const loadIntoRangeTrader = (signalId: string) => {
         const params = new URLSearchParams({ signal: signalId });
-        const account = new URLSearchParams(search).get('account');
+        const account = client.is_virtual ? 'demo' : client.getCurrency() ||
+            new URLSearchParams(window.location.search).get('account');
         if (account) params.set('account', account);
         navigate({ pathname: '/home', search: params.toString(), hash: '#range_trader' });
     };
