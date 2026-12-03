@@ -17,13 +17,13 @@ const {
     sendJson,
     serviceClient,
 } = require('./_prem');
-const { effectiveStatus } = require('./_signal_validation');
+const { effectiveStatus, signalAccessDeadline } = require('./_signal_validation');
 const { buildSignalTakePlan } = require('./_signal_take_plan');
 
 const MEMBER_COLUMNS =
     'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,' +
     'duration_value,duration_unit,publish_at,entry_window_start,entry_window_end,preferred_entry_at,' +
-    'signal_expires_at,suggested_stake,max_recommended_stake,max_recovery_attempts,progression_type,' +
+    'signal_expires_at,short_access_minutes,candle_seconds,suggested_max_attempts,max_recovery_attempts,progression_type,' +
     'stop_on_first_win,status,current_revision,version,published_at,updated_at,deleted_at';
 
 /** Active membership gate — identical rule to the /me endpoint. */
@@ -43,7 +43,7 @@ const requireActiveMember = async (supabase, user) => {
     return active ? profile : null;
 };
 
-const toMemberDto = (row, followState) => ({
+const toMemberDto = (row, followState, accessDeadline = signalAccessDeadline(row)) => ({
     id: row.id,
     title: row.title,
     rationale: row.market_rationale || null,
@@ -52,18 +52,19 @@ const toMemberDto = (row, followState) => ({
     symbol_label: row.symbol_label,
     contract_category: row.contract_category,
     direction: row.direction,
-    barrier: row.barrier,
+    barrier: ['higher_lower', 'over_under', 'matches_differs'].includes(row.contract_category) ? row.barrier : null,
     duration: { value: row.duration_value, unit: row.duration_unit },
     schedule: {
         published_at: row.published_at,
+        access_until: accessDeadline === null ? null : new Date(accessDeadline).toISOString(),
+        candle_seconds: row.candle_seconds,
         entry_window_start: row.entry_window_start,
         entry_window_end: row.entry_window_end,
         preferred_entry_at: row.preferred_entry_at,
         expires_at: row.signal_expires_at,
     },
     risk_guidance: {
-        suggested_stake: row.suggested_stake,
-        max_recommended_stake: row.max_recommended_stake,
+        suggested_max_attempts: row.suggested_max_attempts,
         max_recovery_attempts: row.max_recovery_attempts,
         progression_type: row.progression_type,
         stop_on_first_win: row.stop_on_first_win,

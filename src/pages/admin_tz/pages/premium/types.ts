@@ -15,8 +15,9 @@ export type TAdminSignal = {
     entry_window_end: string;
     preferred_entry_at: string | null;
     signal_expires_at: string;
-    suggested_stake: number | null;
-    max_recommended_stake: number | null;
+    short_access_minutes: number | null;
+    candle_seconds: number | null;
+    suggested_max_attempts: number | null;
     max_recovery_attempts: number;
     progression_type: 'none' | 'martingale';
     stop_on_first_win: boolean;

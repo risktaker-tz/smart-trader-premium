@@ -226,6 +226,8 @@ const scheduleNextEntry = async (
     const now = deps.clock.nowMs();
     const earliest = Math.max(now, attemptedBoundary == null ? now : attemptedBoundary + 1, brokerNotBeforeMs ?? now);
     const boundary = nextBoundaryMs(earliest, layer.boundary_seconds);
+    if (session.strategy.signal_candle_entries && session.strategy.trading_deadline_utc &&
+        boundary >= Date.parse(session.strategy.trading_deadline_utc)) return;
     const entry = makeEvent({
         id: makeId(),
         sessionId: session.id,
@@ -267,7 +269,7 @@ const scheduleNextEntry = async (
  * must never double-schedule against a queued bridge for the same boundary.
  */
 const scheduleNextEntryIfIdle = async (
-    deps: EngineDeps, session: RangeSession, layer: RangeLayer
+    deps: EngineDeps, session: RangeSession, layer: RangeLayer, brokerNotBeforeMs?: number
 ): Promise<void> => {
     const pending = await deps.store.listPendingEvents(session.id);
     if (pending.some(e => e.layer_id === layer.id &&
@@ -276,7 +278,7 @@ const scheduleNextEntryIfIdle = async (
     // current one: a sale or a severed chain happens inside the boundary
     // that already produced the contract, and re-entering it would be a
     // duplicate boundary entry that the alignment gate then aborts.
-    await scheduleNextEntry(deps, session, layer, deps.clock.nowMs());
+    await scheduleNextEntry(deps, session, layer, deps.clock.nowMs(), brokerNotBeforeMs);
 };
 
 const settleContractOnce = async (
@@ -492,6 +494,9 @@ export const forceSyncLayer = async (
 ): Promise<{ queued?: boolean; planned: boolean; reason: string; waitMs: number; durationUnits: number; unit: string }> => {
     const session = await deps.store.loadSession(sessionId);
     if (!session) throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (session.strategy.signal_candle_entries) {
+        throw new EngineError('This signal only allows scheduled candle entries.', 'SIGNAL_CANDLE_ENTRY_ONLY');
+    }
     if (TERMINAL_SESSION_STATUSES.has(session.status) || session.status === 'stop_requested' || session.status === 'buy_outcome_unknown')
         throw new EngineError('Session cannot accept a Force Sync entry in its current state.', 'TERMINAL');
     const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
@@ -624,6 +629,8 @@ const attemptPurchase = async (
     }
 ): Promise<ProcessedEventResult['measured']> => {
     const now = deps.clock.nowMs();
+    if (session.strategy.signal_candle_entries && (opts.isBridge || opts.previousContract ||
+        boundaryMs % (layer.boundary_seconds * 1000) !== 0)) return {};
     const measured: Record<string, number> = { planned_boundary_ms: boundaryMs };
 
     // STOP wins over everything.
@@ -806,6 +813,13 @@ const attemptPurchase = async (
         intent.error = 'Session or purchase authorization changed after proposal';
         await deps.store.saveIntent(intent);
         return measured;
+    }
+
+    if (currentSession.strategy.signal_candle_entries && deps.clock.nowMs() - boundaryMs > deps.onBoundaryToleranceMs) {
+        intent.status = 'aborted';
+        intent.error = 'The candle entry window closed before buy submission.';
+        await deps.store.saveIntent(intent);
+        return { ...measured, entry_late_ms: deps.clock.nowMs() - boundaryMs };
     }
 
     if (opts.previousExpiryMs !== undefined &&
@@ -1307,6 +1321,10 @@ const queueRecoveryBridge = async (
     delayMs: number,
     notBeforeMs?: number
 ): Promise<ProcessedEventResult> => {
+    if (session.strategy.signal_candle_entries) {
+        await scheduleNextEntryIfIdle(deps, session, layer, notBeforeMs);
+        return { ...base, action: 'missed_candle_skipped' };
+    }
     const continuation = trigger === 'settlement';
     const action = continuation ? 'continuation_bridge' : 'missed_entry_bridge';
     const entitlement = await deps.store.getEntitlement(session.user_id);
@@ -1814,6 +1832,10 @@ const reconcileEvent = async (
     }
 
     const now = deps.clock.nowMs();
+    if (fresh.strategy.signal_candle_entries) {
+        await scheduleNextEntryIfIdle(deps, fresh, layer);
+        return { ...base, action: 'settled_next_candle_scheduled' };
+    }
     const entry = makeEvent({
         id: makeId(),
         sessionId: fresh.id,

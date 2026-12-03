@@ -5,6 +5,7 @@ import './signals.scss';
 import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
 import TakeSignalDialog from './TakeSignalDialog';
+import { signalDirectionLabel } from '@/utils/premium/signal-display';
 
 type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
 
@@ -23,15 +24,6 @@ const STATUS_BADGE: Record<string, { label: string; className: string }> = {
     expired_pending_settlement: { label: 'Expired', className: 'signals-badge--expired' },
     archived: { label: 'Archived', className: 'signals-badge--expired' },
     revoked: { label: 'Revoked', className: 'signals-badge--revoked' },
-};
-
-const DIRECTION_LABEL: Record<string, string> = {
-    call: 'Rise / Buy',
-    put: 'Fall / Sell',
-    over: 'Over',
-    under: 'Under',
-    even: 'Even',
-    odd: 'Odd',
 };
 
 const fmtLocal = (iso: string | null | undefined) => {
@@ -172,14 +164,14 @@ const SignalsPage = () => {
                                 <strong>{signal.symbol_label || signal.symbol}</strong> · {signal.contract_category.replace(/_/g, ' ')}
                             </p>
                             <div className='signals-card__facts'>
-                                <span className={`signals-direction ${signal.direction === 'call' || signal.direction === 'over' ? 'is-up' : ''}`}>
+                                {signalDirectionLabel(signal.contract_category, signal.direction) && <span className={`signals-direction ${signal.direction === 'call' || signal.direction === 'over' ? 'is-up' : ''}`}>
                                     {signal.direction === 'call' || signal.direction === 'over' ? (
                                         <ArrowUpRight size={14} aria-hidden />
                                     ) : (
                                         <ArrowDownRight size={14} aria-hidden />
                                     )}
-                                    {DIRECTION_LABEL[signal.direction] || signal.direction}
-                                </span>
+                                    {signalDirectionLabel(signal.contract_category, signal.direction)}
+                                </span>}
                                 <span>
                                     <Clock size={12} aria-hidden /> {localize('Contract')} {fmtDuration(signal.duration.value, signal.duration.unit)}
                                 </span>
@@ -190,15 +182,15 @@ const SignalsPage = () => {
                                     {localize('Signal expires')} {fmtLocal(signal.schedule.expires_at)}
                                 </span>
                             </div>
-                            <p className='signals-card__risk'>
-                                {localize('Guidance:')} {signal.risk_guidance.suggested_stake ? localize(`stake ≈ ${signal.risk_guidance.suggested_stake}`) : localize('no stake guidance')}
-                                {signal.risk_guidance.max_recovery_attempts > 0
-                                    ? ` · ${localize(`max ${signal.risk_guidance.max_recovery_attempts} recovery attempt(s), ${signal.risk_guidance.progression_type}`)}`
-                                    : ` · ${localize('no recovery')}`}
-                                . {localize('Recommendations only — outcomes are never guaranteed.')}
-                            </p>
+                            {signal.schedule.published_at && (
+                                <p>{localize('Published')} {fmtLocal(signal.schedule.published_at)}</p>
+                            )}
+                            {signal.schedule.access_until && (
+                                <p>{localize('Take Signal access ends')} {fmtLocal(signal.schedule.access_until)}</p>
+                            )}
+                            {signal.barrier && <p>{localize('Barrier')} {signal.barrier}</p>}
                             <div className='signals-card__actions'>
-                                {signal.status === 'live' && ['rise_fall', 'higher_lower'].includes(signal.contract_category) &&
+                                {signal.status === 'live' && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && ['rise_fall', 'higher_lower'].includes(signal.contract_category) &&
                                     (signal.duration.unit === 's' ? signal.duration.value >= 300 :
                                         signal.duration.unit === 'm' ? signal.duration.value >= 5 :
                                             ['h', 'd'].includes(signal.duration.unit)) && (
@@ -248,6 +240,9 @@ const SignalsPage = () => {
                         <section>
                             <h4>{localize('Schedule (your local time, with UTC reference)')}</h4>
                             <ul className='signals-facts'>
+                                {detail.signal.schedule.published_at && (
+                                    <li>{localize('Published')} {fmtLocal(detail.signal.schedule.published_at)}</li>
+                                )}
                                 <li>{localize('Entry window')}: {fmtLocal(detail.signal.schedule.entry_window_start)} → {fmtLocal(detail.signal.schedule.entry_window_end)}</li>
                                 {detail.signal.schedule.preferred_entry_at && (
                                     <li>{localize('Preferred entry')}: {fmtLocal(detail.signal.schedule.preferred_entry_at)}</li>
@@ -259,8 +254,9 @@ const SignalsPage = () => {
                         <section>
                             <h4>{localize('Risk & money-management guidance')}</h4>
                             <ul className='signals-facts'>
-                                <li>{localize('Suggested stake')}: {detail.signal.risk_guidance.suggested_stake ?? localize('none')}</li>
-                                <li>{localize('Maximum recommended stake')}: {detail.signal.risk_guidance.max_recommended_stake ?? localize('none')}</li>
+                                {detail.signal.risk_guidance.suggested_max_attempts !== null && (
+                                    <li>{localize('Suggested maximum attempts')} {detail.signal.risk_guidance.suggested_max_attempts}</li>
+                                )}
                                 <li>{localize('Recovery')}: {detail.signal.risk_guidance.max_recovery_attempts} × {detail.signal.risk_guidance.progression_type} · {detail.signal.risk_guidance.stop_on_first_win ? localize('stop on first win') : localize('no first-win stop')}</li>
                                 <li className='signals-warning'>{localize('Guidance is optional. You choose which settings to use when taking a signal.')}</li>
                             </ul>

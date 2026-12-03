@@ -143,6 +143,9 @@ const scheduleNextEntry = async (deps, session, layer, attemptedBoundary, broker
     const now = deps.clock.nowMs();
     const earliest = Math.max(now, attemptedBoundary == null ? now : attemptedBoundary + 1, brokerNotBeforeMs ?? now);
     const boundary = (0, clock_1.nextBoundaryMs)(earliest, layer.boundary_seconds);
+    if (session.strategy.signal_candle_entries && session.strategy.trading_deadline_utc &&
+        boundary >= Date.parse(session.strategy.trading_deadline_utc))
+        return;
     const entry = (0, events_1.makeEvent)({
         id: (0, store_1.makeId)(),
         sessionId: session.id,
@@ -182,7 +185,7 @@ const scheduleNextEntry = async (deps, session, layer, attemptedBoundary, broker
  * work (entry/prepare/bridge) — a manual sale or a severed contract chain
  * must never double-schedule against a queued bridge for the same boundary.
  */
-const scheduleNextEntryIfIdle = async (deps, session, layer) => {
+const scheduleNextEntryIfIdle = async (deps, session, layer, brokerNotBeforeMs) => {
     const pending = await deps.store.listPendingEvents(session.id);
     if (pending.some(e => e.layer_id === layer.id &&
         ['entry_due', 'prepare_entry', 'bridge_due'].includes(e.kind)))
@@ -191,7 +194,7 @@ const scheduleNextEntryIfIdle = async (deps, session, layer) => {
     // current one: a sale or a severed chain happens inside the boundary
     // that already produced the contract, and re-entering it would be a
     // duplicate boundary entry that the alignment gate then aborts.
-    await scheduleNextEntry(deps, session, layer, deps.clock.nowMs());
+    await scheduleNextEntry(deps, session, layer, deps.clock.nowMs(), brokerNotBeforeMs);
 };
 const settleContractOnce = async (deps, session, layer, contract, expectedExpiryMs) => {
     const view = await deps.broker.openContract(contract.broker_contract_id);
@@ -392,6 +395,9 @@ const forceSyncLayer = async (deps, sessionId, layerId, actor, options = {}) => 
     const session = await deps.store.loadSession(sessionId);
     if (!session)
         throw new EngineError('Unknown session', 'NOT_FOUND');
+    if (session.strategy.signal_candle_entries) {
+        throw new EngineError('This signal only allows scheduled candle entries.', 'SIGNAL_CANDLE_ENTRY_ONLY');
+    }
     if (types_1.TERMINAL_SESSION_STATUSES.has(session.status) || session.status === 'stop_requested' || session.status === 'buy_outcome_unknown')
         throw new EngineError('Session cannot accept a Force Sync entry in its current state.', 'TERMINAL');
     const layer = (await deps.store.listLayers(sessionId)).find(l => l.id === layerId);
@@ -502,6 +508,9 @@ exports.forceSyncLayer = forceSyncLayer;
 /* ------------------------------------------------------------------ */
 const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
     const now = deps.clock.nowMs();
+    if (session.strategy.signal_candle_entries && (opts.isBridge || opts.previousContract ||
+        boundaryMs % (layer.boundary_seconds * 1000) !== 0))
+        return {};
     const measured = { planned_boundary_ms: boundaryMs };
     // STOP wins over everything.
     const fresh = await deps.store.loadSession(session.id);
@@ -679,6 +688,12 @@ const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
         intent.error = 'Session or purchase authorization changed after proposal';
         await deps.store.saveIntent(intent);
         return measured;
+    }
+    if (currentSession.strategy.signal_candle_entries && deps.clock.nowMs() - boundaryMs > deps.onBoundaryToleranceMs) {
+        intent.status = 'aborted';
+        intent.error = 'The candle entry window closed before buy submission.';
+        await deps.store.saveIntent(intent);
+        return { ...measured, entry_late_ms: deps.clock.nowMs() - boundaryMs };
     }
     if (opts.previousExpiryMs !== undefined &&
         deps.clock.nowMs() - opts.previousExpiryMs >= CONTINUATION_SYNC_AFTER_MS) {
@@ -1146,6 +1161,10 @@ const entryDue = async (deps, event, session, base) => {
     return { ...base, action: 'purchase_attempted', measured };
 };
 const queueRecoveryBridge = async (deps, session, layer, base, trigger, delayMs, notBeforeMs) => {
+    if (session.strategy.signal_candle_entries) {
+        await scheduleNextEntryIfIdle(deps, session, layer, notBeforeMs);
+        return { ...base, action: 'missed_candle_skipped' };
+    }
     const continuation = trigger === 'settlement';
     const action = continuation ? 'continuation_bridge' : 'missed_entry_bridge';
     const entitlement = await deps.store.getEntitlement(session.user_id);
@@ -1616,6 +1635,10 @@ const reconcileEvent = async (deps, event, session, base) => {
         return { ...base, action: 'contract_chain_severed' };
     }
     const now = deps.clock.nowMs();
+    if (fresh.strategy.signal_candle_entries) {
+        await scheduleNextEntryIfIdle(deps, fresh, layer);
+        return { ...base, action: 'settled_next_candle_scheduled' };
+    }
     const entry = (0, events_1.makeEvent)({
         id: (0, store_1.makeId)(),
         sessionId: fresh.id,

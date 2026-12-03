@@ -1,5 +1,7 @@
 export type TSignalSchedule = {
     published_at: string | null;
+    access_until: string | null;
+    candle_seconds: number | null;
     entry_window_start: string;
     entry_window_end: string;
     preferred_entry_at: string | null;
@@ -7,8 +9,7 @@ export type TSignalSchedule = {
 };
 
 export type TSignalRisk = {
-    suggested_stake: number | null;
-    max_recommended_stake: number | null;
+    suggested_max_attempts: number | null;
     max_recovery_attempts: number;
     progression_type: 'none' | 'martingale';
     stop_on_first_win: boolean;

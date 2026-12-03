@@ -7,7 +7,7 @@
  */
 const { publishStrategy } = require('./_strategy_posts');
 const { validateChannelPayload } = require('./_contact_validation');
-const { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus } = require('./_signal_validation');
+const { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, publicationFields } = require('./_signal_validation');
 const {
     audit,
     consumeRateLimit,
@@ -552,14 +552,16 @@ module.exports = async (req, res) => {
                 const result = validateSignalPayload(args);
                 if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
                 const v = result.value;
-                const status = v.publish_at && new Date(v.publish_at) > new Date() ? 'scheduled' : 'draft';
-                const executionError = status === 'scheduled' && validateSignalExecutionDuration(v);
+                const publishing = args.publish_now === true;
+                const executionError = publishing && validateSignalExecutionDuration(v);
                 if (executionError) return sendJson(res, 400, { error: executionError });
+                const publication = publishing ? publicationFields(v) : { fields: { status: 'draft', publish_at: null } };
+                if (publication.error) return sendJson(res, 400, { error: publication.error });
                 const { data, error } = await supabase
                     .from('signals')
                     .insert({
                         ...v,
-                        status,
+                        ...publication.fields,
                         current_revision: 1,
                         version: 1,
                         created_by: 'admin',
@@ -575,7 +577,7 @@ module.exports = async (req, res) => {
                     created_by: 'admin',
                 });
                 await audit(supabase, 'admin', 'signal_create', 'signal', data.id,
-                    null, { title: v.title, symbol: v.symbol, status },
+                    null, { title: v.title, symbol: v.symbol, status: data.status },
                     String(args.reason || ''), null);
                 return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
             }
@@ -607,6 +609,7 @@ module.exports = async (req, res) => {
                     .update({
                         ...result.value,
                         status: previous.status,
+                        publish_at: previous.publish_at,
                         current_revision: newRevision,
                         version: previous.version + 1,
                         updated_at: new Date().toISOString(),
@@ -642,23 +645,22 @@ module.exports = async (req, res) => {
                 }
                 const executionError = validateSignalExecutionDuration(previous);
                 if (executionError) return sendJson(res, 400, { error: executionError });
-                const publishAt = args.publish_at ? new Date(args.publish_at) : new Date();
-                const status = publishAt > new Date() ? 'scheduled' : 'live';
+                const publication = publicationFields(previous);
+                if (publication.error) return sendJson(res, 400, { error: publication.error });
                 const { data, error } = await supabase
                     .from('signals')
                     .update({
-                        publish_at: publishAt.toISOString(),
-                        status,
-                        published_at: previous.published_at || new Date().toISOString(),
+                        ...publication.fields,
                         version: previous.version + 1,
-                        updated_at: new Date().toISOString(),
                     })
                     .eq('id', args.id)
+                    .eq('version', previous.version)
                     .select('*')
-                    .single();
+                    .maybeSingle();
                 if (error) throw error;
+                if (!data) return sendJson(res, 409, { error: 'The signal was updated. Reload before publishing.' });
                 await audit(supabase, 'admin', 'signal_publish', 'signal', data.id,
-                    { status: previous.status }, { status, publish_at: data.publish_at },
+                    { status: previous.status }, { status: data.status, publish_at: data.publish_at },
                     String(args.reason || ''), null);
                 return sendJson(res, 200, { signal: { ...data, effective_status: effectiveStatus(data) } });
             }

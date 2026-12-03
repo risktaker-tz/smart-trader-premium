@@ -1,6 +1,6 @@
 const { nextBoundaryMs } = require('../_range_core/clock');
-const { RANGE_MIN_SECONDS } = require('../_range_core/types');
-const { effectiveStatus, validateSignalExecutionDuration } = require('./_signal_validation');
+const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
+const { effectiveStatus, signalAccessDeadline, validateSignalExecutionDuration } = require('./_signal_validation');
 
 const SETTINGS = {
     none: { min: 0, max: 0 },
@@ -14,6 +14,8 @@ const SETTINGS = {
 const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
     const reject = (error, status = 400) => ({ error, status });
     if (effectiveStatus(signal, now) !== 'live') return reject('This signal is no longer live.', 409);
+    const accessDeadline = signalAccessDeadline(signal);
+    if (accessDeadline !== null && now >= accessDeadline) return reject('The short-term access window has closed.', 409);
     if (Number(input.version) !== signal.version) return reject('This signal was updated. Review its latest settings.', 409);
     const durationError = validateSignalExecutionDuration(signal);
     if (durationError) return reject(durationError);
@@ -29,7 +31,9 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
 
     const preferred = Date.parse(signal.preferred_entry_at);
     const earliest = Math.max(now, entryOpen, Number.isFinite(preferred) ? preferred : entryOpen);
-    const firstEntry = nextBoundaryMs(earliest, RANGE_MIN_SECONDS);
+    const candleEntries = signal.category === 'long_term' && GRID_PRESETS_SECONDS.includes(signal.candle_seconds);
+    const gridSeconds = candleEntries ? signal.candle_seconds : RANGE_MIN_SECONDS;
+    const firstEntry = nextBoundaryMs(Math.max(earliest, now + 1), gridSeconds);
     const deadline = Math.min(userEnd, entryClose, adminEnd);
     if (firstEntry >= deadline) return reject('No scheduled entry remains before the cutoff.', 409);
 
@@ -61,7 +65,8 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
             strategy: {
                 duration_value: signal.duration_value,
                 duration_unit: signal.duration_unit,
-                grid_seconds: RANGE_MIN_SECONDS,
+                grid_seconds: gridSeconds,
+                ...(candleEntries ? { signal_candle_entries: true } : {}),
                 trading_deadline_utc: new Date(deadline).toISOString(),
                 base_stake: base,
                 max_stake: maxStake,
@@ -79,8 +84,8 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
                 symbol: signal.symbol,
                 contract_type: signal.direction.toUpperCase(),
                 direction: signal.direction,
-                barrier: higherLower && !/^[+-]/.test(barrier) ? barrier : null,
-                barrier_offset: higherLower && /^[+-]/.test(barrier) ? barrier : null,
+                barrier: higherLower ? barrier : null,
+                barrier_offset: null,
             },
         },
     };

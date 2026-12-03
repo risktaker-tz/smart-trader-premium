@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
 import type { TSignal } from './types';
+import { signalDirectionLabel } from '@/utils/premium/signal-display';
 
 type TConnection = { id: string; loginid: string; is_virtual: boolean; status: string; currency: string | null };
 type TTakeResult = { session_id: string; first_entry_utc?: string; already_taken?: boolean; scheduler_armed: boolean };
@@ -29,13 +30,11 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [result, setResult] = useState<TTakeResult | null>(null);
-    const [stake, setStake] = useState(String(signal.risk_guidance.suggested_stake ?? ''));
-    const [maxStake, setMaxStake] = useState(String(
-        signal.risk_guidance.max_recommended_stake ?? signal.risk_guidance.suggested_stake ?? ''
-    ));
-    const [method, setMethod] = useState<string>(signal.risk_guidance.progression_type || 'none');
+    const [stake, setStake] = useState('');
+    const [maxStake, setMaxStake] = useState('');
+    const [method, setMethod] = useState('none');
     const [parameter, setParameter] = useState('');
-    const [maxTrades, setMaxTrades] = useState('1');
+    const [maxTrades, setMaxTrades] = useState(String(signal.risk_guidance.suggested_max_attempts ?? 1));
     const [recovery, setRecovery] = useState(String(signal.risk_guidance.max_recovery_attempts ?? 0));
     const deadline = toLocalInput(signal.schedule.expires_at);
     const [expires, setExpires] = useState(deadline);
@@ -91,6 +90,8 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                     <button className='signals-btn signals-btn--ghost' type='button' disabled={busy} onClick={onClose}>Close</button>
                 </div>
                 <p>{signal.title} · {signal.symbol_label || signal.symbol} · {signal.duration.value}{signal.duration.unit}</p>
+                <p>{signalDirectionLabel(signal.contract_category, signal.direction)}</p>
+                {signal.barrier && <p>Barrier {signal.barrier}</p>}
                 {error && <p className='signals-alert signals-alert--error' role='alert'>{error}</p>}
                 {result ? (
                     <p role='status'>
@@ -148,7 +149,7 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                             )}
                         </div>
                         {!loading && connections.length === 0 && <p>Connect a Deriv account in Premium before taking a signal.</p>}
-                        <p className='signals-page__hint'>Confirming authorizes automatic purchases on the selected account during the posted entry window.</p>
+                        <p className='signals-page__hint'>Choose your stake and money management settings. Confirming authorizes the scheduled purchases on the selected account.</p>
                         <button className='signals-btn signals-btn--primary' type='submit' disabled={!account || busy}>
                             {busy ? 'Scheduling…' : 'Confirm Take Signal'}
                         </button>

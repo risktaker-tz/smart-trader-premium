@@ -3,9 +3,9 @@
  * Values the broker does not support for a market are rejected here before
  * publication; the admin composer gets the same rules for preview.
  */
-const { RANGE_MIN_SECONDS } = require('../_range_core/types');
+const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
 
-const SYMBOL_PATTERN = /^[A-Z0-9_]{3,32}$/;
+const SYMBOL_PATTERN = /^[A-Z0-9_]{2,40}$/;
 
 const CONTRACT_DIRECTIONS = {
     rise_fall: ['call', 'put'],
@@ -68,16 +68,20 @@ const validateSignalPayload = payload => {
     value.contract_category = contractCategory;
     value.direction = direction;
 
-    const barrier = clean(payload?.barrier);
-    if (barrier && !/^[+-]?[0-9.]{1,15}$/.test(barrier)) errors.push('Barrier/prediction must be numeric');
+    const needsBarrier = ['higher_lower', 'over_under', 'matches_differs'].includes(contractCategory);
+    const barrier = needsBarrier ? clean(payload?.barrier) : '';
+    if (barrier && (barrier.length > 20 || !/^[+-]?\d+(?:\.\d+)?$/.test(barrier))) errors.push('Barrier/prediction must be numeric');
     value.barrier = barrier || null;
+    if (contractCategory === 'higher_lower' && !/^[+-]?\d+(?:\.\d+)?$/.test(barrier)) {
+        errors.push('Higher/Lower requires a price barrier');
+    }
 
     // Duration envelope check (unit-compatible with the category envelope)
     const durationValue = Number(payload?.duration_value);
     const durationUnit = clean(payload?.duration_unit);
     const envelope = DURATION_ENVELOPES[contractCategory];
-    if (!Number.isFinite(durationValue) || durationValue < 1) {
-        errors.push('Duration value must be a positive number');
+    if (!Number.isSafeInteger(durationValue) || durationValue < 1 || durationValue > 3650) {
+        errors.push('Duration must be a whole number from 1–3650');
     } else if (envelope) {
         const seconds = toSeconds(durationValue, durationUnit);
         const minSeconds = toSeconds(envelope.min, envelope.unit);
@@ -107,6 +111,7 @@ const validateSignalPayload = payload => {
     if (entryStart === undefined || entryEnd === undefined || expires === undefined || publishAt === undefined || preferred === undefined) {
         errors.push('Schedule fields must be valid ISO 8601 timestamps');
     }
+    if (!entryStart || !entryEnd || !expires) errors.push('Preparation start, entry window end and signal expiry are required');
     if (entryStart && entryEnd && entryEnd <= entryStart) errors.push('Entry window end must be after start');
     if (entryStart && expires && expires <= entryStart) errors.push('Signal expiry must be after the entry window start');
     if (preferred && entryStart && entryEnd && (preferred < entryStart || preferred > entryEnd)) {
@@ -118,20 +123,26 @@ const validateSignalPayload = payload => {
     value.publish_at = publishAt ?? null;
     value.preferred_entry_at = preferred ?? null;
 
-    // Risk / money guidance (advice only)
-    const suggestedStake = payload?.suggested_stake === '' || payload?.suggested_stake == null ? null : Number(payload.suggested_stake);
-    const maxStake = payload?.max_recommended_stake === '' || payload?.max_recommended_stake == null ? null : Number(payload.max_recommended_stake);
-    if (suggestedStake !== null && (!Number.isFinite(suggestedStake) || suggestedStake < 0 || suggestedStake > 100000)) {
-        errors.push('Suggested stake must be between 0 and 100000');
+    const shortAccess = payload?.short_access_minutes == null || payload.short_access_minutes === ''
+        ? null : Number(payload.short_access_minutes);
+    const candleSeconds = payload?.candle_seconds == null || payload.candle_seconds === ''
+        ? null : Number(payload.candle_seconds);
+    const suggestedAttempts = payload?.suggested_max_attempts == null || payload.suggested_max_attempts === ''
+        ? null : Number(payload.suggested_max_attempts);
+    if (shortAccess !== null && (!Number.isInteger(shortAccess) || shortAccess < 10 || shortAccess > 45)) {
+        errors.push('Short-term access must be 10–45 minutes');
     }
-    if (maxStake !== null && (!Number.isFinite(maxStake) || maxStake < 0 || maxStake > 100000)) {
-        errors.push('Max recommended stake must be between 0 and 100000');
+    if (candleSeconds !== null && !GRID_PRESETS_SECONDS.includes(candleSeconds)) {
+        errors.push('Choose a supported candle timeframe');
     }
-    if (suggestedStake !== null && maxStake !== null && suggestedStake > maxStake) {
-        errors.push('Suggested stake cannot exceed the maximum recommended stake');
+    if (suggestedAttempts !== null && (!Number.isSafeInteger(suggestedAttempts) || suggestedAttempts < 1 || suggestedAttempts > 21)) {
+        errors.push('Suggested maximum attempts must be 1–21');
     }
-    value.suggested_stake = suggestedStake;
-    value.max_recommended_stake = maxStake;
+    value.short_access_minutes = category === 'short_term' ? shortAccess : null;
+    value.candle_seconds = category === 'long_term' ? candleSeconds : null;
+    value.suggested_max_attempts = suggestedAttempts;
+    value.suggested_stake = null;
+    value.max_recommended_stake = null;
 
     const maxRecovery = Number(payload?.max_recovery_attempts ?? 0);
     if (!Number.isInteger(maxRecovery) || maxRecovery < 0 || maxRecovery > 20) {
@@ -163,6 +174,9 @@ const validateSignalExecutionDuration = signal => {
     if (!Number.isSafeInteger(value) || toSeconds(value, signal.duration_unit) < RANGE_MIN_SECONDS) {
         return 'Live Signal contracts must have a duration of at least five minutes.';
     }
+    if (signal.contract_category === 'higher_lower' && !/^[+-]?\d+(?:\.\d+)?$/.test(String(signal.barrier ?? '').trim())) {
+        return 'Higher/Lower requires a price barrier.';
+    }
     if (!['rise_fall', 'higher_lower'].includes(signal.contract_category)) {
         return 'Select Rise/Fall or Higher/Lower for time-based Live Signal execution.';
     }
@@ -173,4 +187,25 @@ const validateSignalExecutionDuration = signal => {
     return null;
 };
 
-module.exports = { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };
+const signalAccessDeadline = signal => {
+    if (signal.category !== 'short_term' || signal.short_access_minutes == null) return null;
+    const published = Date.parse(signal.published_at);
+    const expiry = Date.parse(signal.signal_expires_at);
+    return Number.isFinite(published) && Number.isFinite(expiry)
+        ? Math.min(published + signal.short_access_minutes * 60_000, expiry)
+        : null;
+};
+
+const publicationFields = (signal, now = Date.now()) => {
+    const expiry = Date.parse(signal.signal_expires_at);
+    const close = Date.parse(signal.entry_window_end);
+    if (!Number.isFinite(expiry) || expiry <= now || !Number.isFinite(close) || close <= now) {
+        return { error: 'Choose a future signal expiry and entry window end before publishing.' };
+    }
+    const publishedAt = new Date(now).toISOString();
+    return {
+        fields: { status: 'live', publish_at: publishedAt, published_at: publishedAt, updated_at: publishedAt },
+    };
+};
+
+module.exports = { signalAccessDeadline, publicationFields, validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };
