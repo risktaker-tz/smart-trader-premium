@@ -291,7 +291,7 @@ const SignalsPage = () => {
                             )}
                             <div className='signals-card__actions'>
                                 {['live', 'scheduled'].includes(signal.status) && findSignalContract(signal.contract_category) && (
-                                    <button className='signals-btn signals-btn--primary' type='button'
+                                    <button className='signals-btn signals-btn--primary signals-card__open' type='button'
                                         onClick={() => loadIntoRangeTrader(signal.id)}>
                                         {localize('Load into Premium Range Trader')}
                                     </button>

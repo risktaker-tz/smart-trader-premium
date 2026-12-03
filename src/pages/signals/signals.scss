@@ -60,6 +60,8 @@
 }
 
 .signals-card {
+    position: relative;
+    isolation: isolate;
     border: 1px solid var(--border-divider, #d6dadd);
     border-radius: 14px;
     padding: 18px;
@@ -75,6 +77,24 @@
         transform: translateY(-2px);
         box-shadow: 0 10px 24px rgb(0 0 0 / 8%);
     }
+}
+
+.signals-card__open::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: 14px;
+}
+
+.signals-card__open:focus-visible::after {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+.signals-card__open ~ .signals-btn {
+    position: relative;
+    z-index: 2;
 }
 
 .signals-card__top {
