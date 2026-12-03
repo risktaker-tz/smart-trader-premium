@@ -1,3 +1,4 @@
+const { findSignalContract } = require('../../src/utils/premium/signal-contracts');
 const { nextBoundaryMs } = require('../_range_core/clock');
 const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
 const { effectiveStatus, signalAccessDeadline, validateSignalExecutionDuration } = require('./_signal_validation');
@@ -19,7 +20,7 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
     if (Number(input.version) !== signal.version) return reject('This signal was updated. Review its latest settings.', 409);
     const durationError = validateSignalExecutionDuration(signal);
     if (durationError) return reject(durationError);
-    if (!['call', 'put'].includes(signal.direction)) return reject('Unsupported signal direction.');
+    const contract = findSignalContract(signal.contract_category);
 
     const adminEnd = Date.parse(signal.signal_expires_at);
     const entryOpen = Date.parse(signal.entry_window_start);
@@ -55,9 +56,7 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
         !Number.isSafeInteger(recoveryRounds) || recoveryRounds < 0 || recoveryRounds > limits.maxRecoveryRounds) {
         return reject('Trade or recovery limits are outside the Premium limits.');
     }
-    const higherLower = signal.contract_category === 'higher_lower';
-    const barrier = String(signal.barrier ?? '').trim();
-    if (higherLower && !/^[+-]?\d+(?:\.\d+)?$/.test(barrier)) return reject('The published Higher/Lower signal needs a price barrier.');
+    const barrier = contract.barrier ? String(signal.barrier).trim() : null;
     return {
         plan: {
             first_entry_utc: new Date(firstEntry).toISOString(),
@@ -82,9 +81,9 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
             },
             layer: {
                 symbol: signal.symbol,
-                contract_type: signal.direction.toUpperCase(),
+                contract_type: contract.codes[signal.direction],
                 direction: signal.direction,
-                barrier: higherLower ? barrier : null,
+                barrier,
                 barrier_offset: null,
             },
         },

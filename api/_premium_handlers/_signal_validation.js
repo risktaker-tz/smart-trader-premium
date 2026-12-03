@@ -4,12 +4,12 @@
  * publication; the admin composer gets the same rules for preview.
  */
 const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
+const { SIGNAL_CONTRACTS, findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
 const SYMBOL_PATTERN = /^[A-Z0-9_]{2,40}$/;
 
 const CONTRACT_DIRECTIONS = {
-    rise_fall: ['call', 'put'],
-    higher_lower: ['call', 'put'],
+    ...Object.fromEntries(SIGNAL_CONTRACTS.map(contract => [contract.value, Object.keys(contract.codes)])),
     over_under: ['over', 'under'],
     even_odd: ['even', 'odd'],
     matches_differs: ['even', 'odd'], // barrier carries the digit
@@ -23,6 +23,8 @@ const CONTRACT_DIRECTIONS = {
 const DURATION_ENVELOPES = {
     rise_fall: { min: 15, unit: 's', max: 365, maxUnit: 'd' },
     higher_lower: { min: 15, unit: 's', max: 365, maxUnit: 'd' },
+    touch_no_touch: { min: 2, unit: 'm', max: 365, maxUnit: 'd' },
+    reset_call_put: { min: 20, unit: 's', max: 2, maxUnit: 'h' },
     over_under: { min: 1, unit: 's', max: 10, maxUnit: 's' },
     even_odd: { min: 1, unit: 's', max: 10, maxUnit: 's' },
     matches_differs: { min: 1, unit: 's', max: 10, maxUnit: 's' },
@@ -75,12 +77,13 @@ const validateSignalPayload = payload => {
     value.contract_category = contractCategory;
     value.direction = direction;
 
-    const needsBarrier = ['higher_lower', 'over_under', 'matches_differs'].includes(contractCategory);
+    const timedContract = findSignalContract(contractCategory);
+    const needsBarrier = timedContract?.barrier || ['over_under', 'matches_differs'].includes(contractCategory);
     const barrier = needsBarrier ? clean(payload?.barrier) : '';
     if (barrier && (barrier.length > 20 || !/^[+-]?\d+(?:\.\d+)?$/.test(barrier))) errors.push('Barrier/prediction must be numeric');
     value.barrier = barrier || null;
-    if (contractCategory === 'higher_lower' && !/^[+-]?\d+(?:\.\d+)?$/.test(barrier)) {
-        errors.push('Higher/Lower requires a price barrier');
+    if (timedContract?.barrier && !/^[+-]?\d+(?:\.\d+)?$/.test(barrier)) {
+        errors.push(`${timedContract.label} requires a price barrier`);
     }
 
     // Duration envelope check (unit-compatible with the category envelope)
@@ -176,14 +179,13 @@ const validateSignalExecutionDuration = signal => {
     if (!Number.isSafeInteger(value) || toSeconds(value, signal.duration_unit) < RANGE_MIN_SECONDS) {
         return 'Live Signal contracts must have a duration of at least five minutes.';
     }
-    if (signal.contract_category === 'higher_lower' && !/^[+-]?\d+(?:\.\d+)?$/.test(String(signal.barrier ?? '').trim())) {
-        return 'Higher/Lower requires a price barrier.';
+    const contract = findSignalContract(signal.contract_category);
+    if (!contract) return 'Select a supported time-based Live Signal contract.';
+    if (!Object.hasOwn(contract.codes, signal.direction)) return 'Unsupported signal direction.';
+    if (contract.barrier && !/^[+-]?\d+(?:\.\d+)?$/.test(String(signal.barrier ?? '').trim())) {
+        return `${contract.label} requires a price barrier.`;
     }
-    if (!['rise_fall', 'higher_lower'].includes(signal.contract_category)) {
-        return 'Select Rise/Fall or Higher/Lower for time-based Live Signal execution.';
-    }
-    const envelope = DURATION_ENVELOPES[signal.contract_category];
-    if (toSeconds(value, signal.duration_unit) > toSeconds(envelope.max, envelope.maxUnit)) {
+    if (toSeconds(value, signal.duration_unit) > contract.maxSeconds) {
         return 'Purchase duration exceeds the limit for this contract category.';
     }
     return null;

@@ -6,6 +6,7 @@ import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
 import TakeSignalDialog from './TakeSignalDialog';
 import { signalDirectionLabel } from '@/utils/premium/signal-display';
+import { findSignalContract } from '@/utils/premium/signal-contracts';
 
 type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
 
@@ -161,7 +162,7 @@ const SignalsPage = () => {
                             <h3>{signal.title}</h3>
                             {signal.rationale && <p className='signals-card__rationale'>{signal.rationale}</p>}
                             <p className='signals-card__market'>
-                                <strong>{signal.symbol_label || signal.symbol}</strong> · {signal.contract_category.replace(/_/g, ' ')}
+                                <strong>{signal.symbol_label || signal.symbol}</strong> · {findSignalContract(signal.contract_category)?.label ?? signal.contract_category.replace(/_/g, ' ')}
                             </p>
                             <div className='signals-card__facts'>
                                 {signalDirectionLabel(signal.contract_category, signal.direction) && <span className={`signals-direction ${signal.direction === 'call' || signal.direction === 'over' ? 'is-up' : ''}`}>
@@ -190,7 +191,7 @@ const SignalsPage = () => {
                             )}
                             {signal.barrier && <p>{localize('Barrier')} {signal.barrier}</p>}
                             <div className='signals-card__actions'>
-                                {signal.status === 'live' && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && ['rise_fall', 'higher_lower'].includes(signal.contract_category) &&
+                                {signal.status === 'live' && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && findSignalContract(signal.contract_category) &&
                                     (signal.duration.unit === 's' ? signal.duration.value >= 300 :
                                         signal.duration.unit === 'm' ? signal.duration.value >= 5 :
                                             ['h', 'd'].includes(signal.duration.unit)) && (

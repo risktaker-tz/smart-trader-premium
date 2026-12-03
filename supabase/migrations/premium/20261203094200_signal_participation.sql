@@ -1,6 +1,11 @@
 BEGIN;
 
 ALTER TABLE public.signals
+    DROP CONSTRAINT signals_contract_category_check,
+    ADD CONSTRAINT signals_contract_category_check CHECK (contract_category IN (
+        'rise_fall','higher_lower','over_under','even_odd','matches_differs','multiplier','accumulator',
+        'touch_no_touch','reset_call_put'
+    )),
     ADD COLUMN participation_minutes integer CHECK (
         (category = 'short_term' AND participation_minutes BETWEEN 10 AND 45)
         OR (category = 'long_term' AND participation_minutes > 45)

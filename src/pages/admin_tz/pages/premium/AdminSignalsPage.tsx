@@ -6,17 +6,15 @@ import '@/components/premium/premium.scss';
 import './signals-admin.scss';
 import { TAdminSignal } from './types';
 import { CANDLE_MINUTES, signalDirectionLabel } from '@/utils/premium/signal-display';
+import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
 
 type TMarket = { symbol: string; label: string };
-type TContractRow = { contract_type: string; barriers?: number | string };
+type TContractRow = { contract_type: string };
 type TDurationRange = { duration_unit: string; min: number; max: number };
-const CONTRACTS = [
-    { value: 'rise_fall', label: 'Rise/Fall', barriers: 0 },
-    { value: 'higher_lower', label: 'Higher/Lower', barriers: 1 },
-];
-const DIRECTIONS = ['call', 'put'];
+const DIRECTIONS = ['call', 'put'] as const;
+type Direction = typeof DIRECTIONS[number];
 const PARTICIPATION_UNITS = { m: 1, h: 60, d: 1440 };
 type ParticipationUnit = keyof typeof PARTICIPATION_UNITS;
 
@@ -140,21 +138,21 @@ const AdminSignalsPage = () => {
     }, [draft.symbol, showComposer]);
 
     const rows = terms?.symbol === draft.symbol ? terms.rows : [];
-    const rowsFor = (barriers: number, direction: string) => rows.filter(row =>
-        row.contract_type === direction.toUpperCase() && Number(row.barriers ?? 0) === barriers
-    );
-    const contracts = CONTRACTS.filter(contract => DIRECTIONS.some(direction => rowsFor(contract.barriers, direction).length));
+    const rowsFor = (contract: typeof SIGNAL_CONTRACTS[number], direction: Direction) =>
+        rows.filter(row => row.contract_type === contract.codes[direction]);
+    const contracts = SIGNAL_CONTRACTS.filter(contract => DIRECTIONS.some(direction => rowsFor(contract, direction).length));
     const selectedContract = contracts.find(contract => contract.value === draft.contract_category);
     const directions = selectedContract
-        ? DIRECTIONS.filter(direction => rowsFor(selectedContract.barriers, direction).length)
+        ? DIRECTIONS.filter(direction => rowsFor(selectedContract, direction).length)
         : [];
-    const ranges: TDurationRange[] = selectedContract && draft.direction
-        ? normalizeContractFamilies(rowsFor(selectedContract.barriers, draft.direction))[0]?.duration_ranges ?? []
+    const direction = directions.find(candidate => candidate === draft.direction);
+    const ranges: TDurationRange[] = selectedContract && direction
+        ? normalizeContractFamilies(rowsFor(selectedContract, direction))[0]?.duration_ranges ?? []
         : [];
     const minDuration = (range: TDurationRange) => Math.max(range.min, Math.ceil(300 / UNIT_SECONDS[range.duration_unit]));
     const validDuration = (value: number, unit: string) =>
         value <= 3650 && ranges.some(range => range.duration_unit === unit && value >= minDuration(range) && value <= range.max)
-        && value * UNIT_SECONDS[unit] <= 365 * 86400;
+        && value * UNIT_SECONDS[unit] <= (selectedContract?.maxSeconds ?? 0);
     const durationOptions = [...new Map([
         ...DURATION_PRESETS,
         ...ranges.flatMap(range => [minDuration(range), Math.min(range.max, 3650)].map(value => ({
@@ -168,7 +166,7 @@ const AdminSignalsPage = () => {
     const participationValid = participationMinutes === null ||
         (Number.isSafeInteger(participationMinutes) && participationMinutes >= 10 && participationMinutes <= 2_147_483_647);
     const category = participationMinutes !== null && participationMinutes <= 45 ? 'short_term' : 'long_term';
-    const canSave = Boolean(selectedContract && directions.includes(draft.direction) &&
+    const canSave = Boolean(selectedContract && direction &&
         validDuration(draft.duration_value, draft.duration_unit) && participationValid);
 
     const load = useCallback(async (page = 1) => {
@@ -379,7 +377,7 @@ const AdminSignalsPage = () => {
                         {directions.length > 0 && (
                             <label className='premium-field'>
                                 <span>{localize('Direction')}</span>
-                                <select value={directions.includes(draft.direction) ? draft.direction : ''} onChange={event =>
+                                <select value={direction ?? ''} onChange={event =>
                                     setDraft({ ...draft, direction: event.target.value, barrier: '', duration_value: 0, duration_unit: '' })
                                 }>
                                     <option value=''>{localize('Select a direction')}</option>
@@ -387,7 +385,7 @@ const AdminSignalsPage = () => {
                                 </select>
                             </label>
                         )}
-                        {draft.contract_category === 'higher_lower' && (
+                        {selectedContract?.barrier && (
                             <label className='premium-field'>
                                 <span>{localize('Price barrier')}</span>
                                 <input value={draft.barrier} onChange={e => setDraft({ ...draft, barrier: e.target.value })} placeholder='+0.5' />

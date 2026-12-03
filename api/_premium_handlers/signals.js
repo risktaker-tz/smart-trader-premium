@@ -19,6 +19,7 @@ const {
 } = require('./_prem');
 const { effectiveStatus, signalAccessDeadline } = require('./_signal_validation');
 const { buildSignalTakePlan } = require('./_signal_take_plan');
+const { findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
 const MEMBER_COLUMNS =
     'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,' +
@@ -52,7 +53,7 @@ const toMemberDto = (row, followState, accessDeadline = signalAccessDeadline(row
     symbol_label: row.symbol_label,
     contract_category: row.contract_category,
     direction: row.direction,
-    barrier: ['higher_lower', 'over_under', 'matches_differs'].includes(row.contract_category) ? row.barrier : null,
+    barrier: findSignalContract(row.contract_category)?.barrier || ['over_under', 'matches_differs'].includes(row.contract_category) ? row.barrier : null,
     duration: { value: row.duration_value, unit: row.duration_unit },
     schedule: {
         published_at: row.published_at,
