@@ -34,3 +34,32 @@ jobs:
 
       - name: Production build
         run: npm run build
+
+  premium-worker-dry-run:
+    if: github.ref == 'refs/heads/codex/premium-signal-release-candidate'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify Premium signal regressions
+        run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-signals-validation.test.js
+
+      - name: Build Premium assets
+        run: npm run build
+        env:
+          WORKERS_CI_COMMIT_SHA: ${{ github.sha }}
+          PREMIUM_BASE_PATH: /premium
+          APP_ID: '3558zVCzEQFe4ptsXiUHR'
+          SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
+          SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
+
+      - name: Verify Cloudflare Worker bundle
+        run: npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
