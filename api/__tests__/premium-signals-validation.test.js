@@ -196,7 +196,8 @@ describe('scheduled publication and candle entry', () => {
         expect(signalFeedStatus(row, published)).toBe('scheduled');
         expect(signalFeedStatus(row, Date.parse(payload.scheduled_at))).toBe('live');
         expect(signalFeedStatus(row, Date.parse(payload.signal_expires_at))).toBe('expired_pending_settlement');
-        const live = publicationFields(result.value, Date.parse(payload.scheduled_at));
+        expect(publicationFields(result.value, Date.parse(payload.scheduled_at)).error).toMatch(/scheduled time has passed/i);
+        const live = publicationFields(result.value, Date.parse(payload.scheduled_at), { existingActivation: true });
         expect(live.fields.status).toBe('live');
         expect(live.fields.publish_at).toBe(row.publish_at);
     });

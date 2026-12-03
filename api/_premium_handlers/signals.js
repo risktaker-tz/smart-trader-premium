@@ -90,23 +90,6 @@ const toMemberDto = (row, followState, now = Date.now()) => {
     };
 };
 
-const memberSignalsAwaitingSettlement = async (supabase, userId, signalIds) => {
-    if (signalIds.length === 0) return new Set();
-    const { data: takes, error } = await supabase.from('signal_takes')
-        .select('signal_id,session_id').eq('user_id', userId).in('signal_id', signalIds);
-    if (error) throw error;
-    const bySession = new Map((takes || []).map(take => [take.session_id, take.signal_id]));
-    if (!bySession.size) return new Set();
-    const sessionIds = [...bySession.keys()];
-    const [contracts, intents] = await Promise.all([
-        supabase.from('range_contracts').select('session_id').in('session_id', sessionIds).in('status', ['open', 'unknown']),
-        supabase.from('range_trade_intents').select('session_id').in('session_id', sessionIds).in('status', ['submitted', 'outcome_unknown']),
-    ]);
-    if (contracts.error) throw contracts.error;
-    if (intents.error) throw intents.error;
-    return new Set([...(contracts.data || []), ...(intents.data || [])].map(row => bySession.get(row.session_id)));
-};
-
 module.exports = async (req, res) => {
     prepareCors(req, res, 'GET, POST, OPTIONS');
     if (req.method === 'OPTIONS') {
@@ -214,9 +197,8 @@ module.exports = async (req, res) => {
                     .range(start, start + pageSize);
                 if (error) throw error;
                 const historyPage = (history || []).slice(0, pageSize);
-                const unsettled = await memberSignalsAwaitingSettlement(supabase, user.id, historyPage.map(row => row.id));
                 return sendJson(res, 200, {
-                    signals: historyPage.filter(row => !unsettled.has(row.id)).map(row => toMemberDto(row, followedIds.has(row.id))),
+                    signals: historyPage.map(row => toMemberDto(row, followedIds.has(row.id))),
                     next_page: (history || []).length > pageSize ? page + 1 : null,
                     server_time: now,
                 });
@@ -224,52 +206,25 @@ module.exports = async (req, res) => {
 
             const now = Date.now();
             const serverTime = new Date(now).toISOString();
-            let query = supabase.from('signals').select(MEMBER_COLUMNS).is('deleted_at', null).neq('status', 'draft');
-            if (tab !== 'mine') {
-                query = query.in('status', ['live', 'scheduled', 'paused']).gt('signal_expires_at', serverTime);
+            const page = Number(url.searchParams.get('page') || '1');
+            const pageSize = 40;
+            if (!Number.isSafeInteger(page) || page < 1 || page > Math.floor(Number.MAX_SAFE_INTEGER / pageSize)) {
+                return sendJson(res, 400, { error: 'Invalid signal page' });
             }
-            const { data: all, error: allError } = await query
-                .order('published_at', { ascending: false, nullsFirst: false })
-                .order('created_at', { ascending: false })
-                .order('id', { ascending: false })
-                .limit(200);
-            if (allError) throw allError;
-
-            const withStatus = (all || []).map(row => ({ row, status: signalFeedStatus(row, now) }));
-
-            let selected;
-            switch (tab) {
-                case 'upcoming':
-                    selected = withStatus.filter(x => x.status === 'scheduled');
-                    break;
-                case 'paused':
-                    selected = withStatus.filter(x => x.status === 'paused');
-                    break;
-                case 'mine':
-                    selected = withStatus.filter(x => followedIds.has(x.row.id));
-                    break;
-                case 'live':
-                default:
-                    selected = withStatus.filter(x => x.status === 'live');
-                    break;
-            }
-            const transition = Math.min(Infinity, ...withStatus.flatMap(({ row, status }) => {
-                if (!['scheduled', 'live', 'paused'].includes(status)) return [];
-                const times = [row.signal_expires_at];
-                if (status === 'scheduled') {
-                    times.push(row.publish_at, row.entry_window_start);
-                    if (!hasScheduledSignalWindow(row)) times.push(row.preferred_entry_at);
-                }
-                const next = times.map(Date.parse);
-                if (status === 'live' && hasScheduledSignalWindow(row)) {
-                    next.push(nextBoundaryMs(now + 1, row.candle_seconds));
-                }
-                return next.filter(timestamp => timestamp > now && timestamp <= Date.parse(row.signal_expires_at));
-            }));
+            const { data: result, error } = await supabase.rpc('fn_premium_signal_feed', {
+                p_user_id: user.id,
+                p_tab: tab,
+                p_now: serverTime,
+                p_offset: (page - 1) * pageSize,
+                p_count: pageSize + 1,
+            });
+            if (error) throw error;
+            const rows = result?.signals ?? [];
             return sendJson(res, 200, {
-                signals: selected.map(x => toMemberDto(x.row, followedIds.has(x.row.id), now)),
+                signals: rows.slice(0, pageSize).map(row => toMemberDto(row, followedIds.has(row.id), now)),
                 server_time: serverTime,
-                next_transition_at: Number.isFinite(transition) ? new Date(transition).toISOString() : null,
+                next_page: rows.length > pageSize ? page + 1 : null,
+                next_transition_at: result?.next_transition_at ?? null,
             });
         }
 

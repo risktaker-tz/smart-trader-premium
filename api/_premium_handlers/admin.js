@@ -620,7 +620,9 @@ module.exports = async (req, res) => {
                 if (executionError) return sendJson(res, 400, { error: executionError });
                 const rescheduling = hasScheduledSignalWindow(result.value);
                 const publication = rescheduling && ['live', 'scheduled'].includes(previous.status)
-                    ? publicationFields({ ...result.value, published_at: previous.published_at }) : null;
+                    ? publicationFields({ ...result.value, published_at: previous.published_at }, Date.now(), {
+                        existingActivation: prevEffective === 'live' && Date.parse(result.value.publish_at) === Date.parse(previous.publish_at),
+                    }) : null;
                 if (publication?.error) return sendJson(res, 400, { error: publication.error });
                 const newRevision = previous.current_revision + 1;
                 const { data, error } = await supabase

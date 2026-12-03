@@ -19,7 +19,7 @@ const {
 const { DerivBroker } = require('./_range_broker');
 const { LEAD_MS, warmRangeEntry } = require('./_range_entry_warmup');
 const { SupabaseRangeStore } = require('./_range_store');
-const { RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, UNIT_MS } = require('../_range_core/types');
+const { GRID_PRESETS_SECONDS, RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, UNIT_MS } = require('../_range_core/types');
 const {
     startSession,
     stopBot,
@@ -34,6 +34,9 @@ const {
     sessionSnapshot,
 } = require('../_range_core/engine');
 
+const { nextBoundaryMs } = require('../_range_core/clock');
+const { effectiveStatus } = require('./_signal_validation');
+const { SIGNAL_CONTRACTS } = require('../../src/utils/premium/signal-contracts');
 const SYSTEM_CLOCK = { nowMs: () => Date.now() };
 
 const buildDeps = (supabase, broker) => ({
@@ -46,6 +49,15 @@ const buildDeps = (supabase, broker) => ({
     alignmentToleranceMs: Number(process.env.RANGE_ALIGNMENT_TOLERANCE_MS || 5000),
     reconcilePollMs: 5000,
     skipBrokerPreparation: true,
+    signalCanBuy: async (sessionId, sourceId) => {
+        const { data, error } = await supabase.from('signal_takes')
+            .select('signal_version,signals!inner(id,version,status,publish_at,entry_window_start,signal_expires_at,deleted_at)')
+            .eq('session_id', sessionId).eq('signal_id', sourceId).maybeSingle();
+        if (error) throw error;
+        const now = Date.now();
+        return !!data?.signals && data.signal_version === data.signals.version &&
+            effectiveStatus(data.signals, now) === 'live' && Date.parse(data.signals.entry_window_start) <= now;
+    },
 });
 
 const getConnection = async (supabase, userId, connectionId) => {
@@ -411,29 +423,105 @@ module.exports = async (req, res) => {
 
             const broker = new DerivBroker(conn.creds, supabase);
             const deps = buildDeps(supabase, broker);
+            const accountKind = conn.row.is_virtual ? 'practice' : 'live';
+            const configuredLayers = layers.map(l => {
+                const settings = sanitizeLayerSettings(l.settings, strategy, accountKind);
+                if (settings?.error) throw Object.assign(new Error(settings.error), { code: 'BAD_SETTINGS' });
+                return {
+                    symbol: String(l.symbol || ''),
+                    contract_type: String(l.contract_type || ''),
+                    direction: String(l.direction || 'call'),
+                    barrier: l.barrier ?? null,
+                    ...(l.barrier2 == null ? {} : { barrier2: l.barrier2 }),
+                    barrier_offset: l.barrier_offset ?? null,
+                    ...(settings ? { settings } : {}),
+                };
+            });
+
+            if (body.signal_id != null) {
+                const signalId = String(body.signal_id);
+                const version = Number(body.signal_version);
+                if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(signalId) ||
+                    !Number.isSafeInteger(version) || version < 1 || configuredLayers.length !== 1) {
+                    return sendJson(res, 400, { error: 'Select a valid signal and one initial layer.' });
+                }
+                const { data: source, error } = await supabase.from('signals')
+                    .select('id,version,status,publish_at,entry_window_start,entry_window_end,preferred_entry_at,signal_expires_at,deleted_at')
+                    .eq('id', signalId).maybeSingle();
+                if (error) throw error;
+                const now = SYSTEM_CLOCK.nowMs();
+                if (!source || source.version !== version || effectiveStatus(source, now) !== 'live' ||
+                    Date.parse(source.entry_window_start) > now) {
+                    return sendJson(res, 409, { error: 'This signal changed or is not Live. Reload it from Live Signals.' });
+                }
+                const [layer] = configuredLayers;
+                const terms = layer.settings;
+                const seconds = terms ? terms.duration_value * UNIT_MS[terms.duration_unit] / 1000 : 0;
+                const grid = strategy.grid_seconds;
+                if (seconds < RANGE_MIN_SECONDS || seconds > 31536000 ||
+                    !Number.isSafeInteger(grid) || grid < RANGE_MIN_SECONDS || grid > 31536000 ||
+                    (!GRID_PRESETS_SECONDS.includes(grid) && grid !== seconds) ||
+                    !Number.isFinite(strategy.max_stake) || !Number.isFinite(strategy.max_open_exposure) ||
+                    strategy.max_stake < terms.base_stake || strategy.max_open_exposure < terms.base_stake) {
+                    return sendJson(res, 400, { error: 'Check the entry grid, duration, stake and exposure limits.' });
+                }
+                const contract = SIGNAL_CONTRACTS.find(item => Object.values(item.codes).includes(layer.contract_type)) ??
+                    (['CALLE', 'PUTE'].includes(layer.contract_type) ? { barrier: false, barrier2: false } : null);
+                const price = value => typeof value === 'string' && /^[+-]?\\d+(?:\\.\\d+)?$/.test(value);
+                if (!contract || (contract.barrier && !price(layer.barrier)) ||
+                    (contract.barrier2 && (!price(layer.barrier2) || Number(layer.barrier) <= Number(layer.barrier2) ||
+                        /^[+-]/.test(layer.barrier) !== /^[+-]/.test(layer.barrier2) ||
+                        (seconds >= 86400 && /^[+-]/.test(layer.barrier))))) {
+                    return sendJson(res, 400, { error: 'Select an eligible timed contract and check its barriers.' });
+                }
+                if (!contract.barrier) layer.barrier = null;
+                if (!contract.barrier2) delete layer.barrier2;
+                const families = await broker.getContractsFor(layer.symbol);
+                if (!families.some(family => family.contract_type === layer.contract_type &&
+                    family.duration_ranges.some(rule => rule.duration_unit === terms.duration_unit &&
+                        terms.duration_value >= rule.min && terms.duration_value <= rule.max))) {
+                    return sendJson(res, 400, { error: 'Deriv does not offer those terms for the selected account.' });
+                }
+                const memberCutoff = Math.min(Date.parse(source.signal_expires_at),
+                    strategy.trading_deadline_utc ? Date.parse(strategy.trading_deadline_utc) : Infinity);
+                const deadline = Math.min(memberCutoff, Date.parse(source.entry_window_end));
+                const firstEntry = nextBoundaryMs(Math.max(SYSTEM_CLOCK.nowMs() + 1, Date.parse(source.entry_window_start)), grid);
+                if (!Number.isFinite(deadline) || firstEntry >= deadline) {
+                    return sendJson(res, 409, { error: 'There is no eligible entry before the signal expiry or your trading deadline.' });
+                }
+                const { data: result, error: saveError } = await supabase.rpc('fn_premium_take_signal', {
+                    p_user_id: user.id, p_signal_id: signalId, p_connection_id: conn.row.id, p_version: version,
+                    p_plan: {
+                        range_editor: true,
+                        first_entry_utc: new Date(firstEntry).toISOString(),
+                        member_expires_at: new Date(memberCutoff).toISOString(),
+                        strategy: { ...strategy, signal_source_id: signalId, signal_candle_entries: true, trading_deadline_utc: new Date(deadline).toISOString() },
+                        layer,
+                    },
+                });
+                if (saveError) throw saveError;
+                if (result?.error) return sendJson(res, result.status, { error: result.error });
+                if (!result?.session_id) throw new Error('The linked signal session could not be saved.');
+                const session = await deps.store.loadSession(result.session_id);
+                if (!session || session.loginid !== conn.row.loginid || session.account_kind !== accountKind) {
+                    return sendJson(res, 409, { error: 'This signal was already started on another account.' });
+                }
+                const armed = result.already_taken ? true : await req.rangeScheduler?.arm(session.id);
+                return sendJson(res, 200, { session, scheduler_armed: armed !== false,
+                    note: result.already_taken ? 'This signal already has a Range Trader session.' : armed === false
+                        ? 'Signal session saved. The scheduler will retry the handoff.' : 'Signal session saved on the candle grid.' });
+            }
+
             const session = await startSession(deps, {
                 name: String(body.name || 'Range session').slice(0, 80),
                 user_id: user.id,
                 strategy,
-                account_kind: conn.row.is_virtual ? 'practice' : 'live',
+                account_kind: accountKind,
                 deriv_connection_id: conn.row.id,
                 loginid: conn.row.loginid,
                 is_virtual: conn.row.is_virtual,
                 currency: conn.row.currency || 'USD',
-                layers: layers.map((l) => {
-                    const settings = sanitizeLayerSettings(l.settings, strategy, conn.row.is_virtual ? 'practice' : 'live');
-                    if (settings && settings.error) {
-                        throw Object.assign(new Error(settings.error), { code: 'BAD_SETTINGS' });
-                    }
-                    return {
-                        symbol: String(l.symbol || ''),
-                        contract_type: String(l.contract_type || ''),
-                        direction: String(l.direction || 'call'),
-                        barrier: l.barrier ?? null,
-                        barrier_offset: l.barrier_offset ?? null,
-                        ...(settings ? { settings } : {}),
-                    };
-                }),
+                layers: configuredLayers,
             });
             const armed = await req.rangeScheduler?.arm(session.id);
             return sendJson(res, 200, {
@@ -494,6 +582,7 @@ module.exports = async (req, res) => {
                 contract_type: String(body.layer && body.layer.contract_type || ''),
                 direction: String(body.layer && body.layer.direction || 'call'),
                 barrier: body.layer && body.layer.barrier,
+                barrier2: body.layer && body.layer.barrier2,
                 barrier_offset: body.layer && body.layer.barrier_offset,
                 ...(settings ? { settings } : {}),
             }, actor);

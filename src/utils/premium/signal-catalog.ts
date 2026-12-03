@@ -18,7 +18,7 @@ const recentCatalogs = new Map<string, { data: Catalog; expiresAt: number }>();
 const pendingCatalogs = new Map<string, Promise<Catalog>>();
 const CACHE_MS = 5 * 60_000;
 
-const readPublicCatalog = (symbol?: string): Promise<Catalog> =>
+export const readPublicSignalData = <T>(request: Record<string, unknown>, decode: (response: any) => T): Promise<T> =>
     new Promise((resolve, reject) => {
         // One public metadata request. Never send an account token or a trading command.
         const socket = new WebSocket(DERIV_PUBLIC_WS_URL);
@@ -29,7 +29,7 @@ const readPublicCatalog = (symbol?: string): Promise<Catalog> =>
             reject(new Error('Could not load the Deriv catalog. Try again shortly.'));
         };
         const timeout = setTimeout(fail, 10_000);
-        socket.onopen = () => socket.send(JSON.stringify({ ...(symbol ? { contracts_for: symbol } : { active_symbols: 'full' }), req_id: 1 }));
+        socket.onopen = () => socket.send(JSON.stringify({ ...request, req_id: 1 }));
         socket.onerror = fail;
         socket.onclose = fail;
         socket.onmessage = event => {
@@ -37,11 +37,11 @@ const readPublicCatalog = (symbol?: string): Promise<Catalog> =>
                 const response = JSON.parse(event.data);
                 if (response.req_id !== 1) return;
                 if (response.error || response.errors?.length) return fail();
-                const catalog = symbol ? readSignalContractFamilies(response) : readSignalMarkets(response);
+                const data = decode(response);
                 clearTimeout(timeout);
                 socket.onclose = null;
                 socket.close();
-                resolve(catalog);
+                resolve(data);
             } catch {
                 fail();
             }
@@ -59,7 +59,8 @@ export const loadSignalCatalog = (symbol?: string): Promise<Catalog> => {
         const response = await premiumAdminAction<Catalog>('signal_market_catalog', symbol ? { symbol } : undefined);
         if (response.ok && response.data) return response.data;
         if (!response.data?.public_catalog_fallback) throw new Error(response.error || 'Could not load the Deriv catalog.');
-        const data = await readPublicCatalog(symbol);
+        const data = await readPublicSignalData<Catalog>(symbol ? { contracts_for: symbol } : { active_symbols: 'full' },
+            symbol ? readSignalContractFamilies : readSignalMarkets);
         recentCatalogs.set(key, { data, expiresAt: Date.now() + CACHE_MS });
         return data;
     })().finally(() => pendingCatalogs.delete(key));

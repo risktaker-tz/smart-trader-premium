@@ -43,6 +43,7 @@ import { advanceManagedStake, evaluateRisk, nextManagedStake, nextRecoveryStake 
 import { makeId, RangeStore } from './store';
 
 export interface EngineDeps {
+    signalCanBuy?: (sessionId: string, sourceId: string) => Promise<boolean>;
     skipBrokerPreparation?: boolean;
     store: RangeStore;
     broker: Broker;
@@ -74,6 +75,7 @@ export interface StartCommand {
         contract_type: string;
         direction: RangeLayer['config']['direction'];
         barrier?: string | null;
+        barrier2?: string | null;
         barrier_offset?: number | null;
         /** Per-layer settings snapshot (§3) — the layer becomes its own policy owner. */
         settings?: Partial<import('./types').LayerSettings>;
@@ -410,6 +412,7 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
                 contract_type: layerCmd.contract_type,
                 direction: layerCmd.direction,
                 barrier: layerCmd.barrier ?? null,
+                ...(layerCmd.barrier2 == null ? {} : { barrier2: layerCmd.barrier2 }),
                 barrier_offset: layerCmd.barrier_offset ?? null,
                 account_kind: cmd.account_kind,
                 deriv_connection_id: cmd.deriv_connection_id,
@@ -632,6 +635,9 @@ const attemptPurchase = async (
     if (session.strategy.signal_candle_entries && (opts.isBridge || opts.previousContract ||
         boundaryMs % (layer.boundary_seconds * 1000) !== 0)) return {};
     const measured: Record<string, number> = { planned_boundary_ms: boundaryMs };
+    const signalSource = session.strategy.signal_source_id;
+    if (signalSource && !(await deps.signalCanBuy?.(session.id, signalSource))) return measured;
+
 
     // STOP wins over everything.
     const fresh = await deps.store.loadSession(session.id);
@@ -812,6 +818,13 @@ const attemptPurchase = async (
         !currentEntitlement.deriv_token_valid || currentEntitlement.permission_epoch !== entitlement.permission_epoch) {
         intent.status = 'aborted';
         intent.error = 'Session or purchase authorization changed after proposal';
+        await deps.store.saveIntent(intent);
+        return measured;
+    }
+
+    if (signalSource && !(await deps.signalCanBuy?.(session.id, signalSource))) {
+        intent.status = 'aborted';
+        intent.error = 'The source signal is no longer eligible.';
         await deps.store.saveIntent(intent);
         return measured;
     }
@@ -2061,6 +2074,7 @@ export const addLayer = async (
             contract_type: layerCmd.contract_type,
             direction: layerCmd.direction,
             barrier: layerCmd.barrier ?? null,
+            ...(layerCmd.barrier2 == null ? {} : { barrier2: layerCmd.barrier2 }),
             barrier_offset: layerCmd.barrier_offset ?? null,
             account_kind: session.account_kind,
             deriv_connection_id: session.deriv_connection_id,

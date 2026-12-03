@@ -12,6 +12,9 @@
  * construction. No gains or exact-fill promises anywhere in this UI.
  */
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import type { TSignal } from '../signals/types';
+import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { ChevronDown, Clock3, Layers3, ListChecks, Play, Settings2, Square, SlidersHorizontal, TimerReset, Download, Trash2, Pencil } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { useStore } from '@/hooks/useStore';
@@ -24,7 +27,7 @@ import './range-trader.scss';
 import RangeActivityDrawer from './range-activity-drawer';
 import RangeResaleQuote from './range-resale-quote';
 import { GRID_PRESETS_SECONDS, RANGE_ACTIVATION_OPTIONS, RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, TERMINAL_SESSION_STATUSES, UNIT_MS, type RangeActivationTrigger, type DurationUnit, type MoneyManagementSystem, type RangeSessionStatus } from '@/lib/range-trader/types';
-import { gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
+import { boundaryAfterMs, gridLabel, nextBoundaryMs, toUtcIso } from '@/lib/range-trader/clock';
 import { planBridge, supportsDuration, type BrokerDurationCaps } from '@/lib/range-trader/force-sync';
 import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
 
@@ -97,7 +100,8 @@ const MONEY_MANAGEMENT = [
 
 const DEADLINE_SECONDS = { minutes: 60, hours: 3600, days: 86400 } as const;
 
-const CONTRACT_GROUPS = [
+type RangeContractGroup = { id: string; label: string; barrier?: 'price' | 'digit'; dualBarrier?: boolean; sides: ReadonlyArray<{ code: string; direction: string; label: string }> };
+const CONTRACT_GROUPS: ReadonlyArray<RangeContractGroup> = [
     { id: 'rise_fall', label: 'Rise/Fall', sides: [
         { code: 'CALL', direction: 'call', label: 'Rise' },
         { code: 'PUT', direction: 'put', label: 'Fall' },
@@ -122,7 +126,16 @@ const CONTRACT_GROUPS = [
         { code: 'DIGITMATCH', direction: 'match', label: 'Match' },
         { code: 'DIGITDIFF', direction: 'differs', label: 'Differs' },
     ] },
-] as const;
+    ...SIGNAL_CONTRACTS.filter(contract => !['rise_fall', 'higher_lower'].includes(contract.value)).map(contract => ({
+        id: contract.value,
+        label: contract.label,
+        barrier: contract.barrier ? 'price' as const : undefined,
+        dualBarrier: contract.barrier2,
+        sides: (['call', 'put'] as const).map(direction => ({
+            code: contract.codes[direction], direction, label: contract.labels[direction],
+        })),
+    })),
+];
 
 /* ------------------------------------------------------------------ */
 /* Card shell                                                          */
@@ -196,6 +209,12 @@ const RANGE_RECONNECT_ACCOUNT = 'premium_range_reconnect_account';
 
 const RangeTraderPage = () => {
     const { client, run_panel } = useStore();
+    const location = useLocation();
+    const navigate = useNavigate();
+    const signalId = new URLSearchParams(location.search).get('signal');
+    const [signalDraft, setSignalDraft] = useState<TSignal | null>(null);
+    const [signalLoadError, setSignalLoadError] = useState('');
+    const [automaticSignalGrid, setAutomaticSignalGrid] = useState(true);
     const selectedLoginId = client.loginid;
     const isPractice = Boolean(client.is_virtual);
     /* connections + catalog */
@@ -221,6 +240,7 @@ const RangeTraderPage = () => {
     const [contractGroup, setContractGroup] = useState('rise_fall');
     const [contractCode, setContractCode] = useState('CALL');
     const [barrier, setBarrier] = useState('');
+    const [barrier2, setBarrier2] = useState('');
     const currentCatalog = catalog?.symbol === symbol ? catalog : null;
     const contractOptions = CONTRACT_GROUPS.map(group => ({
         ...group,
@@ -229,16 +249,19 @@ const RangeTraderPage = () => {
         )),
     })).filter(group => group.sides.length > 0);
     const selectedGroup = contractOptions.find(group => group.id === contractGroup);
-    const selectedSide = selectedGroup?.sides.find(side => side.code === contractCode) ?? selectedGroup?.sides[0];
+    const selectedSide = selectedGroup?.sides.find(side => side.code === contractCode) ??
+        (!signalId || !contractCode ? selectedGroup?.sides[0] : undefined);
     const barrierType = selectedGroup && 'barrier' in selectedGroup ? selectedGroup.barrier : null;
-    const barrierValid = !barrierType || (barrierType === 'digit' ? /^\d$/ : /^[+-]?\d+(?:\.\d+)?$/).test(barrier.trim());
+    const barrierValid = (!barrierType || (barrierType === 'digit' ? /^\d$/ : /^[+-]?\d+(?:\.\d+)?$/).test(barrier.trim())) &&
+        (!selectedGroup?.dualBarrier || (/^[+-]?\d+(?:\.\d+)?$/.test(barrier2.trim()) && Number(barrier) > Number(barrier2)));
 
     /* card 2 — grid + duration */
     const [selectedGridSeconds, setGridSeconds] = useState(RANGE_DEFAULT_SECONDS);
     const minimumSeconds = RANGE_MIN_SECONDS;
-    const gridSeconds = Math.max(selectedGridSeconds, minimumSeconds);
     const [durationValue, setDurationValue] = useState(RANGE_DEFAULT_SECONDS / 60);
     const [durationUnit, setDurationUnit] = useState<DurationUnit>('m');
+    const contractSeconds = durationValue * UNIT_MS[durationUnit] / 1000;
+    const gridSeconds = Math.max(signalId && automaticSignalGrid ? contractSeconds : selectedGridSeconds, minimumSeconds);
     const [nowMs, setNowMs] = useState(Date.now());
 
     /* card 5 — settings */
@@ -306,6 +329,48 @@ const RangeTraderPage = () => {
         (editorManagement !== 'add' || (Number.isFinite(editorParameter) && editorParameter > 0)) &&
         (editorManagement !== 'percentage' || (editorParameter > 0 && editorParameter <= 100)) &&
         (!editorAdjusts || Number(editorThreshold) > 0);
+    useEffect(() => {
+        setSignalDraft(null);
+        setSignalLoadError('');
+        if (!signalId) return;
+        let active = true;
+        void premiumRequest<{ signal: TSignal }>('/signals', { query: { id: signalId } }).then(response => {
+            if (!active) return;
+            const next = response.data?.signal;
+            const contract = next && SIGNAL_CONTRACTS.find(item => item.value === next.contract_category);
+            if (!response.ok || !next || !contract || !['live', 'scheduled'].includes(next.status)) {
+                setSignalLoadError(response.error || localize('This signal is unavailable for setup.'));
+                return;
+            }
+            setSymbol(next.symbol);
+            setContractGroup(contract.value);
+            setContractCode(contract.codes[next.direction as 'call' | 'put']);
+            setBarrier(next.barrier || '');
+            setBarrier2(next.barrier2 || '');
+            setDurationValue(next.duration.value);
+            setDurationUnit(next.duration.unit as DurationUnit);
+            setGridSeconds(next.schedule.candle_seconds ?? next.duration.value * UNIT_MS[next.duration.unit as DurationUnit] / 1000);
+            setAutomaticSignalGrid(true);
+            setBaseStake('');
+            setMaxStake('');
+            setMaxExposure('');
+            setDeadlineAmount('');
+            setManagement(next.risk_guidance.progression_type);
+            setMaxTrades(String(next.risk_guidance.suggested_max_attempts ?? 1));
+            setRecoveryRounds(String(next.risk_guidance.max_recovery_attempts));
+            setSignalDraft(next);
+        });
+        return () => { active = false; };
+    }, [signalId]);
+
+    const signalActivation = signalDraft ? Date.parse(signalDraft.schedule.entry_window_start) : 0;
+    const signalExpiry = signalDraft ? Date.parse(signalDraft.schedule.expires_at) : Infinity;
+    const validSignalGrid = Number.isSafeInteger(gridSeconds) && gridSeconds <= 365 * 86400;
+    const signalStartBlocked = Boolean(signalId && (!signalDraft || signalDraft.id !== signalId ||
+        nowMs < signalActivation || nowMs >= signalExpiry || !validSignalGrid ||
+        boundaryAfterMs(nowMs, gridSeconds) >= signalExpiry || !(Number(baseStake) >= 0.35) ||
+        !(Number(maxStake) >= Number(baseStake)) || !(Number(maxExposure) >= Number(baseStake))));
+
     const [reconnectRequired, setReconnectRequired] = useState(false);
     useEffect(() => setReconnectRequired(false), [selectedLoginId]);
 
@@ -484,12 +549,12 @@ const RangeTraderPage = () => {
             const options = [...marketsBySymbol.values()].sort((left, right) => left.name.localeCompare(right.name, undefined, { numeric: true }));
             setMarkets(options);
             setMarketsUnavailable(options.length === 0);
-            if (options.length) {
+            if (options.length && !signalId) {
                 setSymbol(previous => marketsBySymbol.has(previous) ? previous : (options.find(option => !option.closed) ?? options[0]).symbol);
             }
         })();
         return () => { current = false; };
-    }, [selectedLoginId, marketRetry]);
+    }, [selectedLoginId, marketRetry, signalId]);
 
     useEffect(() => {
         if (!symbol || !markets.length) return;
@@ -508,7 +573,9 @@ const RangeTraderPage = () => {
     }, [symbol, markets.length, selectedLoginId, marketRetry]);
 
     /* -------- derived scheduling preview (shared core, client side) -------- */
-    const boundary = useMemo(() => nextBoundaryMs(nowMs, gridSeconds), [nowMs, gridSeconds]);
+    const boundary = useMemo(() => signalId && validSignalGrid
+        ? nextBoundaryMs(Math.max(nowMs + 1, signalActivation), gridSeconds)
+        : nextBoundaryMs(nowMs, validSignalGrid ? gridSeconds : minimumSeconds), [nowMs, gridSeconds, signalActivation, signalId, validSignalGrid, minimumSeconds]);
     const msToBoundary = boundary - nowMs;
     const chosenFamily = currentCatalog?.families.find(family => family.contract_type === selectedSide?.code) ?? null;
     const caps = useMemo(() => {
@@ -527,6 +594,7 @@ const RangeTraderPage = () => {
         contract_type: selectedSide.code,
         direction: selectedSide.direction,
         barrier: barrierType ? barrier.trim() : null,
+        ...(selectedGroup?.dualBarrier ? { barrier2: barrier2.trim() } : {}),
         // §3: the layer snapshots THIS form — its own term, stake and money
         // management govern its purchases instead of inheriting the
         // session's. An explicitly chosen five minutes stays five minutes.
@@ -565,7 +633,7 @@ const RangeTraderPage = () => {
     };
 
     const startSession = async () => {
-        if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || !(await guard())) return;
+        if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || signalStartBlocked || !(await guard())) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
         setMessage(null);
@@ -581,6 +649,7 @@ const RangeTraderPage = () => {
                 method: 'POST',
                 body: {
                     op: 'start',
+                    ...(signalDraft ? { signal_id: signalDraft.id, signal_version: signalDraft.version } : {}),
                     name: `Range ${gridLabel(gridSeconds)} ${symbol}`,
                     deriv_connection_id: id,
                     deadline_after_seconds: deadlineSeconds,
@@ -924,6 +993,18 @@ const RangeTraderPage = () => {
                 <div className={`range-message range-message--${message.tone}`} role='status'>{message.text}</div>
             ) : null}
 
+            {signalId && <div className='range-message' role='status'>
+                {signalLoadError || (signalDraft ? `${signalDraft.title} · ${localize('Signal expires')} ${localTime(signalDraft.schedule.expires_at)}` : localize('Loading signal settings…'))}
+                {signalDraft && nowMs < signalActivation && <p>{localize('Starts are available from')} {localTime(signalDraft.schedule.entry_window_start)}</p>}
+                {signalDraft && nowMs >= signalExpiry && <p>{localize('This signal has expired.')}</p>}
+                <button type='button' className='range-btn range-btn--ghost' onClick={() => {
+                    const params = new URLSearchParams(location.search);
+                    params.delete('signal');
+                    navigate({ hash: location.hash, search: params.toString() }, { replace: true });
+                    setGridSeconds(RANGE_DEFAULT_SECONDS);
+                }}>{localize('Clear signal')}</button>
+            </div>}
+
             {/* ── 1. Market & Contract Configuration ─────────────────────── */}
             <RangeCard
                 title={localize('Market & Contract Configuration')}
@@ -932,7 +1013,7 @@ const RangeTraderPage = () => {
             >
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Market')}>
-                        <select value={symbol} onChange={(e) => setSymbol(e.target.value)} disabled={!markets.length}>
+                        <select value={symbol} onChange={(e) => { setSymbol(e.target.value); setBarrier(''); setBarrier2(''); }} disabled={!markets.length}>
                             {!markets.length ? <option value={symbol}>{marketsUnavailable ? localize('Markets unavailable') : localize('Loading markets…')}</option> : null}
                             {marketGroups.map(([category, options]) => (
                                 <optgroup key={category} label={category}>
@@ -950,13 +1031,14 @@ const RangeTraderPage = () => {
                             setContractGroup(e.target.value);
                             setContractCode('');
                             setBarrier('');
+                            setBarrier2('');
                         }}>
                             <option value='' disabled>{currentCatalog ? localize('Select contract type') : localize('Loading contract types…')}</option>
                             {contractOptions.map(group => <option key={group.id} value={group.id}>{localize(group.label)}</option>)}
                         </select>
                     </Field>
                     <Field label={localize('Trade Direction')}>
-                        <select value={selectedSide?.code ?? ''} disabled={!selectedGroup} onChange={(e) => setContractCode(e.target.value)}>
+                        <select value={selectedSide?.code ?? ''} disabled={!selectedGroup} onChange={(e) => { setContractCode(e.target.value); setBarrier(''); setBarrier2(''); }}>
                             {!selectedSide ? <option value=''>{localize('Select a contract type')}</option> : null}
                             {selectedGroup?.sides.map(side => <option key={side.code} value={side.code}>{localize(side.label)}</option>)}
                         </select>
@@ -967,6 +1049,11 @@ const RangeTraderPage = () => {
                         <input type='text' inputMode={barrierType === 'digit' ? 'numeric' : 'decimal'} value={barrier} onChange={(e) => setBarrier(e.target.value)} aria-invalid={!barrierValid} />
                     </Field>
                 ) : null}
+                {selectedGroup?.dualBarrier && (
+                    <Field label={localize('Lower price barrier')}>
+                        <input type='text' inputMode='decimal' value={barrier2} onChange={e => setBarrier2(e.target.value)} aria-invalid={!barrierValid} />
+                    </Field>
+                )}
                 {currentCatalog?.error && <div className='range-message range-message--error' role='status'>{currentCatalog.error}</div>}
                 {(marketsUnavailable || currentCatalog?.error) && (
                     <button className='range-btn range-btn--ghost' onClick={() => setMarketRetry(count => count + 1)}>
@@ -986,7 +1073,8 @@ const RangeTraderPage = () => {
             >
                 <div className='range-grid range-grid--3'>
                     <Field label={localize('Entry grid')}>
-                        <select value={gridSeconds} onChange={(e) => setGridSeconds(Number(e.target.value))}>
+                        <select value={gridSeconds} onChange={(e) => { setAutomaticSignalGrid(false); setGridSeconds(Number(e.target.value)); }}>
+                            {signalId && validSignalGrid && !PRESETS.some(p => p.value === gridSeconds) && <option value={gridSeconds}>{gridLabel(gridSeconds)}</option>}
                             {PRESETS.filter(p => p.value >= minimumSeconds).map((p) => (
                                 <option key={p.value} value={p.value}>{p.label}</option>
                             ))}
@@ -1282,7 +1370,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning)}
+                        disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning) || signalStartBlocked}
                         onClick={startSession}
                     >
                         <Play size={15} /> {localize('Start')}

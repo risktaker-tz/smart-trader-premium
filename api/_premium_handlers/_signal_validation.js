@@ -207,7 +207,9 @@ const effectiveStatus = (row, nowMs = Date.now()) => {
     if (row.deleted_at) return 'soft_deleted';
     if (['draft', 'revoked', 'archived', 'expired_pending_settlement'].includes(row.status)) return row.status;
     if (row.signal_expires_at && new Date(row.signal_expires_at).getTime() <= nowMs) return 'expired_pending_settlement';
-    if (row.status === 'scheduled' && row.publish_at && new Date(row.publish_at).getTime() <= nowMs) return 'live';
+    if (['scheduled', 'live'].includes(row.status) && row.publish_at) {
+        return Date.parse(row.publish_at) > nowMs ? 'scheduled' : 'live';
+    }
     return row.status;
 };
 
@@ -248,7 +250,11 @@ const signalAccessDeadline = signal => {
         : null;
 };
 
-const publicationFields = (signal, now = Date.now()) => {
+const publicationFields = (signal, now = Date.now(), { existingActivation = false } = {}) => {
+    const scheduled = hasScheduledSignalWindow(signal);
+    if (scheduled && Date.parse(signal.publish_at) <= now && !existingActivation) {
+        return { error: 'The scheduled time has passed. Choose a future time or use the next candle opening.' };
+    }
     const publishedAt = new Date(now).toISOString();
     const participation = signal.participation_minutes;
     if (!signal.published_at && signal.category === 'short_term' && !signal.preferred_entry_at &&
@@ -266,7 +272,6 @@ const publicationFields = (signal, now = Date.now()) => {
     if (!Number.isFinite(expiry) || expiry <= now || !Number.isFinite(close) || close <= now) {
         return { error: 'Choose a future signal expiry and entry window end before publishing.' };
     }
-    const scheduled = hasScheduledSignalWindow(signal);
     return {
         fields: {
             status: scheduled && Date.parse(signal.publish_at) > now ? 'scheduled' : 'live',

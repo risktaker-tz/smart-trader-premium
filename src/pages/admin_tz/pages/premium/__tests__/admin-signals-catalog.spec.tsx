@@ -1,6 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { premiumAdminAction } from '@/utils/premium/api';
 import AdminSignalsPage from '../AdminSignalsPage';
+import { nextOpenSignalBoundary } from '@/utils/premium/signal-opening';
+
+jest.mock('@/utils/premium/signal-opening', () => ({ nextOpenSignalBoundary: jest.fn() }));
 
 jest.mock('@/utils/premium/api', () => ({
     premiumAdminAction: jest.fn(),
@@ -9,6 +12,7 @@ jest.mock('@/utils/premium/api', () => ({
 const request = jest.mocked(premiumAdminAction);
 
 beforeEach(() => {
+    jest.mocked(nextOpenSignalBoundary).mockResolvedValue(Date.now() + 30 * 60_000);
     request.mockImplementation(async (action, args) => {
         if (action === 'signal_list') return { ok: true, data: { signals: [], next_page: null } };
         if (action === 'signal_market_catalog' && !args?.symbol) {
@@ -121,4 +125,27 @@ it('loads selectable contracts and publishes the chosen terms when the Worker ca
     } finally {
         globalThis.WebSocket = originalSocket;
     }
+});
+
+it('prefills from the chosen duration and preserves a manual schedule on a duration change', async () => {
+    render(<AdminSignalsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create signal' }));
+    const market = screen.getByRole('combobox', { name: 'Market' });
+    await within(market).findByRole('option', { name: 'EUR/USD' });
+    fireEvent.change(market, { target: { value: 'frxEURUSD' } });
+    const family = screen.getByRole('combobox', { name: 'Contract type' });
+    await within(family).findByRole('option', { name: 'Rise/Fall' });
+    fireEvent.change(family, { target: { value: 'rise_fall' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Direction' }), { target: { value: 'call' } });
+    const duration = screen.getByRole('combobox', { name: 'Purchase duration' });
+    fireEvent.change(duration, { target: { value: '15m' } });
+    const schedule = screen.getByLabelText(/Scheduled time/) as HTMLInputElement;
+    await waitFor(() => expect(schedule.value).not.toBe(''));
+    expect(nextOpenSignalBoundary).toHaveBeenCalledWith('frxEURUSD', 900, expect.any(Number));
+    fireEvent.change(schedule, { target: { value: '2027-01-04T08:00' } });
+    fireEvent.change(duration, { target: { value: '30m' } });
+    await waitFor(() => expect(nextOpenSignalBoundary).toHaveBeenCalledWith('frxEURUSD', 1800, expect.any(Number)));
+    expect(schedule.value).toBe('2027-01-04T08:00');
+    fireEvent.click(await screen.findByRole('button', { name: 'Use next candle opening' }));
+    await waitFor(() => expect(schedule.value).not.toBe('2027-01-04T08:00'));
 });

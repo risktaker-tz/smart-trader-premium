@@ -316,6 +316,7 @@ const startSession = async (deps, cmd) => {
                 contract_type: layerCmd.contract_type,
                 direction: layerCmd.direction,
                 barrier: layerCmd.barrier ?? null,
+                ...(layerCmd.barrier2 == null ? {} : { barrier2: layerCmd.barrier2 }),
                 barrier_offset: layerCmd.barrier_offset ?? null,
                 account_kind: cmd.account_kind,
                 deriv_connection_id: cmd.deriv_connection_id,
@@ -512,6 +513,9 @@ const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
         boundaryMs % (layer.boundary_seconds * 1000) !== 0))
         return {};
     const measured = { planned_boundary_ms: boundaryMs };
+    const signalSource = session.strategy.signal_source_id;
+    if (signalSource && !(await deps.signalCanBuy?.(session.id, signalSource))) return measured;
+
     // STOP wins over everything.
     const fresh = await deps.store.loadSession(session.id);
     if (!fresh || fresh.status === 'stop_requested' || types_1.TERMINAL_SESSION_STATUSES.has(fresh.status)) {
@@ -690,6 +694,13 @@ const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
         await deps.store.saveIntent(intent);
         return measured;
     }
+    if (signalSource && !(await deps.signalCanBuy?.(session.id, signalSource))) {
+        intent.status = 'aborted';
+        intent.error = 'The source signal is no longer eligible.';
+        await deps.store.saveIntent(intent);
+        return measured;
+    }
+
     if (currentSession.strategy.signal_candle_entries && deps.clock.nowMs() - boundaryMs > deps.onBoundaryToleranceMs) {
         intent.status = 'aborted';
         intent.error = 'The candle entry window closed before buy submission.';
@@ -1840,6 +1851,7 @@ const addLayer = async (deps, sessionId, layerCmd, actor) => {
             contract_type: layerCmd.contract_type,
             direction: layerCmd.direction,
             barrier: layerCmd.barrier ?? null,
+            ...(layerCmd.barrier2 == null ? {} : { barrier2: layerCmd.barrier2 }),
             barrier_offset: layerCmd.barrier_offset ?? null,
             account_kind: session.account_kind,
             deriv_connection_id: session.deriv_connection_id,

@@ -6,7 +6,7 @@ import { localize as translate, useTranslations } from '@deriv-com/translations'
 import './signals.scss';
 import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
-import TakeSignalDialog from './TakeSignalDialog';
+import { useNavigate } from 'react-router-dom';
 import { signalDirectionLabel, signalMoneyManagementLabel } from '@/utils/premium/signal-display';
 import { findSignalContract } from '@/utils/premium/signal-contracts';
 
@@ -53,6 +53,7 @@ const fmtDuration = (value: number, unit: string) => {
 /** Member Live Signals — advisory feed. Following never places an order. */
 const SignalsPage = () => {
     const { localize } = useTranslations();
+    const navigate = useNavigate();
     const [tab, setTab] = useState<TTab>('live');
     const [signals, setSignals] = useState<TSignal[]>([]);
     const [loading, setLoading] = useState(true);
@@ -62,7 +63,6 @@ const SignalsPage = () => {
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<TSignalDetail | null>(null);
     const detailsPanel = useRef<HTMLElement | null>(null);
-    const [takeSignal, setTakeSignal] = useState<TSignal | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
     const [positions, setPositions] = useState<TSignalPosition[] | null>(null);
     const [positionsLoading, setPositionsLoading] = useState(false);
@@ -131,7 +131,6 @@ const SignalsPage = () => {
         setBusyId(id);
         const response = await premiumRequest<TSignalDetail>('/signals', { query: { id } });
         if (response.ok && response.data?.signal) {
-            setTakeSignal(null);
             setDetail(response.data);
         } else {
             setError(response.error || localize('Could not load signal details.'));
@@ -271,12 +270,10 @@ const SignalsPage = () => {
                                 </p>
                             )}
                             <div className='signals-card__actions'>
-                                {(signal.can_take ?? signal.status === 'live') && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && findSignalContract(signal.contract_category) &&
-                                    (signal.duration.unit === 's' ? signal.duration.value >= 300 :
-                                        signal.duration.unit === 'm' ? signal.duration.value >= 5 :
-                                            ['h', 'd'].includes(signal.duration.unit)) && (
-                                    <button className='signals-btn signals-btn--primary' type='button' onClick={() => { setDetail(null); setTakeSignal(signal); }}>
-                                        {localize('Take Signal')}
+                                {['live', 'scheduled'].includes(signal.status) && findSignalContract(signal.contract_category) && (
+                                    <button className='signals-btn signals-btn--primary' type='button'
+                                        onClick={() => navigate(`/home?signal=${encodeURIComponent(signal.id)}#range_trader`)}>
+                                        {localize('Load into Premium Range Trader')}
                                     </button>
                                 )}
                                 <button
@@ -296,13 +293,12 @@ const SignalsPage = () => {
                 })}
             </div>
 
-            {tab === 'history' && nextHistoryPage !== null && (
-                <button className='signals-btn signals-btn--ghost' disabled={loading} onClick={() => void load('history', nextHistoryPage)}>
+            {nextHistoryPage !== null && (
+                <button className='signals-btn signals-btn--ghost' disabled={loading} onClick={() => void load(tab, nextHistoryPage)}>
                     {localize('Load older signals')}
                 </button>
             )}
 
-            {takeSignal && <TakeSignalDialog signal={takeSignal} onClose={() => setTakeSignal(null)} />}
 
             {detail && (
                 <section ref={detailsPanel} className='signals-inline-panel' aria-label={localize('Signal details')}>

@@ -152,6 +152,7 @@ export interface RangeManagementProgress {
 
 export interface RangeStrategyConfig {
     signal_candle_entries?: boolean;
+    signal_source_id?: string;
     money_management?: { system: MoneyManagementSystem; parameter: number; activation?: { trigger: RangeActivationTrigger; threshold: number } };
     /** Contract duration configured by the user (whole units + unit). */
     duration_value: number;

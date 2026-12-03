@@ -8,6 +8,7 @@ import './signals-admin.scss';
 import { TAdminSignal } from './types';
 import { SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
+import { nextOpenSignalBoundary } from '@/utils/premium/signal-opening';
 import { loadSignalCatalog, type SignalMarket, type SignalContractFamily, type SignalDurationRange } from '@/utils/premium/signal-catalog';
 import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
 
@@ -85,6 +86,10 @@ const AdminSignalsPage = () => {
     const [busy, setBusy] = useState(false);
     const [showComposer, setShowComposer] = useState(false);
     const [draft, setDraft] = useState(emptyDraft);
+    const [manualSchedule, setManualSchedule] = useState(false);
+    const [opening, setOpening] = useState<{ at?: number; error?: string; symbol: string; grid: number } | null>(null);
+    const [openingCycle, setOpeningCycle] = useState(0);
+    const serverOffset = useRef(0);
     const [markets, setMarkets] = useState<SignalMarket[]>([]);
     const [marketError, setMarketError] = useState('');
     const [marketRetry, setMarketRetry] = useState(0);
@@ -148,7 +153,24 @@ const AdminSignalsPage = () => {
         return buildMarketCatalogGroups(ensureVolatilitySymbols(symbols), ['synthetic_index']);
     }, [markets]);
     const marketOptions = marketGroups.flatMap(group => group.subgroups.flatMap(subgroup => subgroup.items));
-    const scheduledAt = fromLocalInput(draft.scheduled_at);
+    const grid = draft.duration_value * UNIT_SECONDS[draft.duration_unit];
+    useEffect(() => {
+        setOpening(null);
+        if (!showComposer || !draft.symbol || !Number.isSafeInteger(grid) || grid < 300) return;
+        let active = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        void nextOpenSignalBoundary(draft.symbol, grid, Date.now() + serverOffset.current).then(at => {
+            if (!active) return;
+            const remaining = at - Date.now() - serverOffset.current;
+            if (remaining <= 0) { setOpeningCycle(value => value + 1); return; }
+            setOpening({ at, symbol: draft.symbol, grid });
+            timer = setTimeout(() => setOpeningCycle(value => value + 1), Math.min(remaining + 100, 2_147_483_647));
+        }, (error: Error) => { if (active) setOpening({ error: error.message, symbol: draft.symbol, grid }); });
+        return () => { active = false; clearTimeout(timer); };
+    }, [showComposer, draft.symbol, grid, openingCycle]);
+    const currentOpening = opening?.symbol === draft.symbol && opening.grid === grid ? opening : null;
+    const scheduledAt = manualSchedule ? fromLocalInput(draft.scheduled_at) : currentOpening?.at ? new Date(currentOpening.at).toISOString() : '';
+    const scheduledInput = manualSchedule ? draft.scheduled_at : toLocalInput(scheduledAt);
     const expiresAt = fromLocalInput(draft.signal_expires_at);
     const scheduleValid = Boolean(scheduledAt && expiresAt && expiresAt > scheduledAt);
     const titleLength = draft.title.trim().length;
@@ -160,10 +182,12 @@ const AdminSignalsPage = () => {
         loadingSignals.current = true;
         setLoading(true);
         setError('');
-        const response = await premiumAdminAction<{ signals: TAdminSignal[]; next_page: number | null }>('signal_list', { page });
+        const response = await premiumAdminAction<{ signals: TAdminSignal[]; next_page: number | null; server_time?: string }>('signal_list', { page });
         if (!response.ok) {
             setError(response.error || translate('Failed to load signals.'));
         } else {
+            const serverTime = Date.parse(response.data?.server_time ?? '');
+            if (Number.isFinite(serverTime)) serverOffset.current = serverTime - Date.now();
             const incoming = response.data?.signals || [];
             setSignals(current => page === 1
                 ? incoming
@@ -189,7 +213,7 @@ const AdminSignalsPage = () => {
             setNotice(response.data?.signal?.effective_status === 'scheduled' && (action === 'signal_publish' || args.publish_now === true)
                 ? localize('Signal published to Upcoming.') : successMessage);
             if (action !== 'signal_preview') {
-                setDraft(emptyDraft);
+                setDraft(emptyDraft); setManualSchedule(false);
                 setShowComposer(false);
             }
             await load();
@@ -199,6 +223,7 @@ const AdminSignalsPage = () => {
     };
 
     const editSignal = (signal: TAdminSignal) => {
+        setManualSchedule(true);
         setDraft({
             id: signal.id,
             version: signal.version,
@@ -286,7 +311,7 @@ const AdminSignalsPage = () => {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                    <button className='premium-btn premium-btn--primary' onClick={() => { setDraft(emptyDraft); setShowComposer(!showComposer); }}>
+                    <button className='premium-btn premium-btn--primary' onClick={() => { setDraft(emptyDraft); setManualSchedule(false); setShowComposer(!showComposer); }}>
                         <Plus size={14} /> {localize('Create signal')}
                     </button>
                     <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => act('signal_reconcile', {}, localize('Reconcile complete — expired signals materialized by server clock.'))}>
@@ -426,15 +451,20 @@ const AdminSignalsPage = () => {
                         </label>
                         <label className='premium-field'>
                             <span>{localize('Scheduled time')}</span>
-                            <input type='datetime-local' value={draft.scheduled_at} onChange={event => setDraft({ ...draft, scheduled_at: event.target.value })} />
-                            <small className='premium-page__hint'>{localize('The signal is Upcoming until this time, then Live.')}</small>
+                            <input type='datetime-local' value={scheduledInput} onChange={event => { setManualSchedule(true); setDraft({ ...draft, scheduled_at: event.target.value }); }} />
+                            <small className='premium-page__hint'>{Intl.DateTimeFormat().resolvedOptions().timeZone}</small>
                         </label>
+                        <div>
+                            {currentOpening?.at && <span>{localize('Next candle opening')} · {new Date(currentOpening.at).toLocaleString()}</span>}
+                            {currentOpening?.error && <small role='status'>{currentOpening.error}</small>}
+                            <button type='button' className='premium-btn premium-btn--ghost' disabled={!currentOpening?.at} onClick={() => setManualSchedule(false)}>{localize('Use next candle opening')}</button>
+                        </div>
                         <label className='premium-field'>
                             <span>{localize('Signal expiry')}</span>
-                            <input type='datetime-local' value={draft.signal_expires_at} min={draft.scheduled_at || undefined} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
+                            <input type='datetime-local' value={draft.signal_expires_at} min={scheduledInput || undefined} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
                             <small className='premium-page__hint'>{localize('Members can access the signal until this time.')}</small>
                         </label>
-                        {draft.scheduled_at && draft.signal_expires_at && !scheduleValid && (
+                        {scheduledInput && draft.signal_expires_at && !scheduleValid && (
                             <p role='alert'>{localize('Signal expiry must be after the scheduled time.')}</p>
                         )}
                         <label className='premium-field'>
@@ -475,7 +505,7 @@ const AdminSignalsPage = () => {
                         <button className='premium-btn premium-btn--ghost' disabled={busy || !canSave} onClick={preview}>
                             {localize('Validate / preview')}
                         </button>
-                        <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setShowComposer(false); }}>
+                        <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setManualSchedule(false); setShowComposer(false); }}>
                             {localize('Cancel')}
                         </button>
                     </div>
