@@ -17,8 +17,9 @@ const {
     sendJson,
     serviceClient,
 } = require('./_prem');
-const { effectiveStatus, signalAccessDeadline, signalFeedStatus } = require('./_signal_validation');
+const { effectiveStatus, hasScheduledSignalWindow, signalAccessDeadline, signalFeedStatus } = require('./_signal_validation');
 const { buildSignalTakePlan } = require('./_signal_take_plan');
+const { nextBoundaryMs } = require('../_range_core/clock');
 const { findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
 const MEMBER_COLUMNS =
@@ -44,41 +45,50 @@ const requireActiveMember = async (supabase, user) => {
     return active ? profile : null;
 };
 
-const toMemberDto = (row, followState, now = Date.now(), accessDeadline = signalAccessDeadline(row)) => ({
-    id: row.id,
-    title: row.title,
-    rationale: row.market_rationale || null,
-    category: row.category,
-    symbol: row.symbol,
-    symbol_label: row.symbol_label,
-    contract_category: row.contract_category,
-    direction: row.direction,
-    barrier: findSignalContract(row.contract_category)?.barrier || ['over_under', 'matches_differs'].includes(row.contract_category) ? row.barrier : null,
-    barrier2: findSignalContract(row.contract_category)?.barrier2 ? row.barrier2 : null,
-    duration: { value: row.duration_value, unit: row.duration_unit },
-    schedule: {
-        published_at: row.published_at,
-        access_until: accessDeadline === null ? null : new Date(accessDeadline).toISOString(),
-        candle_seconds: row.candle_seconds,
-        entry_window_start: row.entry_window_start,
-        entry_window_end: row.entry_window_end,
-        preferred_entry_at: row.preferred_entry_at,
-        expires_at: row.signal_expires_at,
-    },
-    risk_guidance: {
-        suggested_max_attempts: row.suggested_max_attempts,
-        max_recovery_attempts: row.max_recovery_attempts,
-        progression_type: row.progression_type,
-        stop_on_first_win: row.stop_on_first_win,
-        note: 'Guidance only — recommendations never execute orders or guarantee recovery.',
-    },
-    status: signalFeedStatus(row, now),
-    can_take: effectiveStatus(row, now) === 'live' && (accessDeadline === null || accessDeadline > now),
-    revision: row.current_revision,
-    version: row.version,
-    updated_at: row.updated_at,
-    following: Boolean(followState),
-});
+const toMemberDto = (row, followState, now = Date.now()) => {
+    const accessDeadline = signalAccessDeadline(row);
+    const state = signalFeedStatus(row, now);
+    const scheduled = hasScheduledSignalWindow(row);
+    const nextEntry = scheduled && ['scheduled', 'live'].includes(state)
+        ? nextBoundaryMs(Math.max(now + 1, Date.parse(row.entry_window_start)), row.candle_seconds) : null;
+    const availableEntry = nextEntry !== null && nextEntry < Date.parse(row.signal_expires_at);
+    return {
+        id: row.id,
+        title: row.title,
+        rationale: row.market_rationale || null,
+        category: row.category,
+        symbol: row.symbol,
+        symbol_label: row.symbol_label,
+        contract_category: row.contract_category,
+        direction: row.direction,
+        barrier: findSignalContract(row.contract_category)?.barrier || ['over_under', 'matches_differs'].includes(row.contract_category) ? row.barrier : null,
+        barrier2: findSignalContract(row.contract_category)?.barrier2 ? row.barrier2 : null,
+        duration: { value: row.duration_value, unit: row.duration_unit },
+        schedule: {
+            published_at: row.published_at,
+            access_until: accessDeadline === null ? null : new Date(accessDeadline).toISOString(),
+            candle_seconds: row.candle_seconds,
+            entry_window_start: row.entry_window_start,
+            entry_window_end: row.entry_window_end,
+            preferred_entry_at: nextEntry === null ? row.preferred_entry_at : availableEntry ? new Date(nextEntry).toISOString() : null,
+            expires_at: row.signal_expires_at,
+        },
+        risk_guidance: {
+            suggested_max_attempts: row.suggested_max_attempts,
+            max_recovery_attempts: row.max_recovery_attempts,
+            progression_type: row.progression_type,
+            stop_on_first_win: row.stop_on_first_win,
+            note: 'Guidance only — recommendations never execute orders or guarantee recovery.',
+        },
+        status: state,
+        can_take: effectiveStatus(row, now) === 'live' && (accessDeadline === null || accessDeadline > now) &&
+            (!scheduled || availableEntry),
+        revision: row.current_revision,
+        version: row.version,
+        updated_at: row.updated_at,
+        following: Boolean(followState),
+    };
+};
 
 const memberSignalsAwaitingSettlement = async (supabase, userId, signalIds) => {
     if (signalIds.length === 0) return new Set();
@@ -212,16 +222,20 @@ module.exports = async (req, res) => {
                 });
             }
 
-            const { data: all, error: allError } = await supabase
-                .from('signals')
-                .select(MEMBER_COLUMNS)
-                .order('publish_at', { ascending: false })
+            const now = Date.now();
+            const serverTime = new Date(now).toISOString();
+            let query = supabase.from('signals').select(MEMBER_COLUMNS).is('deleted_at', null).neq('status', 'draft');
+            if (tab !== 'mine') {
+                query = query.in('status', ['live', 'scheduled', 'paused']).gt('signal_expires_at', serverTime);
+            }
+            const { data: all, error: allError } = await query
+                .order('published_at', { ascending: false, nullsFirst: false })
+                .order('created_at', { ascending: false })
+                .order('id', { ascending: false })
                 .limit(200);
             if (allError) throw allError;
 
-            const withStatus = (all || [])
-                .filter(row => !row.deleted_at)
-                .map(row => ({ row, status: signalFeedStatus(row) }));
+            const withStatus = (all || []).map(row => ({ row, status: signalFeedStatus(row, now) }));
 
             let selected;
             switch (tab) {
@@ -239,9 +253,23 @@ module.exports = async (req, res) => {
                     selected = withStatus.filter(x => x.status === 'live');
                     break;
             }
+            const transition = Math.min(Infinity, ...withStatus.flatMap(({ row, status }) => {
+                if (!['scheduled', 'live', 'paused'].includes(status)) return [];
+                const times = [row.signal_expires_at];
+                if (status === 'scheduled') {
+                    times.push(row.publish_at, row.entry_window_start);
+                    if (!hasScheduledSignalWindow(row)) times.push(row.preferred_entry_at);
+                }
+                const next = times.map(Date.parse);
+                if (status === 'live' && hasScheduledSignalWindow(row)) {
+                    next.push(nextBoundaryMs(now + 1, row.candle_seconds));
+                }
+                return next.filter(timestamp => timestamp > now && timestamp <= Date.parse(row.signal_expires_at));
+            }));
             return sendJson(res, 200, {
-                signals: selected.map(x => toMemberDto(x.row, followedIds.has(x.row.id))),
-                server_time: new Date().toISOString(),
+                signals: selected.map(x => toMemberDto(x.row, followedIds.has(x.row.id), now)),
+                server_time: serverTime,
+                next_transition_at: Number.isFinite(transition) ? new Date(transition).toISOString() : null,
             });
         }
 

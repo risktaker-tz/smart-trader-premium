@@ -45,17 +45,13 @@ it('loads once when opened and offers real contract directions and durations in 
     expect(within(suggestion).getAllByRole('option')).toHaveLength(6);
 });
 
-it('offers a short-term window without a manual expiry and exposes the candle timeframe for Long-Term', async () => {
+it('shows a scheduled time and expiry without a separate access limit', async () => {
     render(<AdminSignalsPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Create signal' }));
-    const mode = screen.getByRole('combobox', { name: 'Participation mode' });
-    const access = screen.getByRole('combobox', { name: /Access window/ });
-    expect(within(access).getByRole('option', { name: '10 min' })).toBeInTheDocument();
-    expect(within(access).getByRole('option', { name: '45 min' })).toBeInTheDocument();
-    expect(screen.queryByLabelText('Signal expiration time')).not.toBeInTheDocument();
-    fireEvent.change(mode, { target: { value: 'long_term' } });
-    expect(screen.getByRole('combobox', { name: 'Candle timeframe' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Signal expiration time')).toBeInTheDocument();
+    expect(screen.getByLabelText(/Scheduled time/)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Signal expiry/)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Access window/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Candle timeframe/)).not.toBeInTheDocument();
     await within(screen.getByRole('combobox', { name: 'Market' })).findByRole('option', { name: 'EUR/USD' });
 });
 
@@ -111,13 +107,17 @@ it('loads selectable contracts and publishes the chosen terms when the Worker ca
         expect(within(direction).getByRole('option', { name: 'Fall' })).toBeInTheDocument();
         fireEvent.change(direction, { target: { value: 'call' } });
         fireEvent.change(screen.getByRole('combobox', { name: 'Purchase duration' }), { target: { value: '5m' } });
+        fireEvent.change(screen.getByLabelText(/Scheduled time/), { target: { value: '2026-12-04T12:00' } });
+        fireEvent.change(screen.getByLabelText(/Signal expiry/), { target: { value: '2026-12-05T12:00' } });
         fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
         await screen.findByText('Signal published.');
         expect(read).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledWith({ contracts_for: '1HZ100V', req_id: 1 });
         expect(request).toHaveBeenCalledWith('signal_create', expect.objectContaining({
             publish_now: true, symbol: '1HZ100V', contract_category: 'rise_fall', direction: 'call',
-            duration_value: 5, duration_unit: 'm', category: 'short_term', participation_minutes: 10,
+            duration_value: 5, duration_unit: 'm',
+            scheduled_at: new Date('2026-12-04T12:00').toISOString(),
+            signal_expires_at: new Date('2026-12-05T12:00').toISOString(),
         }));
     } finally {
         globalThis.WebSocket = originalSocket;

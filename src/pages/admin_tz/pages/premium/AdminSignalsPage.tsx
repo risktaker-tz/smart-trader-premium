@@ -6,7 +6,7 @@ import { premiumAdminAction } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
 import './signals-admin.scss';
 import { TAdminSignal } from './types';
-import { CANDLE_MINUTES, PARTICIPATION_UNITS, SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
+import { SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { loadSignalCatalog, type SignalMarket, type SignalContractFamily, type SignalDurationRange } from '@/utils/premium/signal-catalog';
 import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
@@ -14,11 +14,6 @@ import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol }
 const DIRECTIONS = ['call', 'put'] as const;
 type Direction = typeof DIRECTIONS[number];
 
-const participationFields = (minutes: number | null, category: string) => {
-    if (minutes == null) return { participation_value: category === 'long_term' ? '' : '10', participation_unit: 'm' as ParticipationUnit };
-    const unit: ParticipationUnit = minutes % 1440 === 0 ? 'd' : minutes % 60 === 0 ? 'h' : 'm';
-    return { participation_value: String(minutes / PARTICIPATION_UNITS[unit]), participation_unit: unit };
-};
 const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 
 const DURATION_PRESETS = [
@@ -46,13 +41,8 @@ const emptyDraft = {
     barrier2: '',
     duration_value: 0,
     duration_unit: '',
-    entry_window_start: '',
-    entry_window_end: '',
-    preferred_entry_at: '',
+    scheduled_at: '',
     signal_expires_at: '',
-    category: 'short_term',
-    ...participationFields(10, 'short_term'),
-    candle_seconds: 300,
     suggested_max_attempts: '',
     max_recovery_attempts: 0,
     progression_type: 'none',
@@ -78,7 +68,10 @@ const toLocalInput = (iso: string) => {
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
 
-const fromLocalInput = (value: string) => (value ? new Date(value).toISOString() : '');
+const fromLocalInput = (value: string) => {
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) ? date.toISOString() : '';
+};
 
 const KPI_KEYS = ['draft', 'scheduled', 'live', 'paused', 'revoked', 'expired_pending_settlement', 'archived'] as const;
 
@@ -144,13 +137,6 @@ const AdminSignalsPage = () => {
         { value: draft.duration_value, unit: draft.duration_unit, label: `${draft.duration_value} ${draft.duration_unit}` },
     ].filter(item => validDuration(item.value, item.unit)).map(item => [durationKey(item), item])).values()]
         .sort((a, b) => a.value * UNIT_SECONDS[a.unit] - b.value * UNIT_SECONDS[b.unit]);
-    const participationMinutes = draft.participation_value.trim() === ''
-        ? null : Number(draft.participation_value) * PARTICIPATION_UNITS[draft.participation_unit];
-    const category = draft.category;
-    const isShortTerm = category === 'short_term';
-    const participationValid = isShortTerm
-        ? participationMinutes !== null && Number.isSafeInteger(participationMinutes) && participationMinutes >= 10 && participationMinutes <= 45
-        : participationMinutes === null || (Number.isSafeInteger(participationMinutes) && participationMinutes >= 46 && participationMinutes <= 2_147_483_647);
     const marketGroups = useMemo(() => {
         if (!markets.length) return [];
         const symbols: TActiveSymbol[] = markets.map(({ label, ...market }) => ({
@@ -162,9 +148,11 @@ const AdminSignalsPage = () => {
         return buildMarketCatalogGroups(ensureVolatilitySymbols(symbols), ['synthetic_index']);
     }, [markets]);
     const marketOptions = marketGroups.flatMap(group => group.subgroups.flatMap(subgroup => subgroup.items));
-    const canSave = Boolean(selectedContract && direction &&
-        validDuration(draft.duration_value, draft.duration_unit) && participationValid &&
-        (isShortTerm || draft.signal_expires_at));
+    const scheduledAt = fromLocalInput(draft.scheduled_at);
+    const expiresAt = fromLocalInput(draft.signal_expires_at);
+    const scheduleValid = Boolean(scheduledAt && expiresAt && expiresAt > scheduledAt);
+    const canSave = Boolean(selectedContract && direction && draft.title.trim().length >= 3 &&
+        validDuration(draft.duration_value, draft.duration_unit) && scheduleValid);
 
     const load = useCallback(async (page = 1) => {
         if (loadingSignals.current) return;
@@ -193,11 +181,12 @@ const AdminSignalsPage = () => {
         setBusy(true);
         setError('');
         setNotice('');
-        const response = await premiumAdminAction(action, args);
+        const response = await premiumAdminAction<{ signal?: TAdminSignal }>(action, args);
         if (!response.ok) {
             setError(response.error || localize('Action failed.'));
         } else {
-            setNotice(successMessage);
+            setNotice(response.data?.signal?.effective_status === 'scheduled' && (action === 'signal_publish' || args.publish_now === true)
+                ? localize('Signal published to Upcoming.') : successMessage);
             if (action !== 'signal_preview') {
                 setDraft(emptyDraft);
                 setShowComposer(false);
@@ -222,13 +211,8 @@ const AdminSignalsPage = () => {
             barrier2: signal.barrier2 ?? '',
             duration_value: signal.duration_value,
             duration_unit: signal.duration_unit,
-            entry_window_start: toLocalInput(signal.entry_window_start),
-            entry_window_end: toLocalInput(signal.entry_window_end),
-            preferred_entry_at: toLocalInput(signal.preferred_entry_at || ''),
+            scheduled_at: toLocalInput(signal.entry_window_start),
             signal_expires_at: toLocalInput(signal.signal_expires_at),
-            category: signal.category,
-            ...participationFields(signal.participation_minutes ?? (signal.category === 'short_term' ? 10 : null), signal.category),
-            candle_seconds: signal.candle_seconds ?? 300,
             suggested_max_attempts: String(signal.suggested_max_attempts ?? ''),
             max_recovery_attempts: signal.max_recovery_attempts,
             progression_type: signal.progression_type,
@@ -239,23 +223,11 @@ const AdminSignalsPage = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
-    const draftPayload = () => {
-        const suggestedEntry = fromLocalInput(draft.preferred_entry_at);
-        const now = Date.now();
-        const expiresAt = fromLocalInput(draft.signal_expires_at) || (isShortTerm && participationMinutes !== null
-            ? new Date(now + participationMinutes * 60_000).toISOString()
-            : '');
-        const previousEnd = fromLocalInput(draft.entry_window_end);
-        return {
-            ...draft,
-            category,
-            participation_minutes: participationMinutes,
-            entry_window_start: fromLocalInput(draft.entry_window_start) || suggestedEntry || new Date(now).toISOString(),
-            entry_window_end: previousEnd && previousEnd < expiresAt ? previousEnd : expiresAt,
-            preferred_entry_at: suggestedEntry,
-            signal_expires_at: expiresAt,
-        };
-    };
+    const draftPayload = () => ({
+        ...draft,
+        scheduled_at: scheduledAt,
+        signal_expires_at: expiresAt,
+    });
 
     const saveDraft = (publishNow = false) => act(
         draft.id ? 'signal_update' : 'signal_create',
@@ -325,8 +297,8 @@ const AdminSignalsPage = () => {
                 </div>
             </div>
 
-            {notice && <div className='premium-alert premium-alert--info'>{notice}</div>}
-            {error && <div className='premium-alert premium-alert--error'>{error}</div>}
+            {notice && !showComposer && <div role='status' className='premium-alert premium-alert--info'>{notice}</div>}
+            {error && !showComposer && <div role='alert' className='premium-alert premium-alert--error'>{error}</div>}
 
             <p className='premium-page__hint'>{localize('Status counts for loaded signals')}</p>
             <div className='signals-admin-kpis'>
@@ -439,6 +411,7 @@ const AdminSignalsPage = () => {
                             </select>
                         </label>
                     </div>
+                    <p className='premium-page__hint'>{localize('The suggested entry is at the opening of a candle of the purchase duration.')}</p>
                     <div className='premium-grid-2'>
                         <label className='premium-field'>
                             <span>{localize('Suggested money management')}</span>
@@ -450,44 +423,17 @@ const AdminSignalsPage = () => {
                             <small className='premium-page__hint'>{localize('Members choose their own money management settings.')}</small>
                         </label>
                         <label className='premium-field'>
-                            <span>{localize('Participation mode')}</span>
-                            <select value={category} onChange={event => {
-                                const nextCategory = event.target.value;
-                                setDraft({
-                                    ...draft, category: nextCategory,
-                                    participation_value: nextCategory === 'short_term' ? '10' : '',
-                                    participation_unit: 'm',
-                                });
-                            }}>
-                                <option value='short_term'>{localize('Short-Term')}</option>
-                                <option value='long_term'>{localize('Long-Term')}</option>
-                            </select>
+                            <span>{localize('Scheduled time')}</span>
+                            <input type='datetime-local' value={draft.scheduled_at} onChange={event => setDraft({ ...draft, scheduled_at: event.target.value })} />
+                            <small className='premium-page__hint'>{localize('The signal is Upcoming until this time, then Live.')}</small>
                         </label>
-                        {isShortTerm ? (
-                            <label className='premium-field'>
-                                <span>{localize('Access window')}</span>
-                                <select value={draft.participation_value} onChange={event => setDraft({ ...draft, participation_value: event.target.value })}>
-                                    {Array.from({ length: 36 }, (_, index) => index + 10).map(minutes => (
-                                        <option key={minutes} value={minutes}>{minutes} min</option>
-                                    ))}
-                                </select>
-                                <small className='premium-page__hint'>{localize('Starts when the signal is first published.')}</small>
-                            </label>
-                        ) : (
-                            <>
-                                <label className='premium-field'>
-                                    <span>{localize('Candle timeframe')}</span>
-                                    <select value={draft.candle_seconds} onChange={event => setDraft({ ...draft, candle_seconds: Number(event.target.value) })}>
-                                        {CANDLE_MINUTES.map(minutes => (
-                                            <option key={minutes} value={minutes * 60}>{minutes === 1440 ? '1 d' : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`}</option>
-                                        ))}
-                                    </select>
-                                </label>
-                                <label className='premium-field'>
-                                    <span>{localize('Signal expiration time')}</span>
-                                    <input type='datetime-local' value={draft.signal_expires_at} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
-                                </label>
-                            </>
+                        <label className='premium-field'>
+                            <span>{localize('Signal expiry')}</span>
+                            <input type='datetime-local' value={draft.signal_expires_at} min={draft.scheduled_at || undefined} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
+                            <small className='premium-page__hint'>{localize('Members can access the signal until this time.')}</small>
+                        </label>
+                        {draft.scheduled_at && draft.signal_expires_at && !scheduleValid && (
+                            <p role='alert'>{localize('Signal expiry must be after the scheduled time.')}</p>
                         )}
                         <label className='premium-field'>
                             <span>{localize('Suggested maximum purchases (optional)')}</span>
@@ -497,29 +443,6 @@ const AdminSignalsPage = () => {
                     <details>
                         <summary>{localize('More signal settings')}</summary>
                         <div className='premium-grid-2'>
-                            {(!isShortTerm || draft.id) && (
-                                <label className='premium-field'>
-                                    <span>{localize('Suggested entry time (optional)')}</span>
-                                    <input type='datetime-local' value={draft.preferred_entry_at} onChange={event => setDraft({ ...draft, preferred_entry_at: event.target.value, entry_window_start: '' })} />
-                                </label>
-                            )}
-                            {!isShortTerm && (
-                                <>
-                                    <label className='premium-field'>
-                                        <span>{localize('Optional participation limit')}</span>
-                                        <input type='number' min='0' step='any' value={draft.participation_value} onChange={event => setDraft({ ...draft, participation_value: event.target.value })} placeholder={localize('Until signal expiration')} />
-                                    </label>
-                                    <label className='premium-field'>
-                                        <span>{localize('Time unit')}</span>
-                                        <select value={draft.participation_unit} onChange={event => setDraft({ ...draft, participation_unit: event.target.value as ParticipationUnit })}>
-                                            <option value='m'>{localize('Minutes')}</option>
-                                            <option value='h'>{localize('Hours')}</option>
-                                            <option value='d'>{localize('Days')}</option>
-                                        </select>
-                                    </label>
-                                    {!participationValid && <p role='alert'>{localize('Enter a Long-Term limit of at least 46 whole minutes.')}</p>}
-                                </>
-                            )}
                             <label className='premium-field'>
                                 <span>{localize('Suggested maximum recovery attempts')}</span>
                                 <input type='number' min={0} max={20} step={1} value={draft.max_recovery_attempts} onChange={event => setDraft({ ...draft, max_recovery_attempts: Number(event.target.value) })} />
@@ -536,6 +459,8 @@ const AdminSignalsPage = () => {
                             </label>
                         )}
                     </details>
+                    {error && <div role='alert' className='premium-alert premium-alert--error'>{error}</div>}
+                    {notice && <div role='status' className='premium-alert premium-alert--info'>{notice}</div>}
                     <div className='premium-card__actions'>
                         <button className='premium-btn premium-btn--primary' disabled={busy || !canSave} onClick={() => saveDraft()}>
                             {draft.id ? localize('Save revision') : localize('Create draft')}
@@ -545,7 +470,7 @@ const AdminSignalsPage = () => {
                                 {localize('Publish')}
                             </button>
                         )}
-                        <button className='premium-btn premium-btn--ghost' disabled={busy || !participationValid} onClick={preview}>
+                        <button className='premium-btn premium-btn--ghost' disabled={busy || !canSave} onClick={preview}>
                             {localize('Validate / preview')}
                         </button>
                         <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setShowComposer(false); }}>

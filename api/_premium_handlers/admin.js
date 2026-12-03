@@ -8,7 +8,7 @@
 const { publishStrategy } = require('./_strategy_posts');
 const { getSignalCatalog } = require('./_signal_catalog');
 const { validateChannelPayload } = require('./_contact_validation');
-const { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, publicationFields } = require('./_signal_validation');
+const { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, publicationFields, hasScheduledSignalWindow } = require('./_signal_validation');
 const {
     audit,
     consumeRateLimit,
@@ -570,7 +570,7 @@ module.exports = async (req, res) => {
                 const publishing = args.publish_now === true;
                 const executionError = publishing && validateSignalExecutionDuration(v);
                 if (executionError) return sendJson(res, 400, { error: executionError });
-                const publication = publishing ? publicationFields(v) : { fields: { status: 'draft', publish_at: null } };
+                const publication = publishing ? publicationFields(v) : { fields: { status: 'draft', publish_at: hasScheduledSignalWindow(v) ? v.publish_at : null } };
                 if (publication.error) return sendJson(res, 400, { error: publication.error });
                 const { data, error } = await supabase
                     .from('signals')
@@ -618,21 +618,28 @@ module.exports = async (req, res) => {
                 if (!result.ok) return sendJson(res, 400, { error: result.errors.join('; ') });
                 const executionError = previous.status !== 'draft' && validateSignalExecutionDuration(result.value);
                 if (executionError) return sendJson(res, 400, { error: executionError });
+                const rescheduling = hasScheduledSignalWindow(result.value);
+                const publication = rescheduling && ['live', 'scheduled'].includes(previous.status)
+                    ? publicationFields({ ...result.value, published_at: previous.published_at }) : null;
+                if (publication?.error) return sendJson(res, 400, { error: publication.error });
                 const newRevision = previous.current_revision + 1;
                 const { data, error } = await supabase
                     .from('signals')
                     .update({
                         ...result.value,
                         status: previous.status,
-                        publish_at: previous.publish_at,
+                        publish_at: rescheduling ? result.value.publish_at : previous.publish_at,
+                        ...publication?.fields,
                         current_revision: newRevision,
                         version: previous.version + 1,
                         updated_at: new Date().toISOString(),
                     })
                     .eq('id', args.id)
+                    .eq('version', previous.version)
                     .select('*')
-                    .single();
+                    .maybeSingle();
                 if (error) throw error;
+                if (!data) return sendJson(res, 409, { error: 'The signal was updated. Reload before saving.' });
                 await supabase.from('signal_revisions').insert({
                     signal_id: data.id,
                     revision: newRevision,
@@ -901,7 +908,10 @@ module.exports = async (req, res) => {
             case 'signal_preview': {
                 // Secure validation only — persists nothing.
                 const result = validateSignalPayload(args);
-                return sendJson(res, 200, { valid: result.ok, errors: result.errors, value: result.value });
+                const executionError = result.ok && validateSignalExecutionDuration(result.value);
+                const publication = result.ok && !executionError ? publicationFields(result.value) : null;
+                const errors = [...result.errors, ...[executionError, publication?.error].filter(Boolean)];
+                return sendJson(res, 200, { valid: errors.length === 0, errors, value: result.value });
             }
 
             default:

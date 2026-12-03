@@ -4,6 +4,7 @@
  * publication; the admin composer gets the same rules for preview.
  */
 const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
+const { nextBoundaryMs } = require('../_range_core/clock');
 const { SIGNAL_CONTRACTS, findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
 const SYMBOL_PATTERN = /^[A-Za-z0-9_]{2,40}$/;
@@ -70,16 +71,17 @@ const validateSignalPayload = payload => {
     if (rationale.length > 1000) errors.push('Market rationale must be at most 1000 characters');
     value.market_rationale = rationale || null;
 
-    const rawParticipation = payload?.participation_minutes;
+    const managedSchedule = Object.hasOwn(payload ?? {}, 'scheduled_at');
+    const rawParticipation = managedSchedule ? null : payload?.participation_minutes;
     const participationMinutes = rawParticipation == null || rawParticipation === '' ? null : Number(rawParticipation);
     const validParticipation = participationMinutes === null ||
         (Number.isSafeInteger(participationMinutes) && participationMinutes >= 10 && participationMinutes <= 2_147_483_647);
     if (!validParticipation) errors.push('Participation must be at least 10 minutes and use whole minutes');
     const category = participationMinutes !== null && validParticipation
         ? (participationMinutes <= 45 ? 'short_term' : 'long_term')
-        : clean(payload?.category) || 'short_term';
+        : managedSchedule ? 'long_term' : clean(payload?.category) || 'short_term';
     if (!['short_term', 'long_term'].includes(category)) errors.push('Category must be short_term or long_term');
-    if (payload?.category && clean(payload.category) !== category) {
+    if (!managedSchedule && payload?.category && clean(payload.category) !== category) {
         errors.push('Short-Term access is 10–45 minutes. A Long-Term limit starts at 46 minutes.');
     }
     value.category = category;
@@ -135,15 +137,20 @@ const validateSignalPayload = payload => {
         const date = new Date(raw);
         return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
     };
-    const entryStart = parseIso('entry_window_start');
-    const entryEnd = parseIso('entry_window_end');
     const expires = parseIso('signal_expires_at');
-    const publishAt = parseIso('publish_at');
-    const preferred = parseIso('preferred_entry_at');
+    const entryStart = parseIso(managedSchedule ? 'scheduled_at' : 'entry_window_start');
+    const entryEnd = managedSchedule ? expires : parseIso('entry_window_end');
+    const publishAt = managedSchedule ? entryStart : parseIso('publish_at');
+    const durationSeconds = toSeconds(durationValue, durationUnit);
+    const candleBoundary = managedSchedule && entryStart && durationSeconds >= RANGE_MIN_SECONDS && durationSeconds <= 365 * 86400
+        ? nextBoundaryMs(Date.parse(entryStart), durationSeconds) : null;
+    const preferred = managedSchedule
+        ? (candleBoundary !== null && candleBoundary < Date.parse(expires) ? new Date(candleBoundary).toISOString() : null)
+        : parseIso('preferred_entry_at');
     if (entryStart === undefined || entryEnd === undefined || expires === undefined || publishAt === undefined || preferred === undefined) {
         errors.push('Schedule fields must be valid ISO 8601 timestamps');
     }
-    if (!entryStart || !entryEnd || !expires) errors.push('Preparation start, entry window end and signal expiry are required');
+    if (!entryStart || !entryEnd || !expires) errors.push(managedSchedule ? 'Choose the scheduled time and signal expiry.' : 'Preparation start, entry window end and signal expiry are required');
     if (entryStart && entryEnd && entryEnd <= entryStart) errors.push('Entry window end must be after start');
     if (entryStart && expires && expires <= entryStart) errors.push('Signal expiry must be after the entry window start');
     if (preferred && entryStart && entryEnd && (preferred < entryStart || preferred > entryEnd)) {
@@ -159,14 +166,16 @@ const validateSignalPayload = payload => {
         ? null : Number(payload.candle_seconds);
     const suggestedAttempts = payload?.suggested_max_attempts == null || payload.suggested_max_attempts === ''
         ? null : Number(payload.suggested_max_attempts);
-    if (candleSeconds !== null && !GRID_PRESETS_SECONDS.includes(candleSeconds)) {
+    if (!managedSchedule && candleSeconds !== null && !GRID_PRESETS_SECONDS.includes(candleSeconds)) {
         errors.push('Choose a supported candle timeframe');
     }
     if (suggestedAttempts !== null && (!Number.isSafeInteger(suggestedAttempts) || suggestedAttempts < 1 || suggestedAttempts > 21)) {
         errors.push('Suggested maximum attempts must be 1–21');
     }
     value.participation_minutes = participationMinutes;
-    value.candle_seconds = category === 'long_term' ? candleSeconds ?? RANGE_MIN_SECONDS : null;
+    value.candle_seconds = managedSchedule
+        ? (Number.isSafeInteger(durationSeconds) && durationSeconds >= RANGE_MIN_SECONDS && durationSeconds <= 365 * 86400 ? durationSeconds : null)
+        : category === 'long_term' ? candleSeconds ?? RANGE_MIN_SECONDS : null;
     value.suggested_max_attempts = suggestedAttempts;
     value.suggested_stake = null;
     value.max_recommended_stake = null;
@@ -198,9 +207,14 @@ const effectiveStatus = (row, nowMs = Date.now()) => {
     return row.status;
 };
 
+const hasScheduledSignalWindow = row => row.participation_minutes == null && row.publish_at &&
+    Date.parse(row.publish_at) === Date.parse(row.entry_window_start) && row.entry_window_end &&
+    Date.parse(row.entry_window_end) === Date.parse(row.signal_expires_at) &&
+    row.candle_seconds === toSeconds(row.duration_value, row.duration_unit);
+
 const signalFeedStatus = (row, now = Date.now()) => {
     const status = effectiveStatus(row, now);
-    if (status !== 'live') return status;
+    if (status !== 'live' || hasScheduledSignalWindow(row)) return status;
     const entryTimes = [row.entry_window_start, row.preferred_entry_at].map(Date.parse);
     return entryTimes.some(timestamp => timestamp > now) ? 'scheduled' : 'live';
 };
@@ -248,9 +262,15 @@ const publicationFields = (signal, now = Date.now()) => {
     if (!Number.isFinite(expiry) || expiry <= now || !Number.isFinite(close) || close <= now) {
         return { error: 'Choose a future signal expiry and entry window end before publishing.' };
     }
+    const scheduled = hasScheduledSignalWindow(signal);
     return {
-        fields: { status: 'live', publish_at: publishedAt, published_at: signal.published_at || publishedAt, updated_at: publishedAt },
+        fields: {
+            status: scheduled && Date.parse(signal.publish_at) > now ? 'scheduled' : 'live',
+            publish_at: scheduled ? signal.publish_at : publishedAt,
+            published_at: signal.published_at || publishedAt,
+            updated_at: publishedAt,
+        },
     };
 };
 
-module.exports = { signalFeedStatus, signalAccessDeadline, publicationFields, validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };
+module.exports = { hasScheduledSignalWindow, signalFeedStatus, signalAccessDeadline, publicationFields, validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };

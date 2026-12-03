@@ -166,6 +166,59 @@ describe('signal payload validation', () => {
     });
 });
 
+describe('scheduled publication and candle entry', () => {
+    const { buildSignalTakePlan } = require('../_premium_handlers/_signal_take_plan');
+    const payload = {
+        ...baseValid,
+        scheduled_at: '2026-12-04T09:00:00Z',
+        signal_expires_at: '2026-12-06T18:00:00Z',
+        duration_value: 12,
+        duration_unit: 'h',
+        participation_minutes: 10,
+    };
+    const published = Date.parse('2026-12-04T08:00:00Z');
+
+    it('publishes to Upcoming, becomes Live at the selected time and expires at the selected cutoff', () => {
+        const result = validateSignalPayload(payload);
+        expect(result.ok).toBe(true);
+        expect(result.value).toMatchObject({
+            entry_window_start: '2026-12-04T09:00:00.000Z',
+            publish_at: '2026-12-04T09:00:00.000Z',
+            entry_window_end: '2026-12-06T18:00:00.000Z',
+            preferred_entry_at: '2026-12-04T12:00:00.000Z',
+            candle_seconds: 43200,
+            participation_minutes: null,
+        });
+        const { fields } = publicationFields(result.value, published);
+        const row = { ...result.value, ...fields };
+        expect(row.published_at).toBe('2026-12-04T08:00:00.000Z');
+        expect(row.status).toBe('scheduled');
+        expect(signalFeedStatus(row, published)).toBe('scheduled');
+        expect(signalFeedStatus(row, Date.parse(payload.scheduled_at))).toBe('live');
+        expect(signalFeedStatus(row, Date.parse(payload.signal_expires_at))).toBe('expired_pending_settlement');
+        const live = publicationFields(result.value, Date.parse(payload.scheduled_at));
+        expect(live.fields.status).toBe('live');
+        expect(live.fields.publish_at).toBe(row.publish_at);
+    });
+
+    it('allows taking the signal after 45 minutes and schedules the next twelve-hour opening', () => {
+        const { value } = validateSignalPayload(payload);
+        const row = { ...value, ...publicationFields(value, published).fields, version: 1 };
+        const input = { version: 1, stake: 1, max_stake: 2, max_trades: 1, money_management: { system: 'none' } };
+        const limits = { maxTradesPerSession: 10, maxRecoveryRounds: 5 };
+        expect(buildSignalTakePlan(row, input, limits, published).status).toBe(409);
+        const result = buildSignalTakePlan(row, input, limits, Date.parse('2026-12-04T11:50:00Z'));
+        expect(result.plan.first_entry_utc).toBe('2026-12-04T12:00:00.000Z');
+        expect(result.plan.strategy).toMatchObject({ grid_seconds: 43200, signal_candle_entries: true });
+        expect(result.plan.member_expires_at).toBe('2026-12-06T18:00:00.000Z');
+    });
+
+    it('rejects reversed dates and uses the actual broker duration for non-preset candle intervals', () => {
+        expect(validateSignalPayload({ ...payload, signal_expires_at: payload.scheduled_at }).ok).toBe(false);
+        expect(validateSignalPayload({ ...payload, duration_value: 10, duration_unit: 'm' }).value.candle_seconds).toBe(600);
+    });
+});
+
 describe('member Long-Term participation cutoff', () => {
     const { buildSignalTakePlan } = require('../_premium_handlers/_signal_take_plan');
     const now = Date.parse('2026-12-01T09:00:00Z');

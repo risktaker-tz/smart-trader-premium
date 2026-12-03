@@ -1,7 +1,7 @@
 const { findSignalContract } = require('../../src/utils/premium/signal-contracts');
 const { nextBoundaryMs } = require('../_range_core/clock');
 const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
-const { effectiveStatus, signalAccessDeadline, validateSignalExecutionDuration } = require('./_signal_validation');
+const { hasScheduledSignalWindow, effectiveStatus, signalAccessDeadline, validateSignalExecutionDuration } = require('./_signal_validation');
 
 const SETTINGS = {
     none: { min: 0, max: 0 },
@@ -30,7 +30,7 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
         !Number.isSafeInteger(customMinutes) || customMinutes < 46)) {
         return reject('Choose a Long-Term duration of at least 46 whole minutes.');
     }
-    const userEnd = customMinutes == null ? Date.parse(input.expires_at) : now + customMinutes * 60_000;
+    const userEnd = customMinutes == null ? Date.parse(input.expires_at ?? signal.signal_expires_at) : now + customMinutes * 60_000;
     if (customMinutes != null && (userEnd > adminEnd || userEnd > entryClose)) {
         return reject('Your duration must end within the signal’s scheduled entry window.');
     }
@@ -40,7 +40,8 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
 
     const preferred = Date.parse(signal.preferred_entry_at);
     const earliest = Math.max(now, entryOpen, Number.isFinite(preferred) ? preferred : entryOpen);
-    const candleEntries = signal.category === 'long_term' && GRID_PRESETS_SECONDS.includes(signal.candle_seconds);
+    const candleEntries = signal.category === 'long_term' &&
+        (hasScheduledSignalWindow(signal) || GRID_PRESETS_SECONDS.includes(signal.candle_seconds));
     const gridSeconds = candleEntries ? signal.candle_seconds : RANGE_MIN_SECONDS;
     const firstEntry = nextBoundaryMs(Math.max(earliest, now + 1), gridSeconds);
     const deadline = Math.min(userEnd, entryClose, adminEnd);

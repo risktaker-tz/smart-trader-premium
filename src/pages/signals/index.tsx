@@ -56,6 +56,7 @@ const SignalsPage = () => {
     const [tab, setTab] = useState<TTab>('live');
     const [signals, setSignals] = useState<TSignal[]>([]);
     const [loading, setLoading] = useState(true);
+    const [nextTransition, setNextTransition] = useState<number | null>(null);
     const [nextHistoryPage, setNextHistoryPage] = useState<number | null>(null);
     const requestId = useRef(0);
     const [error, setError] = useState('');
@@ -79,15 +80,15 @@ const SignalsPage = () => {
 
 
     const load = useCallback(
-        async (which: TTab, page = 1) => {
+        async (which: TTab, page = 1, quiet = false) => {
             const currentRequest = ++requestId.current;
-            setLoading(true);
+            if (!quiet) setLoading(true);
             setError('');
-            if (page === 1) {
+            if (page === 1 && !quiet) {
                 setSignals([]);
                 setNextHistoryPage(null);
             }
-            const response = await premiumRequest<{ signals: TSignal[]; next_page?: number | null }>('/signals', {
+            const response = await premiumRequest<{ signals: TSignal[]; next_page?: number | null; server_time?: string; next_transition_at?: string | null }>('/signals', {
                 query: { tab: which, page: String(page) },
             });
             if (requestId.current !== currentRequest) return;
@@ -99,6 +100,9 @@ const SignalsPage = () => {
                     ? results
                     : [...previous, ...results.filter(signal => !previous.some(item => item.id === signal.id))]);
                 setNextHistoryPage(response.data?.next_page ?? null);
+                const transition = response.data?.next_transition_at;
+                const serverTime = response.data?.server_time;
+                setNextTransition(transition && serverTime ? Date.now() + Date.parse(transition) - Date.parse(serverTime) : null);
             }
             setLoading(false);
         },
@@ -106,9 +110,17 @@ const SignalsPage = () => {
     );
 
     useEffect(() => {
+        setNextTransition(null);
         void load(tab);
         return () => { requestId.current += 1; };
     }, [tab, load]);
+
+    useEffect(() => {
+        if (nextTransition === null || tab === 'history' || !Number.isFinite(nextTransition)) return;
+        const timeout = window.setTimeout(() => void load(tab, 1, true),
+            Math.min(Math.max(250, nextTransition - Date.now() + 100), 2_147_483_647));
+        return () => window.clearTimeout(timeout);
+    }, [nextTransition, tab, load]);
 
     useEffect(() => {
         if (detail) detailsPanel.current?.scrollIntoView?.({ block: 'nearest' });
@@ -240,7 +252,7 @@ const SignalsPage = () => {
                                     <Clock size={12} aria-hidden /> {localize('Contract')} {fmtDuration(signal.duration.value, signal.duration.unit)}
                                 </span>
                                 <span>
-                                    <CalendarClock size={12} aria-hidden /> {localize('Entry')} {fmtLocal(signal.schedule.preferred_entry_at || signal.schedule.entry_window_start)}
+                                    <CalendarClock size={12} aria-hidden /> {localize('Scheduled time')} {fmtLocal(signal.schedule.entry_window_start)}
                                 </span>
                                 <span>
                                     {localize('Signal expires')} {fmtLocal(signal.schedule.expires_at)}
@@ -249,9 +261,10 @@ const SignalsPage = () => {
                             {signal.schedule.published_at && (
                                 <p>{localize('Published')} {fmtLocal(signal.schedule.published_at)}</p>
                             )}
-                            {signal.schedule.access_until && (
-                                <p>{localize('Take Signal access ends')} {fmtLocal(signal.schedule.access_until)}</p>
-                            )}
+                            <p>{localize('Suggested entry')}{' '}
+                                {localize('Candle opening')} ({fmtDuration(signal.duration.value, signal.duration.unit)})
+                                {signal.schedule.preferred_entry_at && ` · ${fmtLocal(signal.schedule.preferred_entry_at)}`}
+                            </p>
                             {signal.barrier && (
                                 <p>{signal.barrier2 ? localize('Upper / lower barriers') : localize('Barrier')}{' '}
                                     {signal.barrier}{signal.barrier2 && ` / ${signal.barrier2}`}
@@ -313,7 +326,7 @@ const SignalsPage = () => {
                                 )}
                                 <li>{localize('Entry window')}: {fmtLocal(detail.signal.schedule.entry_window_start)} → {fmtLocal(detail.signal.schedule.entry_window_end)}</li>
                                 {detail.signal.schedule.preferred_entry_at && (
-                                    <li>{localize('Preferred entry')}: {fmtLocal(detail.signal.schedule.preferred_entry_at)}</li>
+                                    <li>{localize('Suggested candle opening')} {fmtLocal(detail.signal.schedule.preferred_entry_at)}</li>
                                 )}
                                 <li>{localize('New entries stop (signal expiry)')}: {fmtLocal(detail.signal.schedule.expires_at)}</li>
                                 <li>{localize('Each recommended contract')}: {fmtDuration(detail.signal.duration.value, detail.signal.duration.unit)} — {localize('exit is contract settlement; early selling only if Deriv supports it and you explicitly sell')}</li>
