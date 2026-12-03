@@ -53,6 +53,7 @@ const emptyDraft = {
     contract_category: '',
     direction: '',
     barrier: '',
+    barrier2: '',
     duration_value: 0,
     duration_unit: '',
     entry_window_start: '',
@@ -218,6 +219,7 @@ const AdminSignalsPage = () => {
             contract_category: signal.contract_category,
             direction: signal.direction,
             barrier: signal.barrier || '',
+            barrier2: signal.barrier2 ?? '',
             duration_value: signal.duration_value,
             duration_unit: signal.duration_unit,
             entry_window_start: toLocalInput(signal.entry_window_start),
@@ -353,7 +355,7 @@ const AdminSignalsPage = () => {
                                 setTerms(null);
                                 setDraft({
                                     ...draft, symbol, symbol_label: markets.find(market => market.symbol === symbol)?.label ?? '',
-                                    contract_category: '', direction: '', barrier: '', duration_value: 0, duration_unit: '',
+                                    contract_category: '', direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '',
                                 });
                             }}>
                                 <option value=''>{localize('Select a market')}</option>
@@ -366,7 +368,7 @@ const AdminSignalsPage = () => {
                         <label className='premium-field'>
                             <span>{localize('Contract type')}</span>
                             <select value={selectedContract?.value ?? ''} onChange={event =>
-                                setDraft({ ...draft, contract_category: event.target.value, direction: '', barrier: '', duration_value: 0, duration_unit: '' })
+                                setDraft({ ...draft, contract_category: event.target.value, direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '' })
                             }>
                                 <option value=''>{localize('Select a contract type')}</option>
                                 {contracts.map(contract => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
@@ -377,7 +379,7 @@ const AdminSignalsPage = () => {
                             <label className='premium-field'>
                                 <span>{localize('Direction')}</span>
                                 <select value={direction ?? ''} onChange={event =>
-                                    setDraft({ ...draft, direction: event.target.value, barrier: '', duration_value: 0, duration_unit: '' })
+                                    setDraft({ ...draft, direction: event.target.value, barrier: '', barrier2: '', duration_value: 0, duration_unit: '' })
                                 }>
                                     <option value=''>{localize('Select a direction')}</option>
                                     {directions.map(dir => <option key={dir} value={dir}>{signalDirectionLabel(draft.contract_category, dir)}</option>)}
@@ -386,8 +388,14 @@ const AdminSignalsPage = () => {
                         )}
                         {selectedContract?.barrier && (
                             <label className='premium-field'>
-                                <span>{localize('Price barrier')}</span>
+                                <span>{selectedContract.barrier2 ? localize('Upper price barrier') : localize('Price barrier')}</span>
                                 <input value={draft.barrier} onChange={e => setDraft({ ...draft, barrier: e.target.value })} placeholder='+0.5' />
+                            </label>
+                        )}
+                        {selectedContract?.barrier2 && (
+                            <label className='premium-field'>
+                                <span>{localize('Lower price barrier')}</span>
+                                <input value={draft.barrier2} onChange={event => setDraft({ ...draft, barrier2: event.target.value })} placeholder='-0.5' />
                             </label>
                         )}
                         <label className='premium-field'>

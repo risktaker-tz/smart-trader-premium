@@ -645,6 +645,7 @@ const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
             duration_unit: durationUnit,
             symbol: layer.config.symbol,
             barrier: layer.config.barrier ?? undefined,
+            ...(layer.config.barrier2 == null ? {} : { barrier2: layer.config.barrier2 }),
             barrier_offset: layer.config.barrier_offset ?? undefined,
             loginid: session.loginid,
         });

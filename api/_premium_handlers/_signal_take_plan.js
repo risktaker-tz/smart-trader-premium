@@ -92,6 +92,7 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
                 contract_type: contract.codes[signal.direction],
                 direction: signal.direction,
                 barrier,
+                ...(contract.barrier2 ? { barrier2: String(signal.barrier2).trim() } : {}),
                 barrier_offset: null,
             },
         },

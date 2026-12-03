@@ -22,7 +22,7 @@ const { buildSignalTakePlan } = require('./_signal_take_plan');
 const { findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
 const MEMBER_COLUMNS =
-    'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,' +
+    'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,barrier2,' +
     'duration_value,duration_unit,publish_at,entry_window_start,entry_window_end,preferred_entry_at,' +
     'signal_expires_at,participation_minutes,candle_seconds,suggested_max_attempts,max_recovery_attempts,progression_type,' +
     'stop_on_first_win,status,current_revision,version,published_at,updated_at,deleted_at';
@@ -54,6 +54,7 @@ const toMemberDto = (row, followState, accessDeadline = signalAccessDeadline(row
     contract_category: row.contract_category,
     direction: row.direction,
     barrier: findSignalContract(row.contract_category)?.barrier || ['over_under', 'matches_differs'].includes(row.contract_category) ? row.barrier : null,
+    barrier2: findSignalContract(row.contract_category)?.barrier2 ? row.barrier2 : null,
     duration: { value: row.duration_value, unit: row.duration_unit },
     schedule: {
         published_at: row.published_at,

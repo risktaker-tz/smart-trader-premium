@@ -24,6 +24,8 @@ const DURATION_ENVELOPES = {
     rise_fall: { min: 15, unit: 's', max: 365, maxUnit: 'd' },
     higher_lower: { min: 15, unit: 's', max: 365, maxUnit: 'd' },
     touch_no_touch: { min: 2, unit: 'm', max: 365, maxUnit: 'd' },
+    between_contracts: { min: 2, unit: 'm', max: 365, maxUnit: 'd' },
+    in_out_contracts: { min: 2, unit: 'm', max: 365, maxUnit: 'd' },
     reset_call_put: { min: 20, unit: 's', max: 2, maxUnit: 'h' },
     over_under: { min: 1, unit: 's', max: 10, maxUnit: 's' },
     even_odd: { min: 1, unit: 's', max: 10, maxUnit: 's' },
@@ -37,6 +39,23 @@ const clean = value => String(value ?? '').trim();
 const toSeconds = (value, unit) => {
     const factors = { s: 1, m: 60, h: 3600, d: 86400 };
     return Number(value) * (factors[unit] || 0);
+};
+
+const decimalBarrier = /^[-+]?\d+(?:\.\d+)?$/;
+
+const signalBarrierError = (contract, upper, lower, durationSeconds) => {
+    if (!contract?.barrier) return null;
+    if (!decimalBarrier.test(upper) || upper.length > 20) return `${contract.label} requires a price barrier`;
+    if (!contract.barrier2) return null;
+    if (!decimalBarrier.test(lower) || lower.length > 20) return `${contract.label} requires a lower price barrier`;
+    const isOffset = /^[+-]/;
+    if (isOffset.test(upper) !== isOffset.test(lower) || Number(upper) <= Number(lower)) {
+        return 'Enter an upper barrier above the lower barrier. Use the same barrier format for both.';
+    }
+    if (durationSeconds >= 86400 && isOffset.test(upper)) {
+        return 'Enter absolute prices for both barriers for contracts of one day or longer.';
+    }
+    return null;
 };
 
 const validateSignalPayload = payload => {
@@ -80,15 +99,15 @@ const validateSignalPayload = payload => {
     const timedContract = findSignalContract(contractCategory);
     const needsBarrier = timedContract?.barrier || ['over_under', 'matches_differs'].includes(contractCategory);
     const barrier = needsBarrier ? clean(payload?.barrier) : '';
-    if (barrier && (barrier.length > 20 || !/^[+-]?\d+(?:\.\d+)?$/.test(barrier))) errors.push('Barrier/prediction must be numeric');
+    const barrier2 = timedContract?.barrier2 ? clean(payload?.barrier2) : '';
+    if (barrier && (barrier.length > 20 || !decimalBarrier.test(barrier))) errors.push('Barrier/prediction must be numeric');
     value.barrier = barrier || null;
-    if (timedContract?.barrier && !/^[+-]?\d+(?:\.\d+)?$/.test(barrier)) {
-        errors.push(`${timedContract.label} requires a price barrier`);
-    }
+    value.barrier2 = barrier2 || null;
 
-    // Duration envelope check (unit-compatible with the category envelope)
     const durationValue = Number(payload?.duration_value);
     const durationUnit = clean(payload?.duration_unit);
+    const barrierError = signalBarrierError(timedContract, barrier, barrier2, toSeconds(durationValue, durationUnit));
+    if (barrierError) errors.push(barrierError);
     const envelope = DURATION_ENVELOPES[contractCategory];
     if (!Number.isSafeInteger(durationValue) || durationValue < 1 || durationValue > 3650) {
         errors.push('Duration must be a whole number from 1–3650');
@@ -182,9 +201,8 @@ const validateSignalExecutionDuration = signal => {
     const contract = findSignalContract(signal.contract_category);
     if (!contract) return 'Select a supported time-based Live Signal contract.';
     if (!Object.hasOwn(contract.codes, signal.direction)) return 'Unsupported signal direction.';
-    if (contract.barrier && !/^[+-]?\d+(?:\.\d+)?$/.test(String(signal.barrier ?? '').trim())) {
-        return `${contract.label} requires a price barrier.`;
-    }
+    const barrierError = signalBarrierError(contract, clean(signal.barrier), clean(signal.barrier2), toSeconds(value, signal.duration_unit));
+    if (barrierError) return barrierError;
     if (toSeconds(value, signal.duration_unit) > contract.maxSeconds) {
         return 'Purchase duration exceeds the limit for this contract category.';
     }

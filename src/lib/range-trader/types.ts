@@ -220,6 +220,7 @@ export interface RangeLayerConfig {
     /** 'CALL'/'PUT' for rise/fall style families; barrier fields where relevant. */
     direction: 'call' | 'put' | 'higher' | 'lower' | 'over' | 'under' | 'even' | 'odd' | 'match' | 'differs';
     barrier: string | null;
+    barrier2?: string | null;
     barrier_offset: number | null;
     account_kind: DerivAccountKind;
     deriv_connection_id: string;

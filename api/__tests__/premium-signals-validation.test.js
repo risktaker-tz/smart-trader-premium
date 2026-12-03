@@ -155,3 +155,34 @@ describe('member Long-Term participation cutoff', () => {
         expect(buildSignalTakePlan(signal, { ...input, participation_minutes: 6000 }, limits, now).error).toMatch(/entry window/);
     });
 });
+
+describe('two-barrier signal contracts', () => {
+    const { buildSignalTakePlan } = require('../_premium_handlers/_signal_take_plan');
+    const now = Date.parse('2026-12-01T09:00:00Z');
+    const signal = { ...baseValid, status: 'live', version: 1, duration_value: 5, duration_unit: 'm', barrier: '+1.00', barrier2: '-1.00' };
+    const input = {
+        version: 1, expires_at: baseValid.signal_expires_at, stake: 1, max_stake: 2, max_trades: 2,
+        money_management: { system: 'none' },
+    };
+    const limits = { maxTradesPerSession: 10, maxRecoveryRounds: 5 };
+
+    test.each([
+        ['between_contracts', 'call', 'EXPIRYRANGE'],
+        ['between_contracts', 'put', 'RANGE'],
+        ['in_out_contracts', 'call', 'EXPIRYMISS'],
+        ['in_out_contracts', 'put', 'UPORDOWN'],
+    ])('maps %s %s to %s with both barriers', (contract_category, direction, contract_type) => {
+        const values = { ...signal, contract_category, direction };
+        expect(validateSignalPayload(values).ok).toBe(true);
+        const { plan } = buildSignalTakePlan(values, input, limits, now);
+        expect(plan.layer).toMatchObject({ contract_type, barrier: '+1.00', barrier2: '-1.00' });
+    });
+
+    test('rejects inverted, missing, and misformatted barriers', () => {
+        const values = { ...signal, contract_category: 'between_contracts' };
+        expect(validateSignalPayload({ ...values, barrier: '-1.00', barrier2: '+1.00' }).ok).toBe(false);
+        expect(validateSignalPayload({ ...values, barrier2: null }).ok).toBe(false);
+        expect(validateSignalPayload({ ...values, duration_value: 1, duration_unit: 'd' }).ok).toBe(false);
+        expect(validateSignalPayload({ ...values, duration_value: 1, duration_unit: 'd', barrier: '500', barrier2: '300' }).ok).toBe(true);
+    });
+});

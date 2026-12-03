@@ -8,6 +8,7 @@ export type TAdminSignal = {
     contract_category: string;
     direction: string;
     barrier: string | null;
+    barrier2?: string | null;
     duration_value: number;
     duration_unit: string;
     publish_at: string | null;

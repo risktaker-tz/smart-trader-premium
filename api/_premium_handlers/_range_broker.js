@@ -192,6 +192,7 @@ class DerivBroker {
             duration_unit: req.duration_unit,
             symbol: req.symbol,
             barrier: req.barrier,
+            barrier2: req.barrier2,
         }, Promise.resolve(socket)));
         return { id: p.id, ask_price: p.ask_price, payout: p.payout, expiryMs: p.expiry_time, longcode: p.longcode || '' };
     }

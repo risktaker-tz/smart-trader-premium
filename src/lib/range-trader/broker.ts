@@ -42,6 +42,7 @@ export interface ProposalRequest {
     duration_unit: DurationUnit;
     symbol: string;
     barrier?: string;
+    barrier2?: string;
     barrier_offset?: number;
     loginid: string;
 }

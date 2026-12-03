@@ -101,7 +101,11 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                 </div>
                 <p>{signal.title} · {signal.symbol_label || signal.symbol} · {signal.duration.value}{signal.duration.unit}</p>
                 <p>{signalDirectionLabel(signal.contract_category, signal.direction)}</p>
-                {signal.barrier && <p>Barrier {signal.barrier}</p>}
+                {signal.barrier && (
+                    <p>{signal.barrier2 ? 'Upper / lower barriers' : 'Barrier'} {signal.barrier}
+                        {signal.barrier2 && ` / ${signal.barrier2}`}
+                    </p>
+                )}
                 {error && <p className='signals-alert signals-alert--error' role='alert'>{error}</p>}
                 {result ? (
                     <p role='status'>

@@ -190,7 +190,11 @@ const SignalsPage = () => {
                             {signal.schedule.access_until && (
                                 <p>{localize('Take Signal access ends')} {fmtLocal(signal.schedule.access_until)}</p>
                             )}
-                            {signal.barrier && <p>{localize('Barrier')} {signal.barrier}</p>}
+                            {signal.barrier && (
+                                <p>{signal.barrier2 ? localize('Upper / lower barriers') : localize('Barrier')}{' '}
+                                    {signal.barrier}{signal.barrier2 && ` / ${signal.barrier2}`}
+                                </p>
+                            )}
                             <div className='signals-card__actions'>
                                 {signal.status === 'live' && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && findSignalContract(signal.contract_category) &&
                                     (signal.duration.unit === 's' ? signal.duration.value >= 300 :
