@@ -626,13 +626,14 @@ const attemptPurchase = async (
         previousContract?: string;
         previousExpiryMs?: number;
         continuationRetry?: boolean;
+        immediateSignalEntry?: boolean;
         refreshBridgeDuration?: boolean;
         durationOverride?: { value: number; unit: import('./types').DurationUnit };
         qualification?: Awaited<ReturnType<typeof requalify>>;
     }
 ): Promise<ProcessedEventResult['measured']> => {
     const now = deps.clock.nowMs();
-    if (session.strategy.signal_candle_entries && (opts.isBridge || opts.previousContract ||
+    if (session.strategy.signal_candle_entries && !opts.immediateSignalEntry && (opts.isBridge || opts.previousContract ||
         boundaryMs % (layer.boundary_seconds * 1000) !== 0)) return {};
     const measured: Record<string, number> = { planned_boundary_ms: boundaryMs };
     const signalSource = session.strategy.signal_source_id;
@@ -646,7 +647,7 @@ const attemptPurchase = async (
     }
 
     // Persist the intent before asking for a quote or submitting an order.
-    const scheduledKey = opts.previousContract
+    const scheduledKey = opts.immediateSignalEntry ? `${session.id}:${layer.id}:signal:immediate` : opts.previousContract
         ? `${session.id}:${layer.id}:after:${opts.previousContract}`
         : boundaryId(session.id, layer.id, layer.boundary_seconds, boundaryMs);
     const key = opts.isBridge ? `${scheduledKey}:bridge` : scheduledKey;
@@ -794,7 +795,7 @@ const attemptPurchase = async (
     // Full-grid entries: expiry ≈ boundary + configured duration (grid and
     // duration are independent — §3). Bridges: expiry ≈ the target boundary.
     const expiryTarget =
-        opts.isBridge ? boundaryMs : (opts.previousContract ? quoteRequestedAt : boundaryMs) + durationValue * UNIT_MS[durationUnit];
+        opts.isBridge ? boundaryMs : (opts.previousContract || opts.immediateSignalEntry ? quoteRequestedAt : boundaryMs) + durationValue * UNIT_MS[durationUnit];
     intent.requested_expiry_utc = toUtcIso(expiryTarget);
     await deps.store.saveIntent(intent);
     const [currentSession, currentEntitlement, currentLayers] = await Promise.all([
@@ -829,7 +830,7 @@ const attemptPurchase = async (
         return measured;
     }
 
-    if (currentSession.strategy.signal_candle_entries && deps.clock.nowMs() - boundaryMs > deps.onBoundaryToleranceMs) {
+    if (currentSession.strategy.signal_candle_entries && !opts.immediateSignalEntry && deps.clock.nowMs() - boundaryMs > deps.onBoundaryToleranceMs) {
         intent.status = 'aborted';
         intent.error = 'The candle entry window closed before buy submission.';
         await deps.store.saveIntent(intent);
@@ -1237,7 +1238,9 @@ const entryDue = async (
         previous_contract?: string;
         previous_expiry_ms?: number;
         continuation_retry?: boolean;
+        immediate_signal_entry?: boolean;
     };
+    const immediateSignalEntry = payload.immediate_signal_entry === true && Boolean(session.strategy.signal_source_id);
     let previousExpiryMs: number | undefined;
     if (payload.previous_contract) {
         const prior = await deps.store.loadContractByBrokerId(payload.previous_contract, session.loginid);
@@ -1254,7 +1257,7 @@ const entryDue = async (
     if (previousExpiryMs !== undefined && now - previousExpiryMs >= CONTINUATION_SYNC_AFTER_MS) {
         return queueRecoveryBridge(deps, session, layer, base, 'settlement', now - previousExpiryMs);
     }
-    if (!payload.previous_contract && now - targetBoundary > deps.onBoundaryToleranceMs) {
+    if (!immediateSignalEntry && !payload.previous_contract && now - targetBoundary > deps.onBoundaryToleranceMs) {
         // A late full-duration entry can only recover through a fresh Force Sync plan.
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
             detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },
@@ -1269,6 +1272,7 @@ const entryDue = async (
             previousContract: payload.previous_contract,
             previousExpiryMs,
             continuationRetry: payload.continuation_retry,
+            immediateSignalEntry,
         });
     } catch (error) {
         if (!isBrokerRateLimit(error)) throw error;

@@ -313,6 +313,12 @@ const SignalsPage = () => {
                             {activeServerStatus && `${localize('Status')}: ${STATUS_BADGE[activeServerStatus]?.label || activeServerStatus}`} ·{' '}
                             {localize(`Revision ${detail.signal.revision}`)}
                         </p>
+                        {['live', 'scheduled'].includes(detail.signal.status) && findSignalContract(detail.signal.contract_category) && (
+                            <button className='signals-btn signals-btn--primary' type='button'
+                                onClick={() => navigate(`/home?signal=${encodeURIComponent(detail.signal.id)}#range_trader`)}>
+                                {localize('Load into Premium Range Trader')}
+                            </button>
+                        )}
                         {detail.signal.rationale && <p className='signals-card__rationale'>{detail.signal.rationale}</p>}
                         <section>
                             <h4>{localize('Schedule (your local time, with UTC reference)')}</h4>

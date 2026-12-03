@@ -366,9 +366,10 @@ const RangeTraderPage = () => {
     const signalActivation = signalDraft ? Date.parse(signalDraft.schedule.entry_window_start) : 0;
     const signalExpiry = signalDraft ? Date.parse(signalDraft.schedule.expires_at) : Infinity;
     const validSignalGrid = Number.isSafeInteger(gridSeconds) && gridSeconds <= 365 * 86400;
+    const signalEntryEnd = signalDraft ? Date.parse(signalDraft.schedule.entry_window_end) : Infinity;
     const signalStartBlocked = Boolean(signalId && (!signalDraft || signalDraft.id !== signalId ||
         nowMs < signalActivation || nowMs >= signalExpiry || !validSignalGrid ||
-        boundaryAfterMs(nowMs, gridSeconds) >= signalExpiry || !(Number(baseStake) >= 0.35) ||
+        !(Number(baseStake) >= 0.35) ||
         !(Number(maxStake) >= Number(baseStake)) || !(Number(maxExposure) >= Number(baseStake))));
 
     const [reconnectRequired, setReconnectRequired] = useState(false);
@@ -632,8 +633,10 @@ const RangeTraderPage = () => {
         return true;
     };
 
-    const startSession = async () => {
-        if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || signalStartBlocked || !(await guard())) return;
+    const signalCandleBlocked = Boolean(signalId && validSignalGrid &&
+        boundaryAfterMs(nowMs, gridSeconds) >= Math.min(signalExpiry, signalEntryEnd));
+    const startSession = async (entryMode: 'candle' | 'now' = 'candle') => {
+        if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || signalStartBlocked || (entryMode === 'candle' && signalCandleBlocked) || !(await guard())) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
         setMessage(null);
@@ -649,7 +652,7 @@ const RangeTraderPage = () => {
                 method: 'POST',
                 body: {
                     op: 'start',
-                    ...(signalDraft ? { signal_id: signalDraft.id, signal_version: signalDraft.version } : {}),
+                    ...(signalDraft ? { signal_id: signalDraft.id, signal_version: signalDraft.version, signal_entry_mode: entryMode } : {}),
                     name: `Range ${gridLabel(gridSeconds)} ${symbol}`,
                     deriv_connection_id: id,
                     deadline_after_seconds: deadlineSeconds,
@@ -997,6 +1000,9 @@ const RangeTraderPage = () => {
                 {signalLoadError || (signalDraft ? `${signalDraft.title} · ${localize('Signal expires')} ${localTime(signalDraft.schedule.expires_at)}` : localize('Loading signal settings…'))}
                 {signalDraft && nowMs < signalActivation && <p>{localize('Starts are available from')} {localTime(signalDraft.schedule.entry_window_start)}</p>}
                 {signalDraft && nowMs >= signalExpiry && <p>{localize('This signal has expired.')}</p>}
+                {signalDraft && nowMs >= signalActivation && nowMs < signalExpiry && signalCandleBlocked && (
+                    <p>{localize('No eligible candle remains in the entry window. Enter now is available until the signal expires.')}</p>
+                )}
                 <button type='button' className='range-btn range-btn--ghost' onClick={() => {
                     const params = new URLSearchParams(location.search);
                     params.delete('signal');
@@ -1370,11 +1376,18 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning) || signalStartBlocked}
-                        onClick={startSession}
+                        disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning) || signalStartBlocked || signalCandleBlocked}
+                        onClick={() => void startSession()}
                     >
-                        <Play size={15} /> {localize('Start')}
+                        <Play size={15} /> {localize(signalId ? 'Sync to next candle' : 'Start')}
                     </button>
+                    {signalId && (
+                        <button type='button' className='range-btn range-btn--primary'
+                            disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning) || signalStartBlocked}
+                            onClick={() => void startSession('now')}>
+                            <Play size={15} /> {localize('Enter now')}
+                        </button>
+                    )}
                     <button className='range-btn range-btn--ghost' disabled={busy || !active} onClick={stopSession}>
                         <Square size={15} /> {localize('Stop')}
                     </button>

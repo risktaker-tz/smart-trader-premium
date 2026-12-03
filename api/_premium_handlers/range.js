@@ -439,6 +439,11 @@ module.exports = async (req, res) => {
             });
 
             if (body.signal_id != null) {
+                const entryMode = body.signal_entry_mode ?? 'candle';
+                if (!['candle', 'now'].includes(entryMode)) {
+                    return sendJson(res, 400, { error: 'Select a valid signal entry mode.' });
+                }
+                const enterNow = entryMode === 'now';
                 const signalId = String(body.signal_id);
                 const version = Number(body.signal_version);
                 if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(signalId) ||
@@ -484,8 +489,9 @@ module.exports = async (req, res) => {
                 }
                 const memberCutoff = Math.min(Date.parse(source.signal_expires_at),
                     strategy.trading_deadline_utc ? Date.parse(strategy.trading_deadline_utc) : Infinity);
-                const deadline = Math.min(memberCutoff, Date.parse(source.entry_window_end));
-                const firstEntry = nextBoundaryMs(Math.max(SYSTEM_CLOCK.nowMs() + 1, Date.parse(source.entry_window_start)), grid);
+                const requestedAt = SYSTEM_CLOCK.nowMs();
+                const deadline = enterNow ? memberCutoff : Math.min(memberCutoff, Date.parse(source.entry_window_end));
+                const firstEntry = enterNow ? requestedAt : nextBoundaryMs(requestedAt + 1, grid);
                 if (!Number.isFinite(deadline) || firstEntry >= deadline) {
                     return sendJson(res, 409, { error: 'There is no eligible entry before the signal expiry or your trading deadline.' });
                 }
@@ -493,7 +499,8 @@ module.exports = async (req, res) => {
                     p_user_id: user.id, p_signal_id: signalId, p_connection_id: conn.row.id, p_version: version,
                     p_plan: {
                         range_editor: true,
-                        first_entry_utc: new Date(firstEntry).toISOString(),
+                        entry_mode: entryMode,
+                        ...(enterNow ? {} : { first_entry_utc: new Date(firstEntry).toISOString() }),
                         member_expires_at: new Date(memberCutoff).toISOString(),
                         strategy: { ...strategy, signal_source_id: signalId, signal_candle_entries: true, trading_deadline_utc: new Date(deadline).toISOString() },
                         layer,
@@ -509,7 +516,8 @@ module.exports = async (req, res) => {
                 const armed = result.already_taken ? true : await req.rangeScheduler?.arm(session.id);
                 return sendJson(res, 200, { session, scheduler_armed: armed !== false,
                     note: result.already_taken ? 'This signal already has a Range Trader session.' : armed === false
-                        ? 'Signal session saved. The scheduler will retry the handoff.' : 'Signal session saved on the candle grid.' });
+                        ? 'Signal session saved. The scheduler will retry the handoff.' : enterNow
+                            ? 'Immediate signal entry was queued for execution.' : 'Signal session saved on the candle grid.' });
             }
 
             const session = await startSession(deps, {
