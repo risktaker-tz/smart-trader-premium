@@ -111,7 +111,7 @@ it('loads selectable contracts and publishes the chosen terms when the Worker ca
         expect(within(direction).getByRole('option', { name: 'Fall' })).toBeInTheDocument();
         fireEvent.change(direction, { target: { value: 'call' } });
         fireEvent.change(screen.getByRole('combobox', { name: 'Purchase duration' }), { target: { value: '5m' } });
-        fireEvent.click(screen.getByRole('button', { name: 'Publish', exact: true }));
+        fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
         await screen.findByText('Signal published.');
         expect(read).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledWith({ contracts_for: '1HZ100V', req_id: 1 });
