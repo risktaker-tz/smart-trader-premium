@@ -177,30 +177,43 @@ module.exports = async (req, res) => {
                 });
             }
 
-            if (tab === 'history') {
+            if (tab === 'history' || tab === 'all') {
                 const page = Number(url.searchParams.get('page') || '1');
                 if (!Number.isSafeInteger(page) || page < 1 || page > Math.floor(Number.MAX_SAFE_INTEGER / 40)) {
-                    return sendJson(res, 400, { error: 'Invalid signal history page' });
+                    return sendJson(res, 400, { error: 'Invalid signal page' });
                 }
                 const pageSize = 40;
                 const start = (page - 1) * pageSize;
-                const now = new Date().toISOString();
-                const { data: history, error } = await supabase
-                    .from('signals')
-                    .select(MEMBER_COLUMNS)
-                    .is('deleted_at', null)
-                    .neq('status', 'draft')
-                    .or(`status.in.(revoked,expired_pending_settlement,archived),signal_expires_at.lte.${now}`)
-                    .order('publish_at', { ascending: false, nullsFirst: false })
+                const now = Date.now();
+                const serverTime = new Date(now).toISOString();
+                let query = supabase.from('signals').select(MEMBER_COLUMNS).is('deleted_at', null).neq('status', 'draft');
+                if (tab === 'history') {
+                    query = query.or(`status.in.(revoked,expired_pending_settlement,archived),signal_expires_at.lte.${serverTime}`);
+                }
+                const { data, error } = await query
+                    .order(tab === 'all' ? 'published_at' : 'publish_at', { ascending: false, nullsFirst: false })
                     .order('created_at', { ascending: false })
                     .order('id', { ascending: false })
                     .range(start, start + pageSize);
                 if (error) throw error;
-                const historyPage = (history || []).slice(0, pageSize);
+
+                const pageRows = (data || []).slice(0, pageSize);
+                let nextTransition = Infinity;
+                if (tab === 'all') {
+                    for (const row of pageRows) {
+                        if (['revoked', 'archived', 'expired_pending_settlement'].includes(row.status)) continue;
+                        const expiry = Date.parse(row.signal_expires_at);
+                        for (const value of [row.publish_at, row.entry_window_start, row.preferred_entry_at, row.signal_expires_at]) {
+                            const time = Date.parse(value);
+                            if (time > now && time <= expiry) nextTransition = Math.min(nextTransition, time);
+                        }
+                    }
+                }
                 return sendJson(res, 200, {
-                    signals: historyPage.map(row => toMemberDto(row, followedIds.has(row.id))),
-                    next_page: (history || []).length > pageSize ? page + 1 : null,
-                    server_time: now,
+                    signals: pageRows.map(row => toMemberDto(row, followedIds.has(row.id), now)),
+                    next_page: (data || []).length > pageSize ? page + 1 : null,
+                    next_transition_at: Number.isFinite(nextTransition) ? new Date(nextTransition).toISOString() : null,
+                    server_time: serverTime,
                 });
             }
 

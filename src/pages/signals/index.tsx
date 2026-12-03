@@ -21,9 +21,10 @@ type TSignalPosition = {
     expiry_time_utc: string | null;
 };
 
-type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
+type TTab = 'all' | 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
 
 const TABS: Array<{ key: TTab; label: string }> = [
+    { key: 'all', label: 'All signals' },
     { key: 'live', label: 'Live' },
     { key: 'upcoming', label: 'Upcoming' },
     { key: 'paused', label: 'Paused' },
@@ -63,12 +64,13 @@ const SignalsPage = () => {
         navigate({ pathname: '/home', search: params.toString(), hash: `#${tab}` });
     };
     const loadIntoRangeTrader = (signalId: string) => openWorkspace('range_trader', new URLSearchParams({ signal: signalId }));
-    const [tab, setTab] = useState<TTab>('live');
+    const [tab, setTab] = useState<TTab>('all');
     const [signals, setSignals] = useState<TSignal[]>([]);
     const [loading, setLoading] = useState(true);
     const [nextTransition, setNextTransition] = useState<number | null>(null);
-    const [nextHistoryPage, setNextHistoryPage] = useState<number | null>(null);
+    const [nextPage, setNextPage] = useState<number | null>(null);
     const requestId = useRef(0);
+    const loadedPage = useRef(1);
     const [error, setError] = useState('');
     const [detail, setDetail] = useState<TSignalDetail | null>(null);
     const detailsPanel = useRef<HTMLElement | null>(null);
@@ -94,8 +96,9 @@ const SignalsPage = () => {
             if (!quiet) setLoading(true);
             setError('');
             if (page === 1 && !quiet) {
+                loadedPage.current = 1;
                 setSignals([]);
-                setNextHistoryPage(null);
+                setNextPage(null);
             }
             const response = await premiumRequest<{ signals: TSignal[]; next_page?: number | null; server_time?: string; next_transition_at?: string | null }>('/signals', {
                 query: { tab: which, page: String(page) },
@@ -105,13 +108,25 @@ const SignalsPage = () => {
                 setError(response.error || translate('Failed to load signals.'));
             } else {
                 const results = response.data?.signals || [];
-                setSignals(previous => page === 1
-                    ? results
-                    : [...previous, ...results.filter(signal => !previous.some(item => item.id === signal.id))]);
-                setNextHistoryPage(response.data?.next_page ?? null);
+                const keepLoadedPages = which === 'all' && page === 1 && quiet && loadedPage.current > 1;
+                setSignals(previous => {
+                    if (keepLoadedPages) {
+                        const pageIds = new Set(results.map(signal => signal.id));
+                        return [...results, ...previous.filter(signal => !pageIds.has(signal.id))];
+                    }
+                    if (page === 1) return results;
+                    const existingIds = new Set(previous.map(signal => signal.id));
+                    return [...previous, ...results.filter(signal => !existingIds.has(signal.id))];
+                });
+                if (!keepLoadedPages) {
+                    loadedPage.current = page;
+                    setNextPage(response.data?.next_page ?? null);
+                }
                 const transition = response.data?.next_transition_at;
                 const serverTime = response.data?.server_time;
-                setNextTransition(transition && serverTime ? Date.now() + Date.parse(transition) - Date.parse(serverTime) : null);
+                const next = transition && serverTime ? Date.now() + Date.parse(transition) - Date.parse(serverTime) : null;
+                setNextTransition(previous => page > 1 && previous !== null && next !== null
+                    ? Math.min(previous, next) : page > 1 ? previous ?? next : next);
             }
             setLoading(false);
         },
@@ -125,11 +140,11 @@ const SignalsPage = () => {
     }, [tab, load]);
 
     useEffect(() => {
-        if (nextTransition === null || tab === 'history' || !Number.isFinite(nextTransition)) return;
+        if (loading || nextTransition === null || tab === 'history' || !Number.isFinite(nextTransition)) return;
         const timeout = window.setTimeout(() => void load(tab, 1, true),
             Math.min(Math.max(250, nextTransition - Date.now() + 100), 2_147_483_647));
         return () => window.clearTimeout(timeout);
-    }, [nextTransition, tab, load]);
+    }, [loading, nextTransition, tab, load]);
 
     useEffect(() => {
         if (detail) detailsPanel.current?.scrollIntoView?.({ block: 'nearest' });
@@ -183,7 +198,7 @@ const SignalsPage = () => {
                         onClick={() => setTab(item.key)}
                         aria-current={tab === item.key ? 'true' : undefined}
                     >
-                        {item.label}
+                        {localize(item.label)}
                     </button>
                 ))}
             </nav>
@@ -313,9 +328,9 @@ const SignalsPage = () => {
                 })}
             </div>
 
-            {nextHistoryPage !== null && (
-                <button className='signals-btn signals-btn--ghost' disabled={loading} onClick={() => void load(tab, nextHistoryPage)}>
-                    {localize('Load older signals')}
+            {nextPage !== null && (
+                <button className='signals-btn signals-btn--ghost' disabled={loading} onClick={() => void load(tab, nextPage)}>
+                    {localize('Load more signals')}
                 </button>
             )}
 

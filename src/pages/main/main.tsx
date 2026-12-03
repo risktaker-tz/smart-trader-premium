@@ -134,6 +134,7 @@ const AppWrapper = observer(() => {
     const is_dashboard_focused = active_tab === DASHBOARD;
     const is_payments_focused = active_tab === DBOT_TABS.PAYMENTS;
     const is_range_trader_focused = active_tab === DBOT_TABS.RANGE_TRADER;
+    const is_live_signals_focused = active_tab === DBOT_TABS.LIVE_SIGNALS;
 
     // ── Trading Lab keep-alive mount (MASTER INTEGRATION §6.6 — global
     // session ownership) ──
@@ -700,7 +701,9 @@ const AppWrapper = observer(() => {
                                         <ChunkLoader message={localize('Please wait, loading live signals...')} />
                                     }
                                 >
-                                    <SignalsPage />
+                                    <div className='signals-scroll'>
+                                        <SignalsPage />
+                                    </div>
                                 </Suspense>
                             </div>
                         </Tabs>
@@ -733,7 +736,7 @@ const AppWrapper = observer(() => {
             </div>
             {is_range_trader_focused && <div id='range-run-panel-host' className={isDesktop ? 'main__run-strategy-wrapper' : undefined} />}
             <DesktopWrapper>
-                {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && !is_range_trader_focused && (
+                {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && !is_range_trader_focused && !is_live_signals_focused && (
                     <div className='main__run-strategy-wrapper'>
                         {is_drawer_open && <RunStrategy />}
                         <RunPanel />
@@ -748,7 +751,7 @@ const AppWrapper = observer(() => {
                     !is_home_focused &&
                     !is_dashboard_focused &&
                     !is_payments_focused &&
-                    !is_range_trader_focused && <RunPanel />}
+                    !is_range_trader_focused && !is_live_signals_focused && <RunPanel />}
             </MobileWrapper>
             <Dialog
                 cancel_button_text={cancel_button_text || localize('Cancel')}
