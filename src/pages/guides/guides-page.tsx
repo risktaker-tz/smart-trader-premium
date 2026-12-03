@@ -34,9 +34,9 @@ const GuidesPage = () => {
                 )}
                 {guides && guides.length > 0 && (
                     <div className='free-bots__guides-grid'>
-                        {guides.map(guide => (
+                        {guides.map((guide, index) => (
                             <article className='free-bots__guide-card' key={guide.id}>
-                                <p className='free-bots__guide-id'>{localize('Guide No. {{ id }}', { id: guide.id })}</p>
+                                <p className='free-bots__guide-id'>{localize('Guide No. {{ id }}', { id: index + 1 })}</p>
                                 <h2 className='free-bots__guide-title'>{guide.title}</h2>
                                 <p className='free-bots__guide-content'>{guide.content}</p>
                             </article>
