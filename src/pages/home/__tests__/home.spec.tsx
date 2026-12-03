@@ -1,4 +1,4 @@
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -27,6 +27,8 @@ jest.mock('@/utils/supabase/adminGuides', () => ({
     getActiveNotifications: () => [],
 }));
 
+const Path = () => <output>{useLocation().pathname}</output>;
+
 describe('<Home /> shortcuts', () => {
     it('shows the approved shortcut cards and omits excluded modules', async () => {
         const handleMoreTabClick = jest.fn();
@@ -35,6 +37,7 @@ describe('<Home /> shortcuts', () => {
         render(
             <MemoryRouter>
                 <Home handleTabChange={jest.fn()} handleMoreTabClick={handleMoreTabClick} />
+                <Path />
             </MemoryRouter>
         );
 
@@ -43,14 +46,17 @@ describe('<Home /> shortcuts', () => {
 
         // Auto Pattern Detector was removed by the approved exclusions pass.
         expect(cardLabels).not.toContain('Auto Pattern Detector');
-        expect(cardLabels.indexOf('Live Signals')).toBe(cardLabels.indexOf('Premium Range Trader') - 1);
+        expect(cardLabels.indexOf('Live Signals')).toBe(cardLabels.indexOf('Active Trades') - 1);
         expect(cardLabels.indexOf('Trading Journal')).toBeGreaterThan(cardLabels.indexOf('Trading Lab'));
-        expect(cardLabels.indexOf('Active Trades')).toBe(cardLabels.indexOf('Trading Journal') + 1);
+        expect(cardLabels.indexOf('Live Signals')).toBe(cardLabels.indexOf('Trading Journal') + 1);
 
         await userEvent.click(screen.getByRole('button', { name: /Live Signals/i }));
         expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.LIVE_SIGNALS);
 
         await userEvent.click(screen.getByRole('button', { name: /Trading Journal/i }));
         expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.TRADING_JOURNAL);
+
+        await userEvent.click(screen.getByRole('button', { name: /Guides/i }));
+        expect(screen.getByText('/guides')).toBeInTheDocument();
     });
 });
