@@ -14,18 +14,17 @@ jest.mock('@/hooks/useStore', () => ({
     }),
 }));
 
-jest.mock('@/hooks/usePublicFeatureFlags', () => () => ({
-    flags: { payment_agents_enabled: false },
-    isLoaded: true,
+jest.mock('@/components/premium/premium-context', () => ({
+    usePremiumAccess: () => ({ me: null }),
+}));
+
+jest.mock('@/utils/premium/api', () => ({
+    fetchPublishedStrategies: () => Promise.resolve([]),
 }));
 
 jest.mock('@/utils/supabase/adminGuides', () => ({
     fetchAdminGuides: () => Promise.resolve([]),
     getActiveNotifications: () => [],
-}));
-
-jest.mock('@/utils/supabase/competitions', () => ({
-    fetchPublicCompetitionSummary: () => Promise.resolve(null),
 }));
 
 describe('<Home /> shortcuts', () => {
@@ -44,9 +43,12 @@ describe('<Home /> shortcuts', () => {
 
         // Auto Pattern Detector was removed by the approved exclusions pass.
         expect(cardLabels).not.toContain('Auto Pattern Detector');
-        // The approved order: Trading Lab → Trading Journal → Active Trades.
-        expect(cardLabels.indexOf('Trading Journal')).toBe(cardLabels.indexOf('Trading Lab') + 1);
+        expect(cardLabels.indexOf('Live Signals')).toBe(cardLabels.indexOf('Premium Range Trader') - 1);
+        expect(cardLabels.indexOf('Trading Journal')).toBeGreaterThan(cardLabels.indexOf('Trading Lab'));
         expect(cardLabels.indexOf('Active Trades')).toBe(cardLabels.indexOf('Trading Journal') + 1);
+
+        await userEvent.click(screen.getByRole('button', { name: /Live Signals/i }));
+        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.LIVE_SIGNALS);
 
         await userEvent.click(screen.getByRole('button', { name: /Trading Journal/i }));
         expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.TRADING_JOURNAL);
