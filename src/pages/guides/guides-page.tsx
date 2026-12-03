@@ -20,7 +20,7 @@ const GuidesPage = () => {
 
     return (
         <main className='free-bots premium-guides'>
-            <Link to='/home'>{localize('Back to Home')}</Link>
+            <Link to='/'>{localize('Back to Home')}</Link>
             <section className='free-bots__guides' aria-labelledby='premium-guides-title'>
                 <div className='free-bots__header'>
                     <h1 id='premium-guides-title' className='free-bots__title'>{localize('Guides')}</h1>
