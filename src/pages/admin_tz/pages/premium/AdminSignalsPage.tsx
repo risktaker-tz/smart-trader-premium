@@ -9,6 +9,7 @@ import { TAdminSignal } from './types';
 import { SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { nextOpenSignalBoundary } from '@/utils/premium/signal-opening';
+import { nextBoundaryMs } from '@/lib/range-trader/clock';
 import { loadSignalCatalog, type SignalMarket, type SignalContractFamily, type SignalDurationRange } from '@/utils/premium/signal-catalog';
 import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
 
@@ -19,6 +20,7 @@ const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 
 const DAY_SECONDS = UNIT_SECONDS.d;
 const CUSTOM_DAYS = 'custom-days';
+const SUGGESTED_ENTRY_COUNT = 3;
 
 const DURATION_PRESETS = [
     ...Array.from({ length: 55 }, (_, index) => index + 5).map(value => ({ value, unit: 'm', label: `${value} min` })),
@@ -47,7 +49,7 @@ const emptyDraft = {
     duration_unit: '',
     scheduled_at: '',
     signal_expires_at: '',
-    suggested_max_attempts: '',
+    suggested_max_attempts: String(SUGGESTED_ENTRY_COUNT),
     max_recovery_attempts: 0,
     progression_type: 'none',
     stop_on_first_win: true,
@@ -193,7 +195,13 @@ const AdminSignalsPage = () => {
     const currentOpening = opening?.symbol === draft.symbol && opening.grid === grid ? opening : null;
     const scheduledAt = manualSchedule ? fromLocalInput(draft.scheduled_at) : currentOpening?.at ? new Date(currentOpening.at).toISOString() : '';
     const scheduledInput = manualSchedule ? draft.scheduled_at : toLocalInput(scheduledAt);
-    const expiresAt = fromLocalInput(draft.signal_expires_at);
+    const firstEntry = scheduledAt && grid ? nextBoundaryMs(Date.parse(scheduledAt), grid) : null;
+    const suggestedExpiry = firstEntry === null ? '' :
+        new Date(firstEntry + SUGGESTED_ENTRY_COUNT * grid * 1000).toISOString();
+    const expiresAt = draft.signal_expires_at ? fromLocalInput(draft.signal_expires_at) : suggestedExpiry;
+    const expiryInput = draft.signal_expires_at || toLocalInput(suggestedExpiry);
+    const suggestedEntries = firstEntry === null ? [] : Array.from({ length: SUGGESTED_ENTRY_COUNT }, (_, index) =>
+        firstEntry + index * grid * 1000).filter(at => at < Date.parse(expiresAt));
     const scheduleValid = Boolean(scheduledAt && expiresAt && expiresAt > scheduledAt);
     const titleLength = draft.title.trim().length;
     const canSave = Boolean(selectedContract && direction && (titleLength === 0 || titleLength >= 3) &&
@@ -510,10 +518,28 @@ const AdminSignalsPage = () => {
                         </div>
                         <label className='premium-field'>
                             <span>{localize('Signal expiry')}</span>
-                            <input type='datetime-local' value={draft.signal_expires_at} min={scheduledInput || undefined} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
-                            <small className='premium-page__hint'>{localize('Members can access the signal until this time.')}</small>
+                            <input type='datetime-local' value={expiryInput} min={scheduledInput || undefined} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
+                            <small className='premium-page__hint'>{localize('Defaults to the close of the third candle.')}</small>
                         </label>
-                        {scheduledInput && draft.signal_expires_at && !scheduleValid && (
+                        {draft.signal_expires_at && suggestedExpiry && (
+                            <div>
+                                <button type='button' className='premium-btn premium-btn--ghost'
+                                    onClick={() => setDraft(current => ({ ...current, signal_expires_at: '' }))}>
+                                    {localize('Use suggested expiry')}
+                                </button>
+                            </div>
+                        )}
+                        {suggestedEntries.length > 0 && (
+                            <div>
+                                <p className='premium-page__hint'>{localize('Suggested entry openings')}</p>
+                                <ol aria-label={localize('Suggested entry openings')}>
+                                    {suggestedEntries.map(at => (
+                                        <li key={at}><time dateTime={new Date(at).toISOString()}>{new Date(at).toLocaleString()}</time></li>
+                                    ))}
+                                </ol>
+                            </div>
+                        )}
+                        {scheduledInput && expiryInput && !scheduleValid && (
                             <p role='alert'>{localize('Signal expiry must be after the scheduled time.')}</p>
                         )}
                         <label className='premium-field'>

@@ -189,10 +189,26 @@ it('ends presets at one day and uses the custom purchase duration for the next o
     const schedule = screen.getByLabelText(/Scheduled time/) as HTMLInputElement;
     await waitFor(() => expect(schedule.value).not.toBe(''));
     const suggested = schedule.value;
+    const expiry = screen.getByLabelText(/Signal expiry/) as HTMLInputElement;
+    const openings = screen.getByRole('list', { name: 'Suggested entry openings' });
+    const entryTimes = within(openings).getAllByRole('listitem').map(item =>
+        Date.parse(item.querySelector('time')!.dateTime));
+    expect(entryTimes).toHaveLength(3);
+    expect(entryTimes[1] - entryTimes[0]).toBe(3 * 86400000);
+    expect(entryTimes[2] - entryTimes[1]).toBe(3 * 86400000);
+    expect(new Date(expiry.value).getTime() - entryTimes[2]).toBe(3 * 86400000);
+    const maxPurchases = screen.getByRole('spinbutton', { name: /Suggested maximum purchases/ });
+    expect(maxPurchases).toHaveValue(3);
+    fireEvent.change(maxPurchases, { target: { value: '5' } });
+    expect(maxPurchases).toHaveValue(5);
+    fireEvent.change(expiry, { target: { value: '2028-01-15T08:00' } });
     fireEvent.change(schedule, { target: { value: '2027-01-04T08:00' } });
     expect(custom).toHaveValue(3);
     expect(schedule).toHaveValue('2027-01-04T08:00');
     fireEvent.click(screen.getByRole('button', { name: 'Use next candle opening' }));
     expect(schedule).toHaveValue(suggested);
     expect(custom).toHaveValue(3);
+    expect(expiry).toHaveValue('2028-01-15T08:00');
+    fireEvent.click(screen.getByRole('button', { name: 'Use suggested expiry' }));
+    expect(new Date(expiry.value).getTime() - entryTimes[2]).toBe(3 * 86400000);
 });
