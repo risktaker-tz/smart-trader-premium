@@ -308,6 +308,7 @@ const RangeTraderPage = () => {
     const [sessions, setSessions] = useState<Array<{ session: TSession; layers: TLayer[]; open_contracts: TContract[] }>>([]);
     const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
     const [journal, setJournal] = useState<TJournalEntry[]>([]);
+    const [displayBaseline, setDisplayBaseline] = useState<string | null>(null);
     const [selectedContracts, setSelectedContracts] = useState<Set<string>>(new Set());
     const [selectedJournal, setSelectedJournal] = useState<Set<string>>(new Set());
     const [message, setMessage] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
@@ -509,10 +510,14 @@ const RangeTraderPage = () => {
     const resetRangeDisplay = async () => {
         if (!(await guard())) return;
         try {
-            const res = await premiumRequest<{ reset?: boolean }>('/range', { method: 'POST', body: { op: 'reset_display' } });
-            if (res.ok && res.data?.reset) notify('info', localize('Range display reset. Events after this point appear normally; open positions stay visible.'));
-            else notify('error', res.error || localize('Reset failed.'));
+            const res = await premiumRequest<{ reset?: boolean; baseline?: string }>('/range', { method: 'POST', body: { op: 'reset_display' } });
+            if (!res.ok || !res.data?.reset || !res.data.baseline) {
+                notify('error', res.error || localize('Reset failed.'));
+                return;
+            }
+            setDisplayBaseline(res.data.baseline);
             setJournal([]);
+            notify('info', localize('Range display reset. Events after this point appear normally; open positions stay visible.'));
             await Promise.all([loadSessions(), loadJournal()]);
         } finally {
             setBusy(false);
@@ -969,6 +974,7 @@ const RangeTraderPage = () => {
         <div className='range-trader'>
             <RangeActivityDrawer
                     session={active?.session ?? null}
+                    displayBaseline={displayBaseline}
                     journal={active ? journal.filter(entry => entry.session_id === active.session.id) : []}
                     busy={busy}
                     notice={message}

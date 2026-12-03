@@ -351,7 +351,7 @@ module.exports = async (req, res) => {
                         row.range_layers.config.stopped_contracts.includes(row.id)
                     ),
                 }));
-                return sendJson(res, 200, { transactions });
+                return sendJson(res, 200, { transactions, display_baseline: baseline });
             }
 
             if (op === 'journal') {

@@ -11,6 +11,7 @@ import { observer } from 'mobx-react-lite';
 import { premiumRequest } from '@/utils/premium/api';
 import { groupJournalEntries, type JournalEntryLike } from './journal-group';
 import Dialog from '@/components/shared_ui/dialog';
+import { isOpenRangeTrade as isOpen, rangeDrawerDisplay } from './activity-display';
 
 type Session = {
     id: string;
@@ -43,6 +44,7 @@ type Transaction = {
 
 type Props = {
     session: Session | null;
+    displayBaseline: string | null;
     journal: JournalEntryLike[];
     busy: boolean;
     notice: { tone: 'info' | 'error'; text: string } | null;
@@ -56,10 +58,10 @@ type Props = {
 };
 
 
-const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconnect, onStopContract, onSellContract, onReset }: Props) => {
+const RangeActivityDrawer = observer(({ session, displayBaseline, journal, busy, notice, onReconnect, onStopContract, onSellContract, onReset }: Props) => {
     const { run_panel } = useStore();
     const [host, setHost] = useState<HTMLElement | null>(null);
-    const [activity, setActivity] = useState<{ id: string; trades: Transaction[]; error?: string } | null>(null);
+    const [activity, setActivity] = useState<{ id: string; trades: Transaction[]; baseline?: string | null; error?: string } | null>(null);
     const [isResetDialogOpen, setResetDialogOpen] = useState(false);
     const sessionId = session?.id;
 
@@ -68,38 +70,40 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
         if (!sessionId || !run_panel.is_drawer_open) return;
         let current = true;
         const refresh = async () => {
-            const response = await premiumRequest<{ transactions: Transaction[] }>('/range', {
+            const response = await premiumRequest<{ transactions: Transaction[]; display_baseline?: string | null }>('/range', {
                 query: { op: 'transactions', session_id: sessionId },
             });
             if (!current) return;
-            if (response.ok && response.data) setActivity({ id: sessionId, trades: response.data.transactions });
+            if (response.ok && response.data) setActivity({ id: sessionId, trades: response.data.transactions, baseline: response.data.display_baseline });
             else setActivity({ id: sessionId, trades: [], error: response.error || localize('Could not load transactions.') });
         };
         void refresh();
         const timer = window.setInterval(() => void refresh(), 10000);
         return () => { current = false; window.clearInterval(timer); };
-    }, [sessionId, run_panel.is_drawer_open]);
+    }, [displayBaseline, sessionId, run_panel.is_drawer_open]);
 
     if (!host) return null;
     const current = activity?.id === sessionId ? activity : null;
     const empty = localize('Start a Range Trader session to see activity.');
-    const isOpen = (trade: Transaction) => ['open', 'buy_outcome_unknown'].includes(trade.status);
-    const trades = current?.trades ?? [];
+    const serverBaseline = current?.baseline ?? '';
+    const baseline = displayBaseline && displayBaseline > serverBaseline ? displayBaseline : serverBaseline || null;
+    const { visible: trades, statistics } = rangeDrawerDisplay(current?.trades ?? [], baseline);
+    const visibleJournal = baseline ? journal.filter(entry => Date.parse(entry.at_utc) >= Date.parse(baseline)) : journal;
     const latestTrades = [...trades.filter(isOpen), ...trades.filter(trade => !isOpen(trade))];
     return createPortal(
         <>
         <RunPanel activity={{
             onReset: onReset ? () => setResetDialogOpen(true) : undefined,
-            isResetDisabled: journal.length === 0 && (current?.trades.length ?? 0) === 0,
+            isResetDisabled: visibleJournal.length === 0 && trades.length === 0,
             statistics: session && current && !current.error ? {
                 currency: session.currency,
-                total_stake: current.trades.reduce((sum, trade) => sum + Number(trade.stake), 0),
-                total_payout: current.trades.reduce((sum, trade) =>
-                    trade.profit === null ? sum : sum + Number(trade.stake) + Number(trade.profit), 0),
-                total_profit: Number(session.cumulative_pl),
-                number_of_runs: session.trade_count,
-                won_contracts: session.win_count,
-                lost_contracts: session.loss_count,
+                ...statistics,
+                ...(!baseline && {
+                    total_profit: Number(session.cumulative_pl),
+                    number_of_runs: session.trade_count,
+                    won_contracts: session.win_count,
+                    lost_contracts: session.loss_count,
+                }),
             } : undefined,
             summary: <div className='run-panel-tab__content range-run-summary'>
                 {(notice || busy) && <p role='status'>{notice?.text ?? localize('Checking Range Trader…')}</p>}
@@ -163,8 +167,8 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
                     {!sessionId && <p>{empty}</p>}
                     {sessionId && !current && <p role='status'>{localize('Loading transactions…')}</p>}
                     {current?.error && <p role='status'>{current.error}</p>}
-                    {current && !current.error && current.trades.length === 0 && <p>{localize('No transactions for this session yet.')}</p>}
-                    {current?.trades.map(trade => {
+                    {current && !current.error && trades.length === 0 && <p>{localize('No transactions for this session yet.')}</p>}
+                    {trades.map(trade => {
                         const chainStopped = Boolean(trade.chain_stopped);
                         return <div key={trade.id} className='range-run-transactions__row'>
                             {trade.layer_id && <p className='range-run-transactions__layer'>
@@ -195,8 +199,8 @@ const RangeActivityDrawer = observer(({ session, journal, busy, notice, onReconn
             </div>,
             journal: <div className='journal run-panel-tab__content--no-stat range-run-journal'>
                 <div className='journal__item-list'>
-                    {journal.length === 0 && <p>{localize('No journal entries for this session yet.')}</p>}
-                    {groupJournalEntries(journal).map(group => {
+                    {visibleJournal.length === 0 && <p>{localize('No journal entries for this session yet.')}</p>}
+                    {groupJournalEntries(visibleJournal).map(group => {
                         const first = group.entries[0];
                         const date = new Date(group.last_at_utc);
                         const timeRange = group.count > 1

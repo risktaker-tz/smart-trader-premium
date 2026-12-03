@@ -21,7 +21,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - name: Verify Live Signals
-        run: npx jest --runInBand api/__tests__/premium-signals-validation.test.js src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
+        run: npx jest --runInBand api/__tests__/premium-signals-validation.test.js src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx src/pages/range-trader/__tests__/activity-display.spec.ts
       - run: npm run build
         env:
           WORKERS_CI_COMMIT_SHA: ${{ github.sha }}
@@ -31,7 +31,7 @@ jobs:
           SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
       - name: Verify current production baseline
         run: |
-          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "24d670cbcc00f02db2d5c29f15c9d8b9a0ce1819"'
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "d3341871071661c72b02302d141cfbf5f924c31f"'
       - name: Deploy to Cloudflare Workers
         run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
         env:
