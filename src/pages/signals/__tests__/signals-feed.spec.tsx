@@ -21,9 +21,11 @@ it('shows all signal statuses on entry and appends older pages without replacing
     const request = jest.mocked(premiumRequest);
     request.mockResolvedValueOnce({
         ok: true,
+        status: 200,
         data: { signals: [signal('Upcoming signal', 'scheduled'), signal('Live signal', 'live')], next_page: 2 },
     }).mockResolvedValueOnce({
         ok: true,
+        status: 200,
         data: { signals: [signal('Live signal', 'live'), signal('Expired signal', 'expired_pending_settlement')], next_page: null },
     });
     render(<MemoryRouter><SignalsPage /></MemoryRouter>);
