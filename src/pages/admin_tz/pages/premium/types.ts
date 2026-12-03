@@ -15,7 +15,7 @@ export type TAdminSignal = {
     entry_window_end: string;
     preferred_entry_at: string | null;
     signal_expires_at: string;
-    short_access_minutes: number | null;
+    participation_minutes: number | null;
     candle_seconds: number | null;
     suggested_max_attempts: number | null;
     max_recovery_attempts: number;

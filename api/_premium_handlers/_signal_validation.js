@@ -49,7 +49,14 @@ const validateSignalPayload = payload => {
     if (rationale.length > 1000) errors.push('Market rationale must be at most 1000 characters');
     value.market_rationale = rationale || null;
 
-    const category = clean(payload?.category) || 'short_term';
+    const rawParticipation = payload?.participation_minutes;
+    const participationMinutes = rawParticipation == null || rawParticipation === '' ? null : Number(rawParticipation);
+    const validParticipation = participationMinutes === null ||
+        (Number.isSafeInteger(participationMinutes) && participationMinutes >= 10 && participationMinutes <= 2_147_483_647);
+    if (!validParticipation) errors.push('Participation must be at least 10 minutes and use whole minutes');
+    const category = participationMinutes !== null && validParticipation
+        ? (participationMinutes <= 45 ? 'short_term' : 'long_term')
+        : clean(payload?.category) || 'short_term';
     if (!['short_term', 'long_term'].includes(category)) errors.push('Category must be short_term or long_term');
     value.category = category;
 
@@ -123,23 +130,18 @@ const validateSignalPayload = payload => {
     value.publish_at = publishAt ?? null;
     value.preferred_entry_at = preferred ?? null;
 
-    const shortAccess = payload?.short_access_minutes == null || payload.short_access_minutes === ''
-        ? null : Number(payload.short_access_minutes);
     const candleSeconds = payload?.candle_seconds == null || payload.candle_seconds === ''
         ? null : Number(payload.candle_seconds);
     const suggestedAttempts = payload?.suggested_max_attempts == null || payload.suggested_max_attempts === ''
         ? null : Number(payload.suggested_max_attempts);
-    if (shortAccess !== null && (!Number.isInteger(shortAccess) || shortAccess < 10 || shortAccess > 45)) {
-        errors.push('Short-term access must be 10–45 minutes');
-    }
     if (candleSeconds !== null && !GRID_PRESETS_SECONDS.includes(candleSeconds)) {
         errors.push('Choose a supported candle timeframe');
     }
     if (suggestedAttempts !== null && (!Number.isSafeInteger(suggestedAttempts) || suggestedAttempts < 1 || suggestedAttempts > 21)) {
         errors.push('Suggested maximum attempts must be 1–21');
     }
-    value.short_access_minutes = category === 'short_term' ? shortAccess : null;
-    value.candle_seconds = category === 'long_term' ? candleSeconds : null;
+    value.participation_minutes = participationMinutes;
+    value.candle_seconds = category === 'long_term' ? candleSeconds ?? RANGE_MIN_SECONDS : null;
     value.suggested_max_attempts = suggestedAttempts;
     value.suggested_stake = null;
     value.max_recommended_stake = null;
@@ -188,11 +190,11 @@ const validateSignalExecutionDuration = signal => {
 };
 
 const signalAccessDeadline = signal => {
-    if (signal.category !== 'short_term' || signal.short_access_minutes == null) return null;
+    if (signal.participation_minutes == null) return null;
     const published = Date.parse(signal.published_at);
     const expiry = Date.parse(signal.signal_expires_at);
     return Number.isFinite(published) && Number.isFinite(expiry)
-        ? Math.min(published + signal.short_access_minutes * 60_000, expiry)
+        ? Math.min(published + signal.participation_minutes * 60_000, expiry)
         : null;
 };
 

@@ -1,7 +1,10 @@
 BEGIN;
 
 ALTER TABLE public.signals
-    ADD COLUMN short_access_minutes integer CHECK (short_access_minutes BETWEEN 10 AND 45),
+    ADD COLUMN participation_minutes integer CHECK (
+        (category = 'short_term' AND participation_minutes BETWEEN 10 AND 45)
+        OR (category = 'long_term' AND participation_minutes > 45)
+    ),
     ADD COLUMN candle_seconds integer CHECK (
         candle_seconds IN (300, 900, 1800, 2700)
         OR (candle_seconds BETWEEN 3600 AND 86400 AND candle_seconds % 3600 = 0)
@@ -42,9 +45,9 @@ BEGIN
     ) THEN
         RETURN jsonb_build_object('status', 409, 'error', 'The signal changed or is no longer live.');
     END IF;
-    IF s.category = 'short_term' AND s.short_access_minutes IS NOT NULL AND
-        (s.published_at IS NULL OR current_time_utc >= s.published_at + make_interval(mins => s.short_access_minutes)) THEN
-        RETURN jsonb_build_object('status', 409, 'error', 'The short-term access window has closed.');
+    IF s.participation_minutes IS NOT NULL AND
+        (s.published_at IS NULL OR current_time_utc >= s.published_at + make_interval(mins => s.participation_minutes)) THEN
+        RETURN jsonb_build_object('status', 409, 'error', 'The participation window has closed.');
     END IF;
     candle_entries := s.category = 'long_term' AND s.candle_seconds IS NOT NULL;
     grid_seconds := CASE WHEN candle_entries THEN s.candle_seconds ELSE 300 END;

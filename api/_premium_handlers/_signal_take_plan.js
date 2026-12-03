@@ -15,7 +15,7 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
     const reject = (error, status = 400) => ({ error, status });
     if (effectiveStatus(signal, now) !== 'live') return reject('This signal is no longer live.', 409);
     const accessDeadline = signalAccessDeadline(signal);
-    if (accessDeadline !== null && now >= accessDeadline) return reject('The short-term access window has closed.', 409);
+    if (accessDeadline !== null && now >= accessDeadline) return reject('The participation window has closed.', 409);
     if (Number(input.version) !== signal.version) return reject('This signal was updated. Review its latest settings.', 409);
     const durationError = validateSignalExecutionDuration(signal);
     if (durationError) return reject(durationError);

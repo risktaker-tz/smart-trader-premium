@@ -23,7 +23,7 @@ const { buildSignalTakePlan } = require('./_signal_take_plan');
 const MEMBER_COLUMNS =
     'id,title,market_rationale,category,symbol,symbol_label,contract_category,direction,barrier,' +
     'duration_value,duration_unit,publish_at,entry_window_start,entry_window_end,preferred_entry_at,' +
-    'signal_expires_at,short_access_minutes,candle_seconds,suggested_max_attempts,max_recovery_attempts,progression_type,' +
+    'signal_expires_at,participation_minutes,candle_seconds,suggested_max_attempts,max_recovery_attempts,progression_type,' +
     'stop_on_first_win,status,current_revision,version,published_at,updated_at,deleted_at';
 
 /** Active membership gate — identical rule to the /me endpoint. */
