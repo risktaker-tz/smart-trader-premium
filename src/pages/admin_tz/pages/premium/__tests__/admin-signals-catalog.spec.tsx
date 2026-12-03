@@ -58,3 +58,68 @@ it('offers a short-term window without a manual expiry and exposes the candle ti
     expect(screen.getByLabelText('Signal expiration time')).toBeInTheDocument();
     await within(screen.getByRole('combobox', { name: 'Market' })).findByRole('option', { name: 'EUR/USD' });
 });
+
+it('loads selectable contracts and publishes the chosen terms when the Worker catalog is throttled', async () => {
+    const read = jest.fn();
+    class PublicSocket {
+        onopen?: () => void;
+        onmessage?: (event: { data: string }) => void;
+        constructor() {
+            Promise.resolve().then(() => this.onopen?.());
+        }
+        send(payload: string) {
+            const message = JSON.parse(payload);
+            read(message);
+            this.onmessage?.({
+                data: JSON.stringify({
+                    req_id: message.req_id,
+                    contracts_for: { available: [
+                        { contract_type: 'CALL', min_contract_duration: '1t', max_contract_duration: '10t' },
+                        { contract_type: 'CALL', min_contract_duration: '15s', max_contract_duration: '1d' },
+                        { contract_type: 'PUT', min_contract_duration: '15s', max_contract_duration: '1d' },
+                    ] },
+                }),
+            });
+        }
+        close() {}
+    }
+    const originalSocket = globalThis.WebSocket;
+    globalThis.WebSocket = PublicSocket as unknown as typeof WebSocket;
+    request.mockImplementation(async (action, args) => {
+        if (action === 'signal_list') return { ok: true, data: { signals: [], next_page: null } };
+        if (action === 'signal_market_catalog' && !args?.symbol) {
+            return { ok: true, data: { markets: [{ symbol: '1HZ100V', label: 'Volatility 100 (1s) Index' }] } };
+        }
+        if (action === 'signal_market_catalog' && args?.symbol === '1HZ100V') {
+            return { ok: false, error: 'Deriv is temporarily limiting catalog requests.', data: { public_catalog_fallback: true } };
+        }
+        if (action === 'signal_create') return { ok: true, data: {} };
+        throw new Error(`Unexpected admin action ${action}`);
+    });
+
+    try {
+        render(<AdminSignalsPage />);
+        fireEvent.click(screen.getByRole('button', { name: 'Create signal' }));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Test Rise signal' } });
+        const market = screen.getByRole('combobox', { name: 'Market' });
+        await within(market).findByRole('option', { name: 'Volatility 100 (1s) Index' });
+        fireEvent.change(market, { target: { value: '1HZ100V' } });
+        const contract = screen.getByRole('combobox', { name: 'Contract type' });
+        await within(contract).findByRole('option', { name: 'Rise/Fall' });
+        fireEvent.change(contract, { target: { value: 'rise_fall' } });
+        const direction = screen.getByRole('combobox', { name: 'Direction' });
+        expect(within(direction).getByRole('option', { name: 'Fall' })).toBeInTheDocument();
+        fireEvent.change(direction, { target: { value: 'call' } });
+        fireEvent.change(screen.getByRole('combobox', { name: 'Purchase duration' }), { target: { value: '5m' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Publish', exact: true }));
+        await screen.findByText('Signal published.');
+        expect(read).toHaveBeenCalledTimes(1);
+        expect(read).toHaveBeenCalledWith({ contracts_for: '1HZ100V', req_id: 1 });
+        expect(request).toHaveBeenCalledWith('signal_create', expect.objectContaining({
+            publish_now: true, symbol: '1HZ100V', contract_category: 'rise_fall', direction: 'call',
+            duration_value: 5, duration_unit: 'm', category: 'short_term', participation_minutes: 10,
+        }));
+    } finally {
+        globalThis.WebSocket = originalSocket;
+    }
+});

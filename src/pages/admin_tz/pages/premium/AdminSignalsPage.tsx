@@ -8,11 +8,9 @@ import './signals-admin.scss';
 import { TAdminSignal } from './types';
 import { CANDLE_MINUTES, PARTICIPATION_UNITS, SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
+import { loadSignalCatalog, type SignalMarket, type SignalContractFamily, type SignalDurationRange } from '@/utils/premium/signal-catalog';
 import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
 
-type TMarket = { symbol: string; label: string; market?: string; market_display_name?: string; submarket?: string; submarket_display_name?: string };
-type TDurationRange = { duration_unit: string; min: number; max: number };
-type TContractFamily = { contract_type: string; duration_ranges: TDurationRange[] };
 const DIRECTIONS = ['call', 'put'] as const;
 type Direction = typeof DIRECTIONS[number];
 
@@ -94,22 +92,21 @@ const AdminSignalsPage = () => {
     const [busy, setBusy] = useState(false);
     const [showComposer, setShowComposer] = useState(false);
     const [draft, setDraft] = useState(emptyDraft);
-    const [markets, setMarkets] = useState<TMarket[]>([]);
+    const [markets, setMarkets] = useState<SignalMarket[]>([]);
     const [marketError, setMarketError] = useState('');
     const [marketRetry, setMarketRetry] = useState(0);
     const [termRetry, setTermRetry] = useState(0);
-    const [terms, setTerms] = useState<{ symbol: string; families: TContractFamily[]; error?: string } | null>(null);
+    const [terms, setTerms] = useState<{ symbol: string; families: SignalContractFamily[]; error?: string } | null>(null);
     const loadingSignals = useRef(false);
 
     useEffect(() => {
         if (!showComposer) return;
         let active = true;
         setMarketError('');
-        void premiumAdminAction<{ markets: TMarket[] }>('signal_market_catalog').then(response => {
-            if (!active) return;
-            if (response.ok && response.data) setMarkets(response.data.markets);
-            else setMarketError(response.error || 'Could not load Deriv markets.');
-        });
+        void loadSignalCatalog().then(
+            result => { if (active) setMarkets(result.markets ?? []); },
+            (error: Error) => { if (active) setMarketError(error.message); }
+        );
         return () => { active = false; };
     }, [showComposer, marketRetry]);
 
@@ -118,14 +115,10 @@ const AdminSignalsPage = () => {
         let active = true;
         const symbol = draft.symbol;
         setTerms(null);
-        void premiumAdminAction<{ families: TContractFamily[] }>('signal_market_catalog', { symbol }).then(response => {
-            if (!active) return;
-            setTerms({
-                symbol,
-                families: response.data?.families ?? [],
-                ...(!response.ok ? { error: response.error || 'Could not load Deriv contracts.' } : {}),
-            });
-        });
+        void loadSignalCatalog(symbol).then(
+            result => { if (active) setTerms({ symbol, families: result.families ?? [] }); },
+            (error: Error) => { if (active) setTerms({ symbol, families: [], error: error.message }); }
+        );
         return () => { active = false; };
     }, [draft.symbol, showComposer, termRetry]);
 
@@ -139,7 +132,7 @@ const AdminSignalsPage = () => {
     const directions = selectedContract ? DIRECTIONS.filter(direction => rangesFor(selectedContract, direction).length) : [];
     const direction = directions.find(candidate => candidate === draft.direction);
     const ranges = selectedContract && direction ? rangesFor(selectedContract, direction) : [];
-    const minDuration = (range: TDurationRange) => Math.max(range.min, Math.ceil(300 / UNIT_SECONDS[range.duration_unit]));
+    const minDuration = (range: SignalDurationRange) => Math.max(range.min, Math.ceil(300 / UNIT_SECONDS[range.duration_unit]));
     const validDuration = (value: number, unit: string) =>
         value <= 3650 && ranges.some(range => range.duration_unit === unit && value >= minDuration(range) && value <= range.max)
         && value * UNIT_SECONDS[unit] <= (selectedContract?.maxSeconds ?? 0);
@@ -383,7 +376,7 @@ const AdminSignalsPage = () => {
                             <select value={selectedContract?.value ?? ''} disabled={!contracts.length} onChange={event =>
                                 setDraft({ ...draft, contract_category: event.target.value, direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '' })
                             }>
-                                <option value=''>{localize(!draft.symbol ? 'Select a market first' : !activeTerms ? 'Loading contracts…' : 'Select a contract type')}</option>
+                                <option value=''>{localize(!draft.symbol ? 'Select a market first' : !activeTerms ? 'Loading contracts…' : activeTerms.error ? 'Contracts temporarily unavailable' : 'Select a contract type')}</option>
                                 {contracts.map(contract => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
                             </select>
                         </label>

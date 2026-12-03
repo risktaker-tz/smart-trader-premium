@@ -531,9 +531,9 @@ module.exports = async (req, res) => {
                     if (error.statusCode === 400) return sendJson(res, 400, { error: error.message });
                     if (error.statusCode === 429) {
                         res.setHeader('Retry-After', String(error.retryAfterSeconds));
-                        return sendJson(res, 429, { error: error.message });
+                        return sendJson(res, 429, { error: error.message, public_catalog_fallback: true });
                     }
-                    return sendJson(res, 502, { error: 'Deriv could not provide market information. Try again.' });
+                    return sendJson(res, 502, { error: 'Deriv could not provide market information. Try again.', public_catalog_fallback: true });
                 }
             }
 
