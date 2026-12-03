@@ -124,6 +124,24 @@ module.exports = async (req, res) => {
             const id = url.searchParams.get('id');
             const tab = url.searchParams.get('tab') || 'live';
 
+            if (tab === 'active-trades') {
+                const { data: takes, error } = await supabase.from('signal_takes')
+                    .select('signal_id,session_id').eq('user_id', user.id)
+                    .order('created_at', { ascending: false }).limit(100);
+                if (error) throw error;
+                const sessions = new Map((takes || []).map(take => [take.session_id, take.signal_id]));
+                if (sessions.size === 0) return sendJson(res, 200, { positions: [] });
+
+                const { data: positions, error: positionsError } = await supabase.from('range_contracts')
+                    .select('id,session_id,symbol,contract_type,currency,stake,status,purchase_time_utc,expiry_time_utc')
+                    .in('session_id', [...sessions.keys()]).in('status', ['open', 'unknown'])
+                    .order('purchase_time_utc', { ascending: false }).limit(100);
+                if (positionsError) throw positionsError;
+                return sendJson(res, 200, {
+                    positions: (positions || []).map(row => ({ ...row, signal_id: sessions.get(row.session_id) })),
+                });
+            }
+
             const { data: follows } = await supabase
                 .from('signal_follows')
                 .select('signal_id')

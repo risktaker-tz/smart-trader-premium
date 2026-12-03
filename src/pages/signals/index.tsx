@@ -1,5 +1,6 @@
 import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
 import { localize as translate, useTranslations } from '@deriv-com/translations';
 import './signals.scss';
@@ -8,6 +9,16 @@ import { TSignal, TSignalDetail } from './types';
 import TakeSignalDialog from './TakeSignalDialog';
 import { signalDirectionLabel, signalMoneyManagementLabel } from '@/utils/premium/signal-display';
 import { findSignalContract } from '@/utils/premium/signal-contracts';
+
+type TSignalPosition = {
+    id: string;
+    symbol: string;
+    contract_type: string;
+    stake: number;
+    currency: string;
+    status: string;
+    expiry_time_utc: string | null;
+};
 
 type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
 
@@ -52,6 +63,20 @@ const SignalsPage = () => {
     const detailsPanel = useRef<HTMLElement | null>(null);
     const [takeSignal, setTakeSignal] = useState<TSignal | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
+    const [positions, setPositions] = useState<TSignalPosition[] | null>(null);
+    const [positionsLoading, setPositionsLoading] = useState(false);
+    const [positionsError, setPositionsError] = useState('');
+
+    const loadPositions = async () => {
+        if (positionsLoading) return;
+        setPositionsLoading(true);
+        setPositionsError('');
+        const response = await premiumRequest<{ positions: TSignalPosition[] }>('/signals', { query: { tab: 'active-trades' } });
+        if (response.ok) setPositions(response.data?.positions ?? []);
+        else setPositionsError(response.error || localize('Could not load active signal trades.'));
+        setPositionsLoading(false);
+    };
+
 
     const load = useCallback(
         async (which: TTab, page = 1) => {
@@ -144,6 +169,32 @@ const SignalsPage = () => {
             </nav>
 
             {error && <div className='signals-alert signals-alert--error'>{error}</div>}
+
+            <section className='signals-inline-panel' aria-labelledby='active-signal-trades'>
+                <div className='signals-inline-panel__head'>
+                    <h3 id='active-signal-trades'>{localize('Active signal trades')}</h3>
+                    <button className='signals-btn signals-btn--ghost' type='button' disabled={positionsLoading} onClick={() => void loadPositions()}>
+                        {localize(positionsLoading ? 'Loading…' : positions === null ? 'View trades' : 'Refresh trades')}
+                    </button>
+                </div>
+                {positionsError && <p role='alert'>{positionsError}</p>}
+                {positions?.length === 0 && <p className='signals-page__hint'>{localize('No active signal trades.')}</p>}
+                {positions && positions.length > 0 && (
+                    <ul className='signals-facts'>
+                        {positions.map(position => (
+                            <li key={position.id}>
+                                <strong>{position.symbol}</strong> · {position.contract_type} · {position.stake} {position.currency}
+                                {' · '}{localize(position.status === 'open' ? 'Open' : 'Awaiting verification')}
+                                {position.expiry_time_utc && ` · ${fmtLocal(position.expiry_time_utc)}`}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+                <div className='signals-card__actions'>
+                    <Link className='signals-btn signals-btn--ghost' to='/home#range_trader'>{localize('Manage in Range Trader')}</Link>
+                    <Link className='signals-btn signals-btn--ghost' to='/home#trading_journal'>{localize('Trading Journal')}</Link>
+                </div>
+            </section>
 
             {loading && <p className='signals-page__hint' role='status'>{localize('Loading signals…')}</p>}
 
