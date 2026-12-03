@@ -17,6 +17,9 @@ type Direction = typeof DIRECTIONS[number];
 
 const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
 
+const DAY_SECONDS = UNIT_SECONDS.d;
+const CUSTOM_DAYS = 'custom-days';
+
 const DURATION_PRESETS = [
     ...Array.from({ length: 55 }, (_, index) => index + 5).map(value => ({ value, unit: 'm', label: `${value} min` })),
     ...Array.from({ length: 24 }, (_, index) => ({
@@ -24,7 +27,7 @@ const DURATION_PRESETS = [
         unit: 'h',
         label: `${index + 1} h`,
     })),
-    ...Array.from({ length: 365 }, (_, index) => index + 1).map(value => ({ value, unit: 'd', label: `${value} d` })),
+    { value: 1, unit: 'd', label: '1 day' },
 ];
 
 const durationKey = ({ value, unit }: { value: number; unit: string }) => `${value}${unit}`;
@@ -86,6 +89,7 @@ const AdminSignalsPage = () => {
     const [busy, setBusy] = useState(false);
     const [showComposer, setShowComposer] = useState(false);
     const [draft, setDraft] = useState(emptyDraft);
+    const [customDays, setCustomDays] = useState(false);
     const [manualSchedule, setManualSchedule] = useState(false);
     const [opening, setOpening] = useState<{ at?: number; error?: string; symbol: string; grid: number } | null>(null);
     const [openingCycle, setOpeningCycle] = useState(0);
@@ -132,16 +136,34 @@ const AdminSignalsPage = () => {
     const ranges = selectedContract && direction ? rangesFor(selectedContract, direction) : [];
     const minDuration = (range: SignalDurationRange) => Math.max(range.min, Math.ceil(300 / UNIT_SECONDS[range.duration_unit]));
     const validDuration = (value: number, unit: string) =>
-        value <= 3650 && ranges.some(range => range.duration_unit === unit && value >= minDuration(range) && value <= range.max)
+        Number.isInteger(value) && value <= 3650 && ranges.some(range => range.duration_unit === unit && value >= minDuration(range) && value <= range.max)
         && value * UNIT_SECONDS[unit] <= (selectedContract?.maxSeconds ?? 0);
+    const maxCustomDays = Math.min(365, Math.floor((selectedContract?.maxSeconds ?? 0) / DAY_SECONDS));
+    const customDayRanges = ranges
+        .filter(range => range.duration_unit === 'd')
+        .map(range => ({ min: Math.max(2, range.min), max: Math.min(maxCustomDays, range.max) }))
+        .filter(range => range.min <= range.max);
+    const minDays = customDayRanges.length ? Math.min(...customDayRanges.map(range => range.min)) : 2;
+    const maxDays = customDayRanges.length ? Math.max(...customDayRanges.map(range => range.max)) : undefined;
+    const durationValid = validDuration(draft.duration_value, draft.duration_unit) &&
+        (!customDays || customDayRanges.some(range => draft.duration_value >= range.min && draft.duration_value <= range.max));
+    const draftDuration = { value: draft.duration_value, unit: draft.duration_unit };
     const durationOptions = [...new Map([
         ...DURATION_PRESETS,
         ...ranges.flatMap(range => [minDuration(range), Math.min(range.max, 3650)].map(value => ({
             value, unit: range.duration_unit, label: `${value} ${range.duration_unit}`,
         }))),
-        { value: draft.duration_value, unit: draft.duration_unit, label: `${draft.duration_value} ${draft.duration_unit}` },
-    ].filter(item => validDuration(item.value, item.unit)).map(item => [durationKey(item), item])).values()]
+        { ...draftDuration, label: `${draft.duration_value} ${draft.duration_unit}` },
+    ].filter(item => {
+        const seconds = item.value * UNIT_SECONDS[item.unit];
+        const savedDuration = draft.id && !customDays && durationKey(item) === durationKey(draftDuration);
+        return validDuration(item.value, item.unit) && (seconds <= DAY_SECONDS || savedDuration);
+    }).map(item => [durationKey(item), item])).values()]
         .sort((a, b) => a.value * UNIT_SECONDS[a.unit] - b.value * UNIT_SECONDS[b.unit]);
+    const dailyOptions = durationOptions.filter(item => item.value * UNIT_SECONDS[item.unit] === DAY_SECONDS);
+    const dailyOption = dailyOptions.find(item => durationKey(item) === durationKey(draftDuration)) ??
+        dailyOptions.find(item => item.unit === 'd') ?? dailyOptions[0];
+    const presetOptions = durationOptions.filter(item => item.value * UNIT_SECONDS[item.unit] !== DAY_SECONDS || item === dailyOption);
     const marketGroups = useMemo(() => {
         if (!markets.length) return [];
         const symbols: TActiveSymbol[] = markets.map(({ label, ...market }) => ({
@@ -153,7 +175,7 @@ const AdminSignalsPage = () => {
         return buildMarketCatalogGroups(ensureVolatilitySymbols(symbols), ['synthetic_index']);
     }, [markets]);
     const marketOptions = marketGroups.flatMap(group => group.subgroups.flatMap(subgroup => subgroup.items));
-    const grid = draft.duration_value * UNIT_SECONDS[draft.duration_unit];
+    const grid = durationValid ? draft.duration_value * UNIT_SECONDS[draft.duration_unit] : 0;
     useEffect(() => {
         setOpening(null);
         if (!showComposer || !draft.symbol || !Number.isSafeInteger(grid) || grid < 300) return;
@@ -175,7 +197,7 @@ const AdminSignalsPage = () => {
     const scheduleValid = Boolean(scheduledAt && expiresAt && expiresAt > scheduledAt);
     const titleLength = draft.title.trim().length;
     const canSave = Boolean(selectedContract && direction && (titleLength === 0 || titleLength >= 3) &&
-        validDuration(draft.duration_value, draft.duration_unit) && scheduleValid);
+        durationValid && scheduleValid);
 
     const load = useCallback(async (page = 1) => {
         if (loadingSignals.current) return;
@@ -213,7 +235,7 @@ const AdminSignalsPage = () => {
             setNotice(response.data?.signal?.effective_status === 'scheduled' && (action === 'signal_publish' || args.publish_now === true)
                 ? localize('Signal published to Upcoming.') : successMessage);
             if (action !== 'signal_preview') {
-                setDraft(emptyDraft); setManualSchedule(false);
+                setDraft(emptyDraft); setCustomDays(false); setManualSchedule(false);
                 setShowComposer(false);
             }
             await load();
@@ -223,6 +245,7 @@ const AdminSignalsPage = () => {
     };
 
     const editSignal = (signal: TAdminSignal) => {
+        setCustomDays(signal.duration_unit === 'd' && signal.duration_value > 1);
         setManualSchedule(true);
         setDraft({
             id: signal.id,
@@ -311,7 +334,7 @@ const AdminSignalsPage = () => {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                    <button className='premium-btn premium-btn--primary' onClick={() => { setDraft(emptyDraft); setManualSchedule(false); setShowComposer(!showComposer); }}>
+                    <button className='premium-btn premium-btn--primary' onClick={() => { setDraft(emptyDraft); setCustomDays(false); setManualSchedule(false); setShowComposer(!showComposer); }}>
                         <Plus size={14} /> {localize('Create signal')}
                     </button>
                     <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => act('signal_reconcile', {}, localize('Reconcile complete — expired signals materialized by server clock.'))}>
@@ -354,6 +377,7 @@ const AdminSignalsPage = () => {
                             <select value={draft.symbol} disabled={!markets.length && !draft.symbol} onChange={event => {
                                 const symbol = event.target.value;
                                 setTerms(null);
+                                setCustomDays(false);
                                 setDraft({
                                     ...draft, symbol, symbol_label: marketOptions.find(item => item.symbol.symbol === symbol)?.displayName ?? '',
                                     contract_category: '', direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '',
@@ -372,9 +396,10 @@ const AdminSignalsPage = () => {
                         </label>
                         <label className='premium-field'>
                             <span>{localize('Contract type')}</span>
-                            <select value={selectedContract?.value ?? ''} disabled={!contracts.length} onChange={event =>
-                                setDraft({ ...draft, contract_category: event.target.value, direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '' })
-                            }>
+                            <select value={selectedContract?.value ?? ''} disabled={!contracts.length} onChange={event => {
+                                setCustomDays(false);
+                                setDraft({ ...draft, contract_category: event.target.value, direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '' });
+                            }}>
                                 <option value=''>{localize(!draft.symbol ? 'Select a market first' : !activeTerms ? 'Loading contracts…' : activeTerms.error ? 'Contracts temporarily unavailable' : 'Select a contract type')}</option>
                                 {contracts.map(contract => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
                             </select>
@@ -401,9 +426,10 @@ const AdminSignalsPage = () => {
                         {directions.length > 0 && (
                             <label className='premium-field'>
                                 <span>{localize('Direction')}</span>
-                                <select value={direction ?? ''} onChange={event =>
-                                    setDraft({ ...draft, direction: event.target.value, barrier: '', barrier2: '', duration_value: 0, duration_unit: '' })
-                                }>
+                                <select value={direction ?? ''} onChange={event => {
+                                    setCustomDays(false);
+                                    setDraft({ ...draft, direction: event.target.value, barrier: '', barrier2: '', duration_value: 0, duration_unit: '' });
+                                }}>
                                     <option value=''>{localize('Select a direction')}</option>
                                     {directions.map(dir => <option key={dir} value={dir}>{signalDirectionLabel(draft.contract_category, dir)}</option>)}
                                 </select>
@@ -424,19 +450,42 @@ const AdminSignalsPage = () => {
                         <label className='premium-field'>
                             <span>{localize('Purchase duration')}</span>
                             <select
-                                value={validDuration(draft.duration_value, draft.duration_unit) ? durationKey({ value: draft.duration_value, unit: draft.duration_unit }) : ''}
-                                disabled={!durationOptions.length}
+                                value={customDays ? CUSTOM_DAYS : durationValid ? durationKey({ value: draft.duration_value, unit: draft.duration_unit }) : ''}
+                                disabled={!presetOptions.length && !customDayRanges.length && !customDays}
                                 onChange={event => {
-                                    const option = durationOptions.find(item => durationKey(item) === event.target.value);
-                                    setDraft({ ...draft, duration_value: option?.value ?? 0, duration_unit: option?.unit ?? '' });
+                                    const isCustom = event.target.value === CUSTOM_DAYS;
+                                    const option = presetOptions.find(item => durationKey(item) === event.target.value);
+                                    setCustomDays(isCustom);
+                                    setDraft({ ...draft, duration_value: option?.value ?? 0, duration_unit: isCustom ? 'd' : option?.unit ?? '' });
                                 }}
                             >
                                 <option value=''>{localize(direction ? 'Select a purchase duration' : 'Select a contract and direction first')}</option>
-                                {durationOptions.map(option => (
-                                    <option key={durationKey(option)} value={durationKey(option)}>{option.label}</option>
+                                {presetOptions.map(option => (
+                                    <option key={durationKey(option)} value={durationKey(option)}>
+                                        {option === dailyOption ? localize('1 day') : option.label}
+                                    </option>
                                 ))}
+                                {(customDays || customDayRanges.length > 0) && (
+                                    <option value={CUSTOM_DAYS}>{localize('Custom days')}</option>
+                                )}
                             </select>
                         </label>
+                        {customDays && (
+                            <label className='premium-field'>
+                                <span>{localize('Number of days')}</span>
+                                <input
+                                    type='number'
+                                    min={minDays}
+                                    max={maxDays}
+                                    step={1}
+                                    value={draft.duration_value || ''}
+                                    onChange={event => setDraft({ ...draft, duration_value: Number(event.target.value) })}
+                                />
+                                {draft.duration_value !== 0 && !durationValid && (
+                                    <small role='alert'>{localize('Enter a whole number of days supported by this contract.')}</small>
+                                )}
+                            </label>
+                        )}
                     </div>
                     <p className='premium-page__hint'>{localize('The suggested entry is at the opening of a candle of the purchase duration.')}</p>
                     <div className='premium-grid-2'>
@@ -505,7 +554,7 @@ const AdminSignalsPage = () => {
                         <button className='premium-btn premium-btn--ghost' disabled={busy || !canSave} onClick={preview}>
                             {localize('Validate / preview')}
                         </button>
-                        <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setManualSchedule(false); setShowComposer(false); }}>
+                        <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setCustomDays(false); setManualSchedule(false); setShowComposer(false); }}>
                             {localize('Cancel')}
                         </button>
                     </div>

@@ -149,3 +149,50 @@ it('prefills from the chosen duration and preserves a manual schedule on a durat
     fireEvent.click(await screen.findByRole('button', { name: 'Use next candle opening' }));
     await waitFor(() => expect(schedule.value).not.toBe('2027-01-04T08:00'));
 });
+
+it('ends presets at one day and uses the custom purchase duration for the next opening', async () => {
+    request.mockImplementation(async (action, args) => {
+        if (action === 'signal_list') return { ok: true, data: { signals: [], next_page: null } };
+        if (action === 'signal_market_catalog' && !args?.symbol) {
+            return { ok: true, data: { markets: [{ symbol: 'R_100', label: 'Volatility 100 Index', market: 'synthetic_index' }] } };
+        }
+        if (action === 'signal_market_catalog' && args?.symbol === 'R_100') {
+            return { ok: true, data: { families: [{ contract_type: 'CALL', duration_ranges: [
+                { duration_unit: 'h', min: 1, max: 48 },
+                { duration_unit: 'd', min: 1, max: 5 },
+            ] }] } };
+        }
+        throw new Error(`Unexpected admin action ${action}`);
+    });
+    render(<AdminSignalsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create signal' }));
+    const market = screen.getByRole('combobox', { name: 'Market' });
+    await within(market).findByRole('option', { name: 'Volatility 100 Index' });
+    fireEvent.change(market, { target: { value: 'R_100' } });
+    const contract = screen.getByRole('combobox', { name: 'Contract type' });
+    await within(contract).findByRole('option', { name: 'Rise/Fall' });
+    fireEvent.change(contract, { target: { value: 'rise_fall' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Direction' }), { target: { value: 'call' } });
+
+    const duration = screen.getByRole('combobox', { name: 'Purchase duration' });
+    const options = within(duration).getAllByRole('option');
+    expect(options.slice(-2).map(option => option.textContent)).toEqual(['1 day', 'Custom days']);
+    expect(within(duration).queryByRole('option', { name: /^(5 d|48 h)$/ })).toBeNull();
+    fireEvent.change(duration, { target: { value: 'custom-days' } });
+    const custom = screen.getByRole('spinbutton', { name: /Number of days/ });
+    fireEvent.change(custom, { target: { value: '6' } });
+    expect(screen.getByText('Enter a whole number of days supported by this contract.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Use next candle opening' })).toBeDisabled();
+
+    fireEvent.change(custom, { target: { value: '3' } });
+    await waitFor(() => expect(nextOpenSignalBoundary).toHaveBeenCalledWith('R_100', 259200, expect.any(Number)));
+    const schedule = screen.getByLabelText(/Scheduled time/) as HTMLInputElement;
+    await waitFor(() => expect(schedule.value).not.toBe(''));
+    const suggested = schedule.value;
+    fireEvent.change(schedule, { target: { value: '2027-01-04T08:00' } });
+    expect(custom).toHaveValue(3);
+    expect(schedule).toHaveValue('2027-01-04T08:00');
+    fireEvent.click(screen.getByRole('button', { name: 'Use next candle opening' }));
+    expect(schedule).toHaveValue(suggested);
+    expect(custom).toHaveValue(3);
+});
