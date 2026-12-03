@@ -44,3 +44,17 @@ it('loads once when opened and offers real contract directions and durations in 
     const suggestion = screen.getByRole('combobox', { name: /Suggested money management/ });
     expect(within(suggestion).getAllByRole('option')).toHaveLength(6);
 });
+
+it('offers a short-term window without a manual expiry and exposes the candle timeframe for Long-Term', async () => {
+    render(<AdminSignalsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Create signal' }));
+    const mode = screen.getByRole('combobox', { name: 'Participation mode' });
+    const access = screen.getByRole('combobox', { name: /Access window/ });
+    expect(within(access).getByRole('option', { name: '10 min' })).toBeInTheDocument();
+    expect(within(access).getByRole('option', { name: '45 min' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Signal expiration time')).not.toBeInTheDocument();
+    fireEvent.change(mode, { target: { value: 'long_term' } });
+    expect(screen.getByRole('combobox', { name: 'Candle timeframe' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Signal expiration time')).toBeInTheDocument();
+    await within(screen.getByRole('combobox', { name: 'Market' })).findByRole('option', { name: 'EUR/USD' });
+});

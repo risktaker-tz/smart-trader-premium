@@ -79,6 +79,9 @@ const validateSignalPayload = payload => {
         ? (participationMinutes <= 45 ? 'short_term' : 'long_term')
         : clean(payload?.category) || 'short_term';
     if (!['short_term', 'long_term'].includes(category)) errors.push('Category must be short_term or long_term');
+    if (payload?.category && clean(payload.category) !== category) {
+        errors.push('Short-Term access is 10–45 minutes. A Long-Term limit starts at 46 minutes.');
+    }
     value.category = category;
 
     const symbol = clean(payload?.symbol);
@@ -228,14 +231,25 @@ const signalAccessDeadline = signal => {
 };
 
 const publicationFields = (signal, now = Date.now()) => {
+    const publishedAt = new Date(now).toISOString();
+    const participation = signal.participation_minutes;
+    if (!signal.published_at && signal.category === 'short_term' && !signal.preferred_entry_at &&
+        Number.isSafeInteger(participation) && participation >= 10 && participation <= 45) {
+        const expiresAt = new Date(now + participation * 60_000).toISOString();
+        return {
+            fields: {
+                status: 'live', publish_at: publishedAt, published_at: publishedAt, updated_at: publishedAt,
+                entry_window_start: publishedAt, entry_window_end: expiresAt, signal_expires_at: expiresAt,
+            },
+        };
+    }
     const expiry = Date.parse(signal.signal_expires_at);
     const close = Date.parse(signal.entry_window_end);
     if (!Number.isFinite(expiry) || expiry <= now || !Number.isFinite(close) || close <= now) {
         return { error: 'Choose a future signal expiry and entry window end before publishing.' };
     }
-    const publishedAt = new Date(now).toISOString();
     return {
-        fields: { status: 'live', publish_at: publishedAt, published_at: publishedAt, updated_at: publishedAt },
+        fields: { status: 'live', publish_at: publishedAt, published_at: signal.published_at || publishedAt, updated_at: publishedAt },
     };
 };
 

@@ -7,6 +7,7 @@ const {
     validateSignalPayload,
     effectiveStatus,
     signalFeedStatus,
+    publicationFields,
 } = require('../_premium_handlers/_signal_validation');
 
 const baseValid = {
@@ -27,6 +28,24 @@ const baseValid = {
 };
 
 describe('signal payload validation', () => {
+    test('starts a short-term draft window at publication and preserves the first publication time', () => {
+        const now = Date.parse('2026-12-05T12:00:00Z');
+        const signal = { ...baseValid, category: 'short_term', participation_minutes: 15 };
+        const { fields } = publicationFields(signal, now);
+        expect(fields).toMatchObject({
+            published_at: '2026-12-05T12:00:00.000Z',
+            entry_window_start: '2026-12-05T12:00:00.000Z',
+            entry_window_end: '2026-12-05T12:15:00.000Z',
+            signal_expires_at: '2026-12-05T12:15:00.000Z',
+        });
+        expect(publicationFields({ ...signal, ...fields }, now + 60_000).fields.published_at).toBe(fields.published_at);
+    });
+
+    test('rejects a duration that conflicts with the selected participation mode', () => {
+        expect(validateSignalPayload({ ...baseValid, category: 'short_term', participation_minutes: 46 }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, category: 'long_term', participation_minutes: 45 }).ok).toBe(false);
+    });
+
     test('accepts the canonical 1-day-contract / 3-day-validity scenario', () => {
         const result = validateSignalPayload(baseValid);
         expect(result.ok).toBe(true);
