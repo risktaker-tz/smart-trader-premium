@@ -83,7 +83,7 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     };
 
     return (
-        <div className='signals-drawer' role='dialog' aria-modal='true' aria-label='Take Signal'>
+        <div className='signals-drawer premium-signal-controls' role='dialog' aria-modal='true' aria-label='Take Signal'>
             <div className='signals-drawer__inner'>
                 <div className='signals-drawer__head'>
                     <h3>Take Signal</h3>

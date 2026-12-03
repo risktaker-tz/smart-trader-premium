@@ -1,3 +1,4 @@
+import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Plus, RefreshCw, Radio } from 'lucide-react';
 import { useTranslations } from '@deriv-com/translations';
@@ -8,7 +9,7 @@ import { TAdminSignal } from './types';
 import { CANDLE_MINUTES, signalDirectionLabel } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
-import { normalizeContractFamilies } from '@/lib/range-trader/contract-catalog';
+import { normalizeContractFamilies } from '../../../../lib/range-trader/contract-catalog';
 
 type TMarket = { symbol: string; label: string };
 type TContractRow = { contract_type: string };
@@ -296,7 +297,7 @@ const AdminSignalsPage = () => {
     }, [signals]);
 
     return (
-        <div className='premium-page'>
+        <div className='premium-page premium-signal-controls'>
             <div className='premium-page__header'>
                 <div>
                     <h2>
@@ -480,7 +481,7 @@ const AdminSignalsPage = () => {
                             </select>
                         </label>
                     </div>
-                    <label style={{ display: 'flex', gap: 6, alignItems: 'center', fontSize: '0.84rem' }}>
+                    <label className='signals-form-check'>
                         <input type='checkbox' checked={draft.stop_on_first_win} onChange={e => setDraft({ ...draft, stop_on_first_win: e.target.checked })} />
                         {localize('Stop recovery on first win')}
                     </label>

@@ -32,6 +32,21 @@ describe('signal payload validation', () => {
         expect(result.value.symbol).toBe('R_100');
     });
 
+    test.each([[10, 'short_term'], [45, 'short_term'], [46, 'long_term'], [60, 'long_term'], [2880, 'long_term']])(
+        'classifies a custom participation duration of %i minutes as %s',
+        (participation_minutes, category) => {
+            const result = validateSignalPayload({ ...baseValid, participation_minutes });
+            expect(result.ok).toBe(true);
+            expect(result.value.category).toBe(category);
+            expect(result.value.participation_minutes).toBe(participation_minutes);
+        }
+    );
+
+    test('rejects a participation duration below ten minutes or with fractional minutes', () => {
+        expect(validateSignalPayload({ ...baseValid, participation_minutes: 9 }).ok).toBe(false);
+        expect(validateSignalPayload({ ...baseValid, participation_minutes: 45.5 }).ok).toBe(false);
+    });
+
     test('rejects invalid market codes and unsupported direction/category combos', () => {
         expect(validateSignalPayload({ ...baseValid, symbol: 'bad symbol!' }).ok).toBe(false);
         expect(validateSignalPayload({ ...baseValid, direction: 'over' }).ok).toBe(false);
@@ -70,11 +85,13 @@ describe('signal payload validation', () => {
         expect(validateSignalPayload({ ...baseValid, entry_window_start: 'not-a-date' }).ok).toBe(false);
     });
 
-    test('caps recovery counts and rejects extreme/negative stakes', () => {
+    test('caps recovery counts and discards legacy publisher stake guidance', () => {
         expect(validateSignalPayload({ ...baseValid, max_recovery_attempts: 21 }).ok).toBe(false);
         expect(validateSignalPayload({ ...baseValid, max_recovery_attempts: -1 }).ok).toBe(false);
-        expect(validateSignalPayload({ ...baseValid, suggested_stake: 999999 }).ok).toBe(false);
-        expect(validateSignalPayload({ ...baseValid, suggested_stake: 50, max_recommended_stake: 10 }).ok).toBe(false);
+        const result = validateSignalPayload({ ...baseValid, suggested_stake: 999999, max_recommended_stake: 10 });
+        expect(result.ok).toBe(true);
+        expect(result.value.suggested_stake).toBeNull();
+        expect(result.value.max_recommended_stake).toBeNull();
         expect(validateSignalPayload({ ...baseValid, progression_type: 'zeromartingale' }).ok).toBe(false);
     });
 

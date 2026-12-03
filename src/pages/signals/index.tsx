@@ -1,3 +1,4 @@
+import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
 import { useTranslations } from '@deriv-com/translations';
@@ -103,7 +104,7 @@ const SignalsPage = () => {
     const activeServerStatus = useMemo(() => detail?.signal?.status, [detail]);
 
     return (
-        <div className='signals-page'>
+        <div className='signals-page premium-signal-controls'>
             <header className='signals-page__header'>
                 <div>
                     <h2>{localize('Live Signals')}</h2>

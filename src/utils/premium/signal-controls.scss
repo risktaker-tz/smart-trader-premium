@@ -1,0 +1,96 @@
+.premium-signal-controls {
+    --signal-control-ink: var(--prem-ink, #1a1f36);
+    --signal-control-bg: var(--prem-surface, #fff);
+    --signal-control-border: #737d90;
+    --signal-action-accent: var(--prem-accent-deep, #d0262f);
+
+    &.signals-page,
+    &.signals-drawer {
+        --signal-control-ink: var(--text-general, #1a1f36);
+        --signal-control-bg: var(--grouped-section-background, #fff);
+    }
+
+    .premium-field,
+    .signals-form-check {
+        color: var(--signal-control-ink);
+        font-size: 15px;
+        font-weight: 600;
+        line-height: 1.45;
+        min-width: 0;
+        gap: 7px;
+    }
+
+    .premium-field :is(input, select, textarea) {
+        box-sizing: border-box;
+        min-height: 44px;
+        width: 100%;
+        font: inherit;
+        font-size: 16px;
+        font-weight: 400;
+        color: var(--signal-control-ink);
+        background: var(--signal-control-bg);
+        border: 1px solid var(--signal-control-border);
+        border-radius: 8px;
+        padding: 9px 12px;
+    }
+
+    .premium-field select option {
+        color: var(--signal-control-ink);
+        background: var(--signal-control-bg);
+    }
+
+    .premium-field :is(input, textarea)::placeholder {
+        color: var(--signal-control-ink);
+        opacity: 0.72;
+    }
+
+    :is(.premium-btn, .signals-btn, .signals-tab) {
+        min-height: 44px;
+        font-size: 15px;
+        line-height: 1.35;
+    }
+
+    :is(.premium-btn--ghost, .signals-btn--ghost, .signals-tab:not(.is-active)) {
+        color: var(--signal-control-ink);
+        border-color: var(--signal-control-border);
+    }
+
+    :is(.premium-btn--primary, .signals-btn--primary, .signals-tab.is-active) {
+        background: var(--signal-action-accent);
+        color: #fff;
+    }
+
+    .premium-grid-2 {
+        grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
+        gap: 14px;
+    }
+
+    .signals-form-check {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+
+        input {
+            width: 20px;
+            height: 20px;
+            margin: 0;
+            accent-color: var(--signal-action-accent);
+        }
+    }
+
+    :is(.premium-page__hint, .signals-page__hint, .signals-alert) {
+        font-size: 14px;
+        line-height: 1.5;
+    }
+
+    :is(button, a, input, select, textarea):focus-visible {
+        outline: 2px solid var(--signal-control-ink);
+        outline-offset: 3px;
+    }
+}
+
+@media (max-width: 480px) {
+    .premium-signal-controls .premium-grid-2 {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
