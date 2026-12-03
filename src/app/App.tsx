@@ -25,6 +25,7 @@ import './app-root.scss';
 
 const Layout = lazy(() => import('../components/layout'));
 const AppRoot = lazy(() => import('./app-root'));
+const PremiumGuidesPage = lazy(() => import('../pages/premium-guides'));
 const TutorialsPage = lazy(() => import('../pages/tutorials/tutorials-page'));
 
 const { TRANSLATIONS_CDN_URL, R2_PROJECT_NAME, CROWDIN_BRANCH_NAME } = process.env;
@@ -66,6 +67,7 @@ const router = createBrowserRouter(
             {/* Member application shell — premium-gated. */}
             <Route element={<Layout />}>
                 <Route path='home' element={<AppRoot />} />
+                <Route path='guides' element={<PremiumGuidesPage />} />
                 <Route path='tutorials' element={<TutorialsPage />} />
                 <Route path='endpoint' element={<Endpoint />} />
             </Route>

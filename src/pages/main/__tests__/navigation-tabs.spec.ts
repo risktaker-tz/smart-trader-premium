@@ -11,6 +11,7 @@ describe('premium navigation tabs', () => {
             DBOT_TABS.BOT_BUILDER,
             DBOT_TABS.CHART,
             DBOT_TABS.DIGIT_TRADING_LAB,
+            DBOT_TABS.RANGE_TRADER,
             DBOT_TABS.TRADING_VIEW,
             DBOT_TABS.TRADING_JOURNAL,
             DBOT_TABS.ACTIVE_TRADES,

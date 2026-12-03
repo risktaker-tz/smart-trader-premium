@@ -44,9 +44,13 @@ describe('<Home /> shortcuts', () => {
 
         // Auto Pattern Detector was removed by the approved exclusions pass.
         expect(cardLabels).not.toContain('Auto Pattern Detector');
-        // The approved order: Trading Lab → Trading Journal → Active Trades.
-        expect(cardLabels.indexOf('Trading Journal')).toBe(cardLabels.indexOf('Trading Lab') + 1);
-        expect(cardLabels.indexOf('Active Trades')).toBe(cardLabels.indexOf('Trading Journal') + 1);
+        expect(cardLabels.slice(cardLabels.indexOf('Trading Lab'))).toEqual([
+            'Trading Lab',
+            'Premium Range Trader',
+            'Trading Journal',
+            'Active Trades',
+            'Guides',
+        ]);
 
         await userEvent.click(screen.getByRole('button', { name: /Trading Journal/i }));
         expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.TRADING_JOURNAL);

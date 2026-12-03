@@ -99,6 +99,7 @@ const EXPECTED_TAB_ORDER = [
     'Trading Desk',
     'Audit & Security',
     'Contact Channels',
+    'Premium Posts',
     'Live Signals',
     'Premium Settings',
     'Bots Management',
