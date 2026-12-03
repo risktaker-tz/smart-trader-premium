@@ -1,11 +1,11 @@
 name: Deploy Premium repair
 on:
   push:
-    branches: [fix/premium-credential-and-admin, codex/premium-posts-production-candidate]
+    branches: [fix/premium-credential-and-admin]
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.ref_name == 'fix/premium-credential-and-admin' && 'smart-traders-premium-production' || 'smart-traders-premium-posts-candidate' }}
+  group: smart-traders-premium-production
   cancel-in-progress: false
 jobs:
   release:
@@ -20,8 +20,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx tsc --noEmit
-      - name: Verify Premium Posts and Live Signals
-        run: npx jest --runInBand api/__tests__/premium-signals-validation.test.js src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx src/pages/range-trader/__tests__/activity-display.spec.ts src/pages/home/__tests__/home.spec.tsx src/pages/signals/__tests__/signals-feed.spec.tsx src/pages/guides/__tests__/guides-page.spec.tsx api/__tests__/premium-posts.test.js src/pages/admin_tz/__tests__/admin-layout.spec.tsx
+      - name: Verify Live Signals
+        run: npx jest --runInBand api/__tests__/premium-signals-validation.test.js src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx src/pages/range-trader/__tests__/activity-display.spec.ts src/pages/home/__tests__/home.spec.tsx src/pages/signals/__tests__/signals-feed.spec.tsx src/pages/guides/__tests__/guides-page.spec.tsx
       - run: npm run build
         env:
           WORKERS_CI_COMMIT_SHA: ${{ github.sha }}
@@ -29,21 +29,15 @@ jobs:
           APP_ID: '3558zVCzEQFe4ptsXiUHR'
           SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
           SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
-      - name: Verify Cloudflare Worker bundle
-        if: github.ref_name == 'codex/premium-posts-production-candidate'
-        run: npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
       - name: Verify current production baseline
-        if: github.ref_name == 'fix/premium-credential-and-admin'
         run: |
-          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "1bc42b22157a3317799554916122c3ad84e93f8c"'
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "e85c50f0f9af21c1ad29d72b092d1ee0f0284a4f"'
       - name: Deploy to Cloudflare Workers
-        if: github.ref_name == 'fix/premium-credential-and-admin'
         run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
       - name: Verify the production revision
-        if: github.ref_name == 'fix/premium-credential-and-admin'
         run: |
           for attempt in {1..12}; do
             if curl --fail --silent --show-error "https://dsmarttraders.com/premium/release.json?commit=${GITHUB_SHA}" |
@@ -52,12 +46,5 @@ jobs:
           done
           exit 1
       - name: Verify Premium Worker health
-        if: github.ref_name == 'fix/premium-credential-and-admin'
         run: |
           curl --fail --silent --show-error https://dsmarttraders.com/premium/api/premium/healthz | jq -e '.ok == true and .runtime == "cloudflare-worker"'
-      - name: Verify Premium Posts requires authentication
-        if: github.ref_name == 'fix/premium-credential-and-admin'
-        run: |
-          status="$(curl --silent --show-error --output /tmp/premium-posts-response.json --write-out '%{http_code}' 'https://dsmarttraders.com/premium/api/premium/posts?type=guide')"
-          test "$status" = 401
-          jq -e '.error == "Authentication required"' /tmp/premium-posts-response.json

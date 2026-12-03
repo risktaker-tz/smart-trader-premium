@@ -31,6 +31,11 @@ jest.mock('@/pages/admin_tz/pages/premium/PremiumStrategiesPage', () => ({
     default: () => <div>strategies-stub</div>,
 }));
 
+jest.mock('@/pages/admin_tz/pages/premium/AdminSignalsPage', () => ({
+    __esModule: true,
+    default: () => <div>live-signals-stub</div>,
+}));
+
 // Authenticated admin session — the layout's login gate passes without
 // any network round-trip.
 jest.mock('@/utils/supabase/adminSession', () => ({
