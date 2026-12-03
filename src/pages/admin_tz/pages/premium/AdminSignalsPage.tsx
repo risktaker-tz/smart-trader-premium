@@ -8,7 +8,7 @@ import './signals-admin.scss';
 import { TAdminSignal } from './types';
 import { CANDLE_MINUTES, PARTICIPATION_UNITS, SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
-import { buildMarketCatalogGroups, ensureVolatilitySymbols, formatMarketDisplayName, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
+import { buildMarketCatalogGroups, ensureVolatilitySymbols, type TActiveSymbol } from '@/components/shared_ui/market-selector/market-catalog';
 
 type TMarket = { symbol: string; label: string; market?: string; market_display_name?: string; submarket?: string; submarket_display_name?: string };
 type TDurationRange = { duration_unit: string; min: number; max: number };
@@ -373,9 +373,9 @@ const AdminSignalsPage = () => {
                                 )}
                                 {marketGroups.flatMap(group => group.subgroups.map(subgroup => (
                                     <optgroup key={`${group.name}-${subgroup.name}`} label={subgroup.name === 'Other' ? group.name : `${group.name} · ${subgroup.name}`}>
-                                        {subgroup.items.map(({ symbol }) => <option key={symbol.symbol} value={symbol.symbol}>{formatMarketDisplayName(symbol)}</option>)}
+                                        {subgroup.items.map(({ symbol, displayName }) => <option key={symbol.symbol} value={symbol.symbol}>{displayName}</option>)}
                                     </optgroup>
-                                ))}
+                                )))}
                             </select>
                         </label>
                         <label className='premium-field'>
