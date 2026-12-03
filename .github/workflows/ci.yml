@@ -36,7 +36,9 @@ jobs:
         run: npm run build
 
   premium-worker-dry-run:
-    if: github.ref == 'refs/heads/codex/premium-signal-release-candidate'
+    if: >-
+      github.ref == 'refs/heads/codex/premium-signal-release-candidate' ||
+      github.ref == 'refs/heads/codex/premium-live-signal-enter-now'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
