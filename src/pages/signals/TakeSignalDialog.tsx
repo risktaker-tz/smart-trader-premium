@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
 import type { TSignal } from './types';
-import { signalDirectionLabel } from '@/utils/premium/signal-display';
+import { PARTICIPATION_UNITS, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
 
 type TConnection = { id: string; loginid: string; is_virtual: boolean; status: string; currency: string | null };
 type TTakeResult = { session_id: string; first_entry_utc?: string; already_taken?: boolean; scheduler_armed: boolean };
@@ -38,6 +38,9 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     const [recovery, setRecovery] = useState(String(signal.risk_guidance.max_recovery_attempts ?? 0));
     const deadline = toLocalInput(signal.schedule.expires_at);
     const [expires, setExpires] = useState(deadline);
+    const [longDuration, setLongDuration] = useState('');
+    const [longUnit, setLongUnit] = useState<ParticipationUnit>('h');
+    const isLongTerm = signal.category === 'long_term';
     const system = SYSTEMS.find(item => item.value === method);
     const account = connections.find(item => item.id === connectionId);
 
@@ -55,7 +58,13 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     const confirm = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (!account || busy || result) return;
-        const cutoff = new Date(expires);
+        const customMinutes = isLongTerm && longDuration.trim() !== ''
+            ? Number(longDuration) * PARTICIPATION_UNITS[longUnit] : null;
+        if (customMinutes !== null && (!Number.isSafeInteger(customMinutes) || customMinutes < 46)) {
+            setError('Enter a Long-Term duration of at least 46 whole minutes.');
+            return;
+        }
+        const cutoff = new Date(isLongTerm ? signal.schedule.expires_at : expires);
         if (!Number.isFinite(cutoff.getTime())) {
             setError('Enter a valid cutoff.');
             return;
@@ -74,6 +83,7 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                 max_trades: Number(maxTrades),
                 recovery_rounds: method === 'martingale' ? Number(recovery) : 0,
                 expires_at: cutoff.toISOString(),
+                ...(customMinutes === null ? {} : { participation_minutes: customMinutes }),
                 money_management: { system: method, parameter: system?.parameter ? Number(parameter) : 0 },
             },
         });
@@ -113,10 +123,27 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                                     ))}
                                 </select>
                             </label>
-                            <label className='premium-field'>
-                                <span>Stop new purchases at</span>
-                                <input required type='datetime-local' step={1} value={expires} max={deadline} disabled={busy} onChange={event => setExpires(event.target.value)} />
-                            </label>
+                            {isLongTerm ? (
+                                <>
+                                    <label className='premium-field'>
+                                        <span>Stop new purchases after</span>
+                                        <input type='number' min='0' step='any' placeholder='Until signal expiry' value={longDuration} disabled={busy} onChange={event => setLongDuration(event.target.value)} />
+                                    </label>
+                                    <label className='premium-field'>
+                                        <span>Duration unit</span>
+                                        <select value={longUnit} disabled={busy} onChange={event => setLongUnit(event.target.value as ParticipationUnit)}>
+                                            <option value='m'>Minutes</option>
+                                            <option value='h'>Hours</option>
+                                            <option value='d'>Days</option>
+                                        </select>
+                                    </label>
+                                </>
+                            ) : (
+                                <label className='premium-field'>
+                                    <span>Stop new purchases at</span>
+                                    <input required type='datetime-local' step={1} value={expires} max={deadline} disabled={busy} onChange={event => setExpires(event.target.value)} />
+                                </label>
+                            )}
                             <label className='premium-field'>
                                 <span>Stake</span>
                                 <input required type='number' min='0.01' step='0.01' value={stake} disabled={busy} onChange={event => setStake(event.target.value)} />
@@ -148,6 +175,7 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                                 </label>
                             )}
                         </div>
+                        {isLongTerm && <p className='signals-page__hint'>Custom duration starts when you confirm. The signal expires {new Date(signal.schedule.expires_at).toLocaleString()}.</p>}
                         {!loading && connections.length === 0 && <p>Connect a Deriv account in Premium before taking a signal.</p>}
                         <p className='signals-page__hint'>Choose your stake and money management settings. Confirming authorizes the scheduled purchases on the selected account.</p>
                         <button className='signals-btn signals-btn--primary' type='submit' disabled={!account || busy}>

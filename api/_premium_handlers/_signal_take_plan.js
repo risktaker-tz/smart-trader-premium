@@ -25,7 +25,15 @@ const buildSignalTakePlan = (signal, input, limits, now = Date.now()) => {
     const adminEnd = Date.parse(signal.signal_expires_at);
     const entryOpen = Date.parse(signal.entry_window_start);
     const entryClose = Date.parse(signal.entry_window_end);
-    const userEnd = Date.parse(input.expires_at);
+    const customMinutes = input.participation_minutes;
+    if (customMinutes != null && (signal.category !== 'long_term' ||
+        !Number.isSafeInteger(customMinutes) || customMinutes < 46)) {
+        return reject('Choose a Long-Term duration of at least 46 whole minutes.');
+    }
+    const userEnd = customMinutes == null ? Date.parse(input.expires_at) : now + customMinutes * 60_000;
+    if (customMinutes != null && (userEnd > adminEnd || userEnd > entryClose)) {
+        return reject('Your duration must end within the signal’s scheduled entry window.');
+    }
     if (![adminEnd, entryOpen, entryClose, userEnd].every(Number.isFinite) || userEnd <= now || userEnd > adminEnd) {
         return reject('Choose a cutoff after now and no later than the published signal expiry.');
     }

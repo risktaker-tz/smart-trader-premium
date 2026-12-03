@@ -1,5 +1,8 @@
 import { findSignalContract } from './signal-contracts';
 
+export const PARTICIPATION_UNITS = { m: 1, h: 60, d: 1440 };
+export type ParticipationUnit = keyof typeof PARTICIPATION_UNITS;
+
 export const CANDLE_MINUTES = [5, 15, 30, 45, ...Array.from({ length: 24 }, (_, index) => (index + 1) * 60)];
 
 const LABELS: Record<string, Record<string, string>> = {

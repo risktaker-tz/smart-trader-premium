@@ -6,7 +6,7 @@ import { premiumAdminAction } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
 import './signals-admin.scss';
 import { TAdminSignal } from './types';
-import { CANDLE_MINUTES, signalDirectionLabel } from '@/utils/premium/signal-display';
+import { CANDLE_MINUTES, PARTICIPATION_UNITS, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { normalizeContractFamilies } from '../../../../lib/range-trader/contract-catalog';
@@ -16,8 +16,6 @@ type TContractRow = { contract_type: string };
 type TDurationRange = { duration_unit: string; min: number; max: number };
 const DIRECTIONS = ['call', 'put'] as const;
 type Direction = typeof DIRECTIONS[number];
-const PARTICIPATION_UNITS = { m: 1, h: 60, d: 1440 };
-type ParticipationUnit = keyof typeof PARTICIPATION_UNITS;
 
 const participationFields = (minutes: number | null, category: string) => {
     if (minutes == null) return { participation_value: category === 'long_term' ? '' : '10', participation_unit: 'm' as ParticipationUnit };

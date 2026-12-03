@@ -122,3 +122,36 @@ describe('signal payload validation', () => {
         expect(effectiveStatus({ status: 'revoked', deleted_at: null, signal_expires_at: new Date(now + 86400000).toISOString() }, now)).toBe('revoked');
     });
 });
+
+describe('member Long-Term participation cutoff', () => {
+    const { buildSignalTakePlan } = require('../_premium_handlers/_signal_take_plan');
+    const now = Date.parse('2026-12-01T09:00:00Z');
+    const signal = {
+        ...baseValid,
+        status: 'live',
+        version: 1,
+        category: 'long_term',
+        candle_seconds: 900,
+        entry_window_end: baseValid.signal_expires_at,
+    };
+    const input = {
+        version: 1,
+        expires_at: signal.signal_expires_at,
+        stake: 1,
+        max_stake: 2,
+        max_trades: 2,
+        money_management: { system: 'none' },
+    };
+    const limits = { maxTradesPerSession: 10, maxRecoveryRounds: 5 };
+
+    test.each([46, 60, 2880])('arms candle-open entries with a %i-minute member cutoff', minutes => {
+        const { plan } = buildSignalTakePlan(signal, { ...input, participation_minutes: minutes }, limits, now);
+        expect(plan.first_entry_utc).toBe('2026-12-01T09:15:00.000Z');
+        expect(plan.member_expires_at).toBe(new Date(now + minutes * 60_000).toISOString());
+    });
+
+    test('rejects a custom duration below 46 minutes or past the published expiry', () => {
+        expect(buildSignalTakePlan(signal, { ...input, participation_minutes: 45 }, limits, now).error).toMatch(/46/);
+        expect(buildSignalTakePlan(signal, { ...input, participation_minutes: 6000 }, limits, now).error).toMatch(/entry window/);
+    });
+});
