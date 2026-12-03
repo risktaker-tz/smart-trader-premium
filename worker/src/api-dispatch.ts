@@ -10,11 +10,17 @@
 import contacts from '../../api/_premium_handlers/contacts.js';
 import config from '../../api/_premium_handlers/config.js';
 import connections from '../../api/_premium_handlers/connections.js';
+import posts from '../../api/_premium_handlers/posts.js';
 import me from '../../api/_premium_handlers/me.js';
 import type { Env } from './index';
 import { runRangeCommand } from './range-commands';
 
-type HandlerRequest = { method: string; headers: Record<string, string | undefined> };
+type HandlerRequest = {
+    method: string;
+    url: string;
+    headers: Record<string, string | undefined>;
+    [Symbol.asyncIterator](): AsyncGenerator<Uint8Array>;
+};
 type HandlerResponse = {
     statusCode: number;
     setHeader(name: string, value: string): void;
@@ -37,6 +43,20 @@ const runPremiumHandler = async (handler: PremiumHandler, request: Request, url:
 
     await handler({
         method: request.method,
+        url: url.href,
+        async *[Symbol.asyncIterator]() {
+            const reader = request.body?.getReader();
+            if (!reader) return;
+            try {
+                while (true) {
+                    const chunk = await reader.read();
+                    if (chunk.done) break;
+                    yield chunk.value;
+                }
+            } finally {
+                reader.releaseLock();
+            }
+        },
         headers: {
             origin: request.headers.get('origin') ?? undefined,
             authorization: request.headers.get('authorization') ?? undefined,
@@ -63,6 +83,10 @@ export const handlePremiumApi = async (
 ): Promise<Response> => {
     if (action === 'contacts' || action === 'config') {
         return runPremiumHandler(action === 'contacts' ? contacts : config, request, url);
+    }
+
+    if (action === 'posts') {
+        return runPremiumHandler(posts, request, url);
     }
 
     if (action === 'me') {

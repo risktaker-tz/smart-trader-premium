@@ -9,7 +9,7 @@ import { AI_BOTS, TAIBot } from '@/types/ai-bot';
 import { TBotCategory, TBotData } from '@/types/bot';
 import { loadBotFromUrl } from '@/utils/bot-loader';
 import { getFavoriteBotIds, subscribeToFavoriteBots, toggleFavoriteBot } from '@/utils/bot-favorites';
-import { fetchAdminGuides, getPublishedGuides, TAdminGuide } from '@/utils/supabase/adminGuides';
+import PremiumPostsFeed from '@/components/premium/PremiumPostsFeed';
 import { fetchActiveBotCategories, fetchBots } from '@/utils/supabase/bots';
 import { localize } from '@deriv-com/translations';
 import { useDevice } from '@deriv-com/ui';
@@ -44,8 +44,6 @@ const FreeBots = observer(({ handleTabChange }: TFreeBotsProps) => {
     const [favoriteBotIds, setFavoriteBotIds] = useState<string[]>(() => getFavoriteBotIds());
     const [selectedBot, setSelectedBot] = useState<TAIBot | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
-    const [adminGuides, setAdminGuides] = useState<TAdminGuide[]>([]);
-    const [isGuidesLoading, setIsGuidesLoading] = useState(true);
 
     const handleLaunchBot = (bot: TAIBot) => {
         setSelectedBot(bot);
@@ -86,22 +84,6 @@ const FreeBots = observer(({ handleTabChange }: TFreeBotsProps) => {
         };
 
         loadBots();
-    }, []);
-
-    useEffect(() => {
-        const loadGuides = async () => {
-            setIsGuidesLoading(true);
-            try {
-                const loadedGuides = await fetchAdminGuides();
-                setAdminGuides(loadedGuides);
-            } catch (error) {
-                console.error('Failed to load admin guides:', error);
-            } finally {
-                setIsGuidesLoading(false);
-            }
-        };
-
-        loadGuides();
     }, []);
 
     const handleLoadBot = async (bot: TBotData) => {
@@ -211,55 +193,6 @@ const FreeBots = observer(({ handleTabChange }: TFreeBotsProps) => {
         );
     };
 
-    const renderAdminGuidesContent = () => {
-        if (isGuidesLoading) {
-            return (
-                <div className='free-bots__loading'>
-                    <CustomLoader size='medium' />
-                    <Text as='p' size='s' className='free-bots__loading-text'>
-                        {localize('Loading admin guides...')}
-                    </Text>
-                </div>
-            );
-        }
-
-        const publicGuides = getPublishedGuides(adminGuides);
-
-        return (
-            <section className='free-bots__guides' aria-label={localize('Admin posts')}>
-                <div className='free-bots__header'>
-                    <h1 className='free-bots__title'>{localize('Admin Posts')}</h1>
-                    <p className='free-bots__subtitle'>
-                        {localize('Latest guides, bot notes, and platform updates from the admin.')}
-                    </p>
-                </div>
-                {publicGuides.length === 0 ? (
-                    <div className='free-bots__empty free-bots__empty--guides'>
-                        <Text as='p' size='s' className='free-bots__empty-text'>
-                            {localize('No admin posts are available yet. Please check back later.')}
-                        </Text>
-                    </div>
-                ) : (
-                    <div className='free-bots__guides-grid'>
-                        {publicGuides.map(guide => (
-                            <article className='free-bots__guide-card' key={guide.id}>
-                                <Text as='p' size='xxs' weight='bold' className='free-bots__guide-id'>
-                                    {localize('Guide No. {{ id }}', { id: guide.id })}
-                                </Text>
-                                <Text as='h2' size='s' weight='bold' className='free-bots__guide-title'>
-                                    {guide.title}
-                                </Text>
-                                <Text as='p' size='xs' className='free-bots__guide-content'>
-                                    {guide.content}
-                                </Text>
-                            </article>
-                        ))}
-                    </div>
-                )}
-            </section>
-        );
-    };
-
     return (
         <div className='free-bots'>
             <div className='free-bots__tabs'>
@@ -289,7 +222,7 @@ const FreeBots = observer(({ handleTabChange }: TFreeBotsProps) => {
                         ))}
                     </div>
                 )}
-                {activeTab === 'strategy' && renderAdminGuidesContent()}
+                {activeTab === 'strategy' && <PremiumPostsFeed />}
             </div>
             
             {flags.ai_bot_enabled && selectedBot && (

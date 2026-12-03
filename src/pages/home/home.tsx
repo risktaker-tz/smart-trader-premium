@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { useStore } from '@/hooks/useStore';
-import { fetchAdminGuides, getActiveNotifications, TAdminGuide } from '@/utils/supabase/adminGuides';
+import { fetchPremiumPosts, TPremiumPost } from '@/utils/premium/posts';
 import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
 
@@ -14,45 +14,45 @@ type THomeProps = {
     handleMoreTabClick?: (active_number: number) => void;
 };
 
-type THomeNotification = TAdminGuide & {
+type THomeNotification = Pick<TPremiumPost, 'title' | 'content' | 'priority'> & {
     notification_id: string;
 };
 
-const getReadNotificationKey = (loginid?: string) => `smart_traders_read_notifications_${loginid || 'guest'}`;
+const getReadNotificationKey = (profileId: string) => `smart_traders_premium_read_notifications_${profileId}`;
+
+const readNotificationIds = (profileId: string): string[] => {
+    try {
+        const ids = JSON.parse(localStorage.getItem(getReadNotificationKey(profileId)) || '[]');
+        return Array.isArray(ids) ? ids : [];
+    } catch {
+        return [];
+    }
+};
 
 const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
     const { client } = useStore();
     const { me: premiumMe } = usePremiumAccess();
     const navigate = useNavigate();
-    const loginid =
-        (client as { loginid?: string }).loginid || (client as { active_loginid?: string }).active_loginid || 'guest';
+    const profileId = premiumMe?.profile.id || 'guest';
     const balance = Number((client as { balance?: number | string }).balance || 0).toLocaleString(undefined, {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     });
     const currency = client.getCurrency?.() || '';
-    const [adminPosts, setAdminPosts] = useState<TAdminGuide[]>([]);
+    const [adminPosts, setAdminPosts] = useState<TPremiumPost[]>([]);
     const [isBellOpen, setIsBellOpen] = useState(false);
-    const [readIds, setReadIds] = useState<string[]>(() => {
-        try {
-            return JSON.parse(localStorage.getItem(getReadNotificationKey(loginid)) || '[]');
-        } catch {
-            return [];
-        }
-    });
+    const [readIds, setReadIds] = useState(() => readNotificationIds(profileId));
+    const [notificationError, setNotificationError] = useState('');
 
     useEffect(() => {
-        let isMounted = true;
-        fetchAdminGuides()
-            .then(posts => {
-                if (isMounted) setAdminPosts(posts);
-            })
-            .catch(error => console.error('Failed to load home notifications:', error));
-
-        return () => {
-            isMounted = false;
-        };
-    }, []);
+        let active = true;
+        void fetchPremiumPosts('notification').then(result => {
+            if (!active) return;
+            setAdminPosts(result.data?.posts || []);
+            setNotificationError(result.ok ? '' : localize('Could not load Premium notifications.'));
+        });
+        return () => { active = false; };
+    }, [isBellOpen, profileId]);
 
     // A dedicated Home-tab theme (chosen in Color Modes & Themes → Home Tab)
     // is applied inline on this section, so it must be re-applied every time
@@ -63,44 +63,37 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
     }, []);
 
     useEffect(() => {
-        try {
-            const savedIds = JSON.parse(localStorage.getItem(getReadNotificationKey(loginid)) || '[]');
-            setReadIds(Array.isArray(savedIds) ? savedIds : []);
-        } catch {
-            setReadIds([]);
-        }
-    }, [loginid]);
+        setReadIds(readNotificationIds(profileId));
+    }, [profileId]);
 
     const notifications = useMemo<THomeNotification[]>(() => {
         const welcomePost: THomeNotification = {
-            id: 0,
-            notification_id: `welcome-${loginid}`,
+            notification_id: 'welcome',
             title: localize('Welcome to Smart Traders Premium'),
             content: localize(
                 'You are in a focused trading workspace built to help every trader move with more clarity, control, and confidence.'
             ),
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-            post_type: 'notification',
             priority: 'important',
-            expires_at: null,
-            is_published: true,
         };
 
         return [
             welcomePost,
-            ...getActiveNotifications(adminPosts).map(post => ({
+            ...adminPosts.filter(post => !post.expires_at || Date.parse(post.expires_at) > Date.now()).map(post => ({
                 ...post,
                 notification_id: `admin-${post.id}`,
             })),
         ];
-    }, [adminPosts, loginid]);
+    }, [adminPosts]);
 
     const unreadNotifications = notifications.filter(notification => !readIds.includes(notification.notification_id));
 
     const persistReadIds = (nextReadIds: string[]) => {
         setReadIds(nextReadIds);
-        localStorage.setItem(getReadNotificationKey(loginid), JSON.stringify(nextReadIds));
+        try {
+            localStorage.setItem(getReadNotificationKey(profileId), JSON.stringify(nextReadIds));
+        } catch {
+            // Notifications still work if storage is unavailable.
+        }
     };
 
     const markNotificationRead = (notificationId: string) => {
@@ -163,7 +156,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         {
             title: localize('Guides'),
             caption: localize('Read updates'),
-            action: () => navigate('/tutorials'),
+            action: () => navigate('/guides'),
         },
     ];
 
@@ -198,6 +191,8 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
                                 </button>
                             )}
                         </div>
+                        {notificationError && <p role='status'>{notificationError}</p>}
+                        <Link to='/guides?type=notification'>{localize('View all notifications')}</Link>
                         {notifications.length === 0 ? (
                             <p className='smart-home__empty-note'>{localize('No notifications yet.')}</p>
                         ) : (
@@ -214,6 +209,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
                                             onClick={() => markNotificationRead(notification.notification_id)}
                                         >
                                             <span>{notification.title}</span>
+                                            {notification.priority === 'urgent' && <strong>{localize('Urgent')}</strong>}
                                             <small>{notification.content}</small>
                                         </button>
                                     );
