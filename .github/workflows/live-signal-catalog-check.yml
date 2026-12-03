@@ -1,53 +1,48 @@
-name: Diagnose Live Signal catalog
+name: Verify public Deriv candle boundaries
 on:
   push:
     branches: [codex/live-signal-catalog-check]
 permissions:
   contents: read
 jobs:
-  catalog:
+  check:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Read public Deriv contract metadata
+      - name: Inspect actual market hours and 4-hour candles
         run: |
           node --input-type=module <<'NODE'
-          const endpoints = [
-            'wss://api.derivws.com/trading/v1/options/ws/public',
-            'wss://ws.derivws.com/websockets/v3?app_id=1089',
-          ];
-          for (const endpoint of endpoints) {
-            const socket = new WebSocket(endpoint);
-            try {
-              await new Promise((resolve, reject) => {
-                const timer = setTimeout(() => reject(new Error('WebSocket did not open')), 12000);
-                socket.onopen = () => { clearTimeout(timer); resolve(); };
-                socket.onerror = event => { clearTimeout(timer); reject(new Error(event.message || 'WebSocket handshake failed')); };
-              });
-              console.log('endpoint', new URL(endpoint).host);
-              let req_id = 0;
-              for (const contracts_for of ['R_100', '1HZ100V', 'frxEURUSD']) {
-                try {
-                  const response = await new Promise((resolve, reject) => {
-                    const timer = setTimeout(() => reject(new Error('contracts_for timed out')), 7000);
-                    const id = ++req_id;
-                    socket.onmessage = event => {
-                      const data = JSON.parse(event.data);
-                      if (data.req_id !== id) return;
-                      clearTimeout(timer);
-                      resolve(data);
-                    };
-                    socket.send(JSON.stringify({ contracts_for, req_id: id }));
-                  });
-                  const rows = response.contracts_for?.available;
-                  console.log(JSON.stringify({ symbol: contracts_for, error: response.error, rowKeys: Object.keys(rows?.[0] ?? {}), types: rows?.map(row => [row.contract_type, row.expiry_type, row.min_contract_duration, row.max_contract_duration, row.barriers]) }));
-                } catch (error) { console.log(contracts_for, error.message); }
-              }
-            } catch (error) {
-              console.log(new URL(endpoint).host, error.message);
-            } finally { socket.close(); }
-          }
+          import assert from 'node:assert/strict';
+          const socket = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
+          const request = (payload, req_id) => new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('Deriv response timed out')), 10000);
+            socket.onmessage = event => {
+              const response = JSON.parse(event.data);
+              if (response.req_id !== req_id) return;
+              clearTimeout(timer);
+              if (response.error) reject(new Error(response.error.message)); else resolve(response);
+            };
+            socket.send(JSON.stringify({ ...payload, req_id }));
+          });
+          try {
+            await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error('Public socket unavailable')), 12000);
+              socket.onopen = () => { clearTimeout(timer); resolve(); };
+              socket.onerror = () => { clearTimeout(timer); reject(new Error('Public socket handshake failed')); };
+            });
+            const { time } = await request({ time: 1 }, 1);
+            const next = (Math.floor(time / 14400) + 1) * 14400;
+            const day = new Date(next * 1000).toISOString().slice(0, 10);
+            const { trading_times } = await request({ trading_times: day }, 2);
+            const symbols = trading_times.markets.flatMap(market => market.submarkets.flatMap(submarket => submarket.symbols));
+            const market = symbols.find(row => (row.underlying_symbol || row.symbol) === '1HZ100V');
+            assert.ok(market?.times?.open?.length, 'Missing Volatility 100 (1s) trading hours');
+            const { candles } = await request({ ticks_history: '1HZ100V', end: 'latest', count: 3, style: 'candles', granularity: 14400 }, 3);
+            assert.ok(candles.length);
+            assert.ok(candles.every(row => row.epoch % 14400 === 0), 'Deriv 4h candles differ from scheduler boundaries');
+            console.log(JSON.stringify({ day, trading_days: market.trading_days, times: market.times, next: new Date(next*1000).toISOString(), candle_epochs: candles.map(row => row.epoch) }));
+          } finally { socket.close(); }
           NODE
