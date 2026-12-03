@@ -1,6 +1,6 @@
 import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
 import { localize as translate, useTranslations } from '@deriv-com/translations';
 import './signals.scss';
@@ -12,6 +12,7 @@ import { findSignalContract } from '@/utils/premium/signal-contracts';
 
 type TSignalPosition = {
     id: string;
+    session_id: string;
     symbol: string;
     contract_type: string;
     stake: number;
@@ -55,13 +56,13 @@ const SignalsPage = () => {
     const { localize } = useTranslations();
     const navigate = useNavigate();
     const { client } = useStore();
-    const loadIntoRangeTrader = (signalId: string) => {
-        const params = new URLSearchParams({ signal: signalId });
+    const openWorkspace = (tab: 'range_trader' | 'trading_journal', params = new URLSearchParams()) => {
         const account = client.is_virtual ? 'demo' : client.getCurrency() ||
             new URLSearchParams(window.location.search).get('account');
         if (account) params.set('account', account);
-        navigate({ pathname: '/home', search: params.toString(), hash: '#range_trader' });
+        navigate({ pathname: '/home', search: params.toString(), hash: `#${tab}` });
     };
+    const loadIntoRangeTrader = (signalId: string) => openWorkspace('range_trader', new URLSearchParams({ signal: signalId }));
     const [tab, setTab] = useState<TTab>('live');
     const [signals, setSignals] = useState<TSignal[]>([]);
     const [loading, setLoading] = useState(true);
@@ -205,13 +206,24 @@ const SignalsPage = () => {
                                 <strong>{position.symbol}</strong> · {position.contract_type} · {position.stake} {position.currency}
                                 {' · '}{localize(position.status === 'open' ? 'Open' : 'Awaiting verification')}
                                 {position.expiry_time_utc && ` · ${fmtLocal(position.expiry_time_utc)}`}
+                                {' '}
+                                <button className='signals-btn signals-btn--ghost' type='button'
+                                    onClick={() => openWorkspace('range_trader', new URLSearchParams({
+                                        range_session: position.session_id, range_contract: position.id,
+                                    }))}>
+                                    {localize('Manage trade')}
+                                </button>
                             </li>
                         ))}
                     </ul>
                 )}
                 <div className='signals-card__actions'>
-                    <Link className='signals-btn signals-btn--ghost' to='/home#range_trader'>{localize('Manage in Range Trader')}</Link>
-                    <Link className='signals-btn signals-btn--ghost' to='/home#trading_journal'>{localize('Trading Journal')}</Link>
+                    <button className='signals-btn signals-btn--ghost' type='button' onClick={() => openWorkspace('range_trader')}>
+                        {localize('Manage in Range Trader')}
+                    </button>
+                    <button className='signals-btn signals-btn--ghost' type='button' onClick={() => openWorkspace('trading_journal')}>
+                        {localize('Trading Journal')}
+                    </button>
                 </div>
             </section>
 

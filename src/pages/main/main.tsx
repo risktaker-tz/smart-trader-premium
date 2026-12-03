@@ -248,12 +248,12 @@ const AppWrapper = observer(() => {
     };
     const active_hash_tab = GetHashedValue(active_tab);
 
-    // A signal can be opened from another tab without remounting the member shell.
+    // Signal links can open another workspace without remounting the member shell.
     React.useEffect(() => {
-        if (location.hash === '#range_trader' && new URLSearchParams(location.search).has('signal')) {
-            setActiveTab(DBOT_TABS.RANGE_TRADER);
-        }
-    }, [location.hash, location.search, setActiveTab]);
+        if (location.hash === '#range_trader') setActiveTab(DBOT_TABS.RANGE_TRADER);
+        if (location.hash === '#trading_journal') setActiveTab(DBOT_TABS.TRADING_JOURNAL);
+        if (location.hash === '#live_signals') setActiveTab(DBOT_TABS.LIVE_SIGNALS);
+    }, [location.hash, setActiveTab]);
 
     // Set up modal state change listener
     React.useEffect(() => {

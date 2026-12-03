@@ -211,7 +211,11 @@ const RangeTraderPage = () => {
     const { client, run_panel } = useStore();
     const location = useLocation();
     const navigate = useNavigate();
-    const signalId = new URLSearchParams(location.search).get('signal');
+    const query = new URLSearchParams(location.search);
+    const signalId = query.get('signal');
+    const requestedSessionId = query.get('range_session');
+    const requestedContractId = query.get('range_contract');
+    const [sessionsLoaded, setSessionsLoaded] = useState(false);
     const [signalDraft, setSignalDraft] = useState<TSignal | null>(null);
     const [signalLoadError, setSignalLoadError] = useState('');
     const [automaticSignalGrid, setAutomaticSignalGrid] = useState(true);
@@ -379,7 +383,13 @@ const RangeTraderPage = () => {
         session.account_kind === (isPractice ? 'practice' : 'live'));
     const accountRunning = accountSessions.find(({ session }) =>
         !TERMINAL_SESSION_STATUSES.has(session.status));
-    const active = accountRunning ?? accountSessions.find(({ session }) => session.id === activeSessionId) ?? accountSessions[0] ?? null;
+    const active = requestedSessionId
+        ? accountSessions.find(({ session }) => session.id === requestedSessionId) ?? null
+        : accountRunning ?? accountSessions.find(({ session }) => session.id === activeSessionId) ?? accountSessions[0] ?? null;
+    const requestedTradeIsOpen = Boolean(requestedContractId &&
+        active?.open_contracts.some(contract => contract.id === requestedContractId));
+    const focusedTrade = useMemo(() => requestedContractId && requestedTradeIsOpen ? { id: requestedContractId } : null,
+        [requestedContractId, requestedTradeIsOpen]);
     const canExtendSession = Boolean(connectionId && active && active.session.loginid === selectedLoginId &&
         active.session.account_kind === (isPractice ? 'practice' : 'live') &&
         !TERMINAL_SESSION_STATUSES.has(active.session.status) && active.session.status !== 'stop_requested');
@@ -483,6 +493,7 @@ const RangeTraderPage = () => {
         });
         if (res.ok && res.data) {
             setSessions(res.data.sessions || []);
+            setSessionsLoaded(true);
         } else if (res.error) notify('error', res.error);
     }, []);
 
@@ -636,7 +647,7 @@ const RangeTraderPage = () => {
     const signalCandleBlocked = Boolean(signalId && validSignalGrid &&
         boundaryAfterMs(nowMs, gridSeconds) >= Math.min(signalExpiry, signalEntryEnd));
     const startSession = async (entryMode: 'candle' | 'now' = 'candle') => {
-        if (!selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || signalStartBlocked || (entryMode === 'candle' && signalCandleBlocked) || !(await guard())) return;
+        if (requestedSessionId || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || accountRunning || signalStartBlocked || (entryMode === 'candle' && signalCandleBlocked) || !(await guard())) return;
         run_panel.setActiveTabIndex(0);
         run_panel.toggleDrawer(true);
         setMessage(null);
@@ -1135,9 +1146,16 @@ const RangeTraderPage = () => {
                 ) : null}
             </RangeCard>
 
+            {requestedSessionId && sessionsLoaded && (!active || (requestedContractId && !focusedTrade)) && (
+                <div className='range-message' role='status'>
+                    {localize('This trade is no longer open or is on another Deriv account.')}
+                </div>
+            )}
+
             {/* ── 3. Unified Active Trades & Layer Manager ───────────────── */}
             <RangeCard
                 title={localize('Unified Active Trades & Layer Manager')}
+                focusTrade={focusedTrade}
                 icon={<ListChecks size={18} />}
                 hint={localize('Review open positions and manage layers here. Each layer follows its own schedule. Deriv decides whether a position can be sold early.')}
             >
@@ -1376,7 +1394,7 @@ const RangeTraderPage = () => {
                 <div className='range-controls'>
                     <button
                         className='range-btn range-btn--primary'
-                        disabled={busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning) || signalStartBlocked || signalCandleBlocked}
+                        disabled={Boolean(requestedSessionId) || busy || !selectedLoginId || !tradeSelection || !deadlineValid || !managementValid || Boolean(accountRunning) || signalStartBlocked || signalCandleBlocked}
                         onClick={() => void startSession()}
                     >
                         <Play size={15} /> {localize(signalId ? 'Sync to next candle' : 'Start')}
