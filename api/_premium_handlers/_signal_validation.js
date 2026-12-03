@@ -63,9 +63,7 @@ const validateSignalPayload = payload => {
     const errors = [];
     const value = {};
 
-    const title = clean(payload?.title);
-    if (title.length < 3 || title.length > 120) errors.push('Title must be 3–120 characters');
-    value.title = title;
+    let title = clean(payload?.title);
 
     const rationale = clean(payload?.market_rationale);
     if (rationale.length > 1000) errors.push('Market rationale must be at most 1000 characters');
@@ -100,6 +98,12 @@ const validateSignalPayload = payload => {
     }
     value.contract_category = contractCategory;
     value.direction = direction;
+    const directionLabel = findSignalContract(contractCategory)?.labels[direction];
+    if (!title && managedSchedule && symbol && directionLabel) {
+        title = `${value.symbol_label || symbol} · ${directionLabel}`.slice(0, 120);
+    }
+    if (title.length < 3 || title.length > 120) errors.push('Title must be 3–120 characters');
+    value.title = title;
 
     const timedContract = findSignalContract(contractCategory);
     const needsBarrier = timedContract?.barrier || ['over_under', 'matches_differs'].includes(contractCategory);

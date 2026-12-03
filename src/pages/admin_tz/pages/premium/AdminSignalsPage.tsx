@@ -151,7 +151,8 @@ const AdminSignalsPage = () => {
     const scheduledAt = fromLocalInput(draft.scheduled_at);
     const expiresAt = fromLocalInput(draft.signal_expires_at);
     const scheduleValid = Boolean(scheduledAt && expiresAt && expiresAt > scheduledAt);
-    const canSave = Boolean(selectedContract && direction && draft.title.trim().length >= 3 &&
+    const titleLength = draft.title.trim().length;
+    const canSave = Boolean(selectedContract && direction && (titleLength === 0 || titleLength >= 3) &&
         validDuration(draft.duration_value, draft.duration_unit) && scheduleValid);
 
     const load = useCallback(async (page = 1) => {
@@ -314,8 +315,9 @@ const AdminSignalsPage = () => {
                 <div className='premium-card' style={{ marginBottom: 16 }}>
                     <h3>{draft.id ? localize('Edit signal (creates a new revision)') : localize('New signal')}</h3>
                     <label className='premium-field'>
-                        <span>{localize('Title')}</span>
-                        <input value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder='Rise bias on Volatility 100 (1s)' />
+                        <span>{localize('Title (optional)')}</span>
+                        <input maxLength={120} value={draft.title} onChange={e => setDraft({ ...draft, title: e.target.value })} placeholder={localize('Generated from the market and direction')} />
+                        {titleLength > 0 && titleLength < 3 && <small role='alert'>{localize('Use at least three characters or leave the title blank.')}</small>}
                     </label>
                     <label className='premium-field'>
                         <span>{localize('Signal description')}</span>

@@ -96,7 +96,6 @@ it('loads selectable contracts and publishes the chosen terms when the Worker ca
     try {
         render(<AdminSignalsPage />);
         fireEvent.click(screen.getByRole('button', { name: 'Create signal' }));
-        fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'Test Rise signal' } });
         const market = screen.getByRole('combobox', { name: 'Market' });
         await within(market).findByRole('option', { name: 'Volatility 100 (1s) Index' });
         fireEvent.change(market, { target: { value: '1HZ100V' } });
@@ -114,7 +113,7 @@ it('loads selectable contracts and publishes the chosen terms when the Worker ca
         expect(read).toHaveBeenCalledTimes(1);
         expect(read).toHaveBeenCalledWith({ contracts_for: '1HZ100V', req_id: 1 });
         expect(request).toHaveBeenCalledWith('signal_create', expect.objectContaining({
-            publish_now: true, symbol: '1HZ100V', contract_category: 'rise_fall', direction: 'call',
+            publish_now: true, title: '', symbol: '1HZ100V', contract_category: 'rise_fall', direction: 'call',
             duration_value: 5, duration_unit: 'm',
             scheduled_at: new Date('2026-12-04T12:00').toISOString(),
             signal_expires_at: new Date('2026-12-05T12:00').toISOString(),

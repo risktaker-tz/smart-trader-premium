@@ -31,7 +31,7 @@ jobs:
           SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
       - name: Verify current production baseline
         run: |
-          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "ad0c640cb96e62190ebc5e978075207d6e86300d"'
+          curl --fail --silent --show-error https://dsmarttraders.com/premium/release.json | jq -e '.commit == "a0de3a85ccf5599611bccd446f7f6cd881868fb4"'
       - name: Deploy to Cloudflare Workers
         run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
         env:

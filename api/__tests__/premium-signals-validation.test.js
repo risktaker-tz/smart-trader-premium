@@ -213,6 +213,13 @@ describe('scheduled publication and candle entry', () => {
         expect(result.plan.member_expires_at).toBe('2026-12-06T18:00:00.000Z');
     });
 
+    it('generates the title from the market and direction when the admin leaves it blank', () => {
+        const result = validateSignalPayload({ ...payload, title: '', symbol_label: 'Volatility 90 (1s) Index' });
+        expect(result.ok).toBe(true);
+        expect(result.value.title).toBe('Volatility 90 (1s) Index · Rise');
+        expect(validateSignalPayload({ ...payload, title: 'A' }).ok).toBe(false);
+    });
+
     it('rejects reversed dates and uses the actual broker duration for non-preset candle intervals', () => {
         expect(validateSignalPayload({ ...payload, signal_expires_at: payload.scheduled_at }).ok).toBe(false);
         expect(validateSignalPayload({ ...payload, duration_value: 10, duration_unit: 'm' }).value.candle_seconds).toBe(600);
