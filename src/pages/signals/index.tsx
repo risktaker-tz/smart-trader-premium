@@ -1,12 +1,11 @@
 import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
 import { localize as translate, useTranslations } from '@deriv-com/translations';
 import './signals.scss';
 import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
-import { useNavigate } from 'react-router-dom';
 import { signalDirectionLabel, signalMoneyManagementLabel } from '@/utils/premium/signal-display';
 import { findSignalContract } from '@/utils/premium/signal-contracts';
 
@@ -54,6 +53,13 @@ const fmtDuration = (value: number, unit: string) => {
 const SignalsPage = () => {
     const { localize } = useTranslations();
     const navigate = useNavigate();
+    const { search } = useLocation();
+    const loadIntoRangeTrader = (signalId: string) => {
+        const params = new URLSearchParams({ signal: signalId });
+        const account = new URLSearchParams(search).get('account');
+        if (account) params.set('account', account);
+        navigate({ pathname: '/home', search: params.toString(), hash: '#range_trader' });
+    };
     const [tab, setTab] = useState<TTab>('live');
     const [signals, setSignals] = useState<TSignal[]>([]);
     const [loading, setLoading] = useState(true);
@@ -157,7 +163,7 @@ const SignalsPage = () => {
                     <h2>{localize('Live Signals')}</h2>
                     <p className='signals-page__hint'>
                         {localize(
-                            'Time-bounded trade ideas published by the administrator. Follow adds a signal to your watchlist. Take Signal lets you review settings and confirm automatic purchases.'
+                            'Follow adds a signal to your watchlist. Load into Premium Range Trader to review and edit the trade settings.'
                         )}
                     </p>
                 </div>
@@ -272,7 +278,7 @@ const SignalsPage = () => {
                             <div className='signals-card__actions'>
                                 {['live', 'scheduled'].includes(signal.status) && findSignalContract(signal.contract_category) && (
                                     <button className='signals-btn signals-btn--primary' type='button'
-                                        onClick={() => navigate(`/home?signal=${encodeURIComponent(signal.id)}#range_trader`)}>
+                                        onClick={() => loadIntoRangeTrader(signal.id)}>
                                         {localize('Load into Premium Range Trader')}
                                     </button>
                                 )}
@@ -315,7 +321,7 @@ const SignalsPage = () => {
                         </p>
                         {['live', 'scheduled'].includes(detail.signal.status) && findSignalContract(detail.signal.contract_category) && (
                             <button className='signals-btn signals-btn--primary' type='button'
-                                onClick={() => navigate(`/home?signal=${encodeURIComponent(detail.signal.id)}#range_trader`)}>
+                                onClick={() => loadIntoRangeTrader(detail.signal.id)}>
                                 {localize('Load into Premium Range Trader')}
                             </button>
                         )}

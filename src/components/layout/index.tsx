@@ -106,15 +106,13 @@ const Layout = observer(() => {
                     account_list_filter?.find((acc: { currency: string }) => acc.currency === currency) ||
                     account_list_filter?.[0];
 
-                let session_storage_currency =
+                const accountCurrency =
                     sessionStorage.getItem('query_param_currency') || account_list_?.currency || 'USD';
-
-                session_storage_currency = `account=${session_storage_currency}`;
-                setClientHasCurrency(true);
-                if (!new URLSearchParams(window.location.search).has('account')) {
-                    window.history.pushState({}, '', `${window.location.pathname}?${session_storage_currency}`);
+                const url = new URL(window.location.href);
+                if (!url.searchParams.has('account')) {
+                    url.searchParams.set('account', accountCurrency);
+                    window.history.replaceState(window.history.state, '', url);
                 }
-
                 setClientHasCurrency(true);
             }
 

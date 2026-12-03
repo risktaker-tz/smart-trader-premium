@@ -248,6 +248,13 @@ const AppWrapper = observer(() => {
     };
     const active_hash_tab = GetHashedValue(active_tab);
 
+    // A signal can be opened from another tab without remounting the member shell.
+    React.useEffect(() => {
+        if (location.hash === '#range_trader' && new URLSearchParams(location.search).has('signal')) {
+            setActiveTab(DBOT_TABS.RANGE_TRADER);
+        }
+    }, [location.hash, location.search, setActiveTab]);
+
     // Set up modal state change listener
     React.useEffect(() => {
         setModalStateChangeCallback(new_state => {
@@ -409,7 +416,10 @@ const AppWrapper = observer(() => {
         } else {
             // Preserve URL parameters when navigating and use /home as base path
             const currentSearch = getSafeHomeSearch();
-            navigate(`/home${currentSearch}#${hash[active_tab] || hash[0]}`);
+            const nextHash = `#${hash[active_tab] || hash[0]}`;
+            if (location.hash !== nextHash || location.search !== currentSearch) {
+                navigate(`/home${currentSearch}${nextHash}`);
+            }
         }
         if (active_tour !== '') {
             setActiveTour('');
