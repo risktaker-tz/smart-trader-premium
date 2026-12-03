@@ -56,6 +56,7 @@ test('queries only published, unexpired posts in the requested category', async 
     expect(posts.eq.mock.calls).toEqual([['post_type', 'guide'], ['is_published', true]]);
     expect(posts.or).toHaveBeenCalledWith(expect.stringMatching(/^expires_at\.is\.null,expires_at\.gt\./));
     expect(posts.range).toHaveBeenCalledWith(25, 50);
+    expect(posts.order).toHaveBeenNthCalledWith(1, 'is_welcome', { ascending: false });
 });
 
 test('blocks member sessions from the admin editor', async () => {
@@ -71,6 +72,26 @@ test('creates a notification draft with a title taken from its text', async () =
         title: 'Premium update', is_published: false, expires_at: null,
     }));
     expect(from.mock.calls).toEqual([['premium_posts']]);
+});
+
+test('publishes a welcome notification through the admin action', async () => {
+    posts = createQuery(post);
+    await expect(handler(request('POST', '/', {
+        action: 'save', args: { ...draft, is_welcome: true, is_published: true },
+    }), {})).resolves.toMatchObject({ status: 201 });
+    expect(posts.insert).toHaveBeenCalledWith(expect.objectContaining({ is_welcome: true, is_published: true }));
+});
+
+test('rejects marking guides as welcomes and reports a duplicate welcome', async () => {
+    await expect(handler(request('POST', '/', {
+        action: 'save', args: { ...draft, title: 'Guide', post_type: 'guide', is_welcome: true },
+    }), {})).resolves.toMatchObject({ status: 400 });
+    expect(from).not.toHaveBeenCalled();
+
+    posts = createQuery(null, { code: '23505' });
+    await expect(handler(request('POST', '/', {
+        action: 'save', args: { ...draft, is_welcome: true },
+    }), {})).resolves.toMatchObject({ status: 409 });
 });
 
 test('rejects stale updates without overwriting a newer edit', async () => {

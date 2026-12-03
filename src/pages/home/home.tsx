@@ -66,24 +66,11 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         setReadIds(readNotificationIds(profileId));
     }, [profileId]);
 
-    const notifications = useMemo<THomeNotification[]>(() => {
-        const welcomePost: THomeNotification = {
-            notification_id: 'welcome',
-            title: localize('Welcome to Smart Traders Premium'),
-            content: localize(
-                'You are in a focused trading workspace built to help every trader move with more clarity, control, and confidence.'
-            ),
-            priority: 'important',
-        };
-
-        return [
-            welcomePost,
-            ...adminPosts.filter(post => !post.expires_at || Date.parse(post.expires_at) > Date.now()).map(post => ({
-                ...post,
-                notification_id: `admin-${post.id}`,
-            })),
-        ];
-    }, [adminPosts]);
+    const notifications = useMemo<THomeNotification[]>(() =>
+        adminPosts
+            .filter(post => !post.expires_at || Date.parse(post.expires_at) > Date.now())
+            .map(post => ({ ...post, notification_id: `admin-${post.id}` })),
+    [adminPosts]);
 
     const unreadNotifications = notifications.filter(notification => !readIds.includes(notification.notification_id));
 

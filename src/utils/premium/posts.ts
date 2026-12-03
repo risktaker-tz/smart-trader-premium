@@ -12,6 +12,7 @@ export type TPremiumPost = {
 
 export type TAdminPremiumPost = TPremiumPost & {
     is_published: boolean;
+    is_welcome: boolean;
     updated_at: string;
     version: number;
 };

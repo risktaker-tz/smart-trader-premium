@@ -14,14 +14,15 @@ const PAGE_SIZE = 25;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const normalizePost = input => {
-    const { title, content, post_type, priority, is_published, expires_at } = input || {};
+    const { title, content, post_type, priority, is_published, is_welcome = false, expires_at } = input || {};
     const body = typeof content === 'string' ? content.trim() : '';
     const headline = typeof title === 'string' ? title.trim() : '';
     const caption = headline || (post_type === 'notification' ? body.replace(/\s+/g, ' ').slice(0, 64) : '');
     const expiry = typeof expires_at === 'string' ? Date.parse(expires_at) : NaN;
     if (!['guide', 'notification'].includes(post_type) ||
         !['normal', 'important', 'urgent'].includes(priority) ||
-        typeof is_published !== 'boolean' || !body || body.length > 8000 ||
+        typeof is_published !== 'boolean' || typeof is_welcome !== 'boolean' ||
+        (is_welcome && post_type !== 'notification') || !body || body.length > 8000 ||
         !caption || caption.length > 160 || (expires_at != null && !Number.isFinite(expiry))) {
         return null;
     }
@@ -31,6 +32,7 @@ const normalizePost = input => {
         post_type,
         priority,
         is_published,
+        is_welcome,
         expires_at: Number.isFinite(expiry) ? new Date(expiry).toISOString() : null,
     };
 };
@@ -41,6 +43,7 @@ const listPosts = async (supabase, page, type) => {
     if (type) {
         query = query.eq('post_type', type).eq('is_published', true).or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`);
     }
+    if (type) query = query.order('is_welcome', { ascending: false });
     const { data, error } = await query.order('created_at', { ascending: false })
         .order('id', { ascending: false }).range(start, start + PAGE_SIZE);
     if (error) throw error;
@@ -120,6 +123,9 @@ const handleAdmin = async (req, res, supabase) => {
         : table.update({ ...post, updated_at: new Date().toISOString(), version: version + 1 })
             .eq('id', id).eq('version', version);
     const { data, error } = await query.select('*').maybeSingle();
+    if (error?.code === '23505' && post.is_welcome) {
+        return sendJson(res, 409, { error: 'A welcome notification already exists. Edit it in Premium Posts.' });
+    }
     if (error) throw error;
     if (!data) return sendJson(res, 409, { error: 'This post changed. Refresh the list and try again.' });
     return sendJson(res, isCreate ? 201 : 200, { post: data });
