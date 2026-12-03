@@ -2,9 +2,11 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import GuidesPage from '../guides-page';
 
-jest.mock('@/utils/supabase/adminGuides', () => ({
-    fetchAdminGuides: () => Promise.resolve([{ id: 1, title: 'Latest admin guide', content: 'Published guidance.' }]),
-    getPublishedGuides: (posts: unknown[]) => posts,
+jest.mock('@/utils/premium/posts', () => ({
+    fetchPremiumPosts: () => Promise.resolve({
+        ok: true,
+        data: { posts: [{ id: 'guide-1', title: 'Latest admin guide', content: 'Published guidance.' }], has_more: false },
+    }),
 }));
 
 it('shows admin guides and takes Home back to the Premium root', async () => {

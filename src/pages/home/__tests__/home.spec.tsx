@@ -22,9 +22,8 @@ jest.mock('@/utils/premium/api', () => ({
     fetchPublishedStrategies: () => Promise.resolve([]),
 }));
 
-jest.mock('@/utils/supabase/adminGuides', () => ({
-    fetchAdminGuides: () => Promise.resolve([]),
-    getActiveNotifications: () => [],
+jest.mock('@/utils/premium/posts', () => ({
+    fetchPremiumPosts: () => Promise.resolve({ ok: true, data: { posts: [], has_more: false } }),
 }));
 
 const Path = () => <output>{useLocation().pathname}</output>;

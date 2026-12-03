@@ -19,6 +19,7 @@ import BotsManagementPage from './pages/BotsManagementPage';
 import PremiumAuditPage from './pages/premium/PremiumAuditPage';
 import PremiumBillingPage from './pages/premium/PremiumBillingPage';
 import AdminContactsPage from './pages/premium/AdminContactsPage';
+import AdminPostsPage from './pages/premium/AdminPostsPage';
 import AdminSignalsPage from './pages/premium/AdminSignalsPage';
 import PremiumClientsPage from './pages/premium/PremiumClientsPage';
 import PremiumOverviewPage from './pages/premium/PremiumOverviewPage';
@@ -118,6 +119,7 @@ const AdminLayout: React.FC = () => {
         { id: ADMIN_TABS.PREMIUM_TRADING, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Desk') },
         { id: ADMIN_TABS.PREMIUM_AUDIT, icon: <ShieldCheck size={20} color='var(--text-general)' aria-hidden='true' />, label: localize('Audit & Security') },
         { id: ADMIN_TABS.PREMIUM_CONTACTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Contact Channels') },
+        { id: ADMIN_TABS.PREMIUM_POSTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Posts') },
         { id: ADMIN_TABS.PREMIUM_SIGNALS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Live Signals') },
         { id: ADMIN_TABS.STATICS, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Statistics') },
         { id: ADMIN_TABS.BOTS_MANAGEMENT, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Bots Management') },
@@ -176,6 +178,7 @@ const AdminLayout: React.FC = () => {
                 {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
+                {activeTab === ADMIN_TABS.PREMIUM_POSTS && <AdminPostsPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_SIGNALS && <AdminSignalsPage />}
                 {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
                 {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
