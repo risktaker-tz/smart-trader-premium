@@ -1,12 +1,12 @@
 import '@/utils/premium/signal-controls.scss';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownRight, ArrowUpRight, CalendarClock, Clock, RefreshCw, Star, X } from 'lucide-react';
-import { useTranslations } from '@deriv-com/translations';
+import { localize as translate, useTranslations } from '@deriv-com/translations';
 import './signals.scss';
 import { premiumRequest } from '@/utils/premium/api';
 import { TSignal, TSignalDetail } from './types';
 import TakeSignalDialog from './TakeSignalDialog';
-import { signalDirectionLabel } from '@/utils/premium/signal-display';
+import { signalDirectionLabel, signalMoneyManagementLabel } from '@/utils/premium/signal-display';
 import { findSignalContract } from '@/utils/premium/signal-contracts';
 
 type TTab = 'live' | 'upcoming' | 'paused' | 'history' | 'mine';
@@ -66,7 +66,7 @@ const SignalsPage = () => {
             });
             if (requestId.current !== currentRequest) return;
             if (!response.ok) {
-                setError(response.error || localize('Failed to load signals.'));
+                setError(response.error || translate('Failed to load signals.'));
             } else {
                 const results = response.data?.signals || [];
                 setSignals(previous => page === 1
@@ -76,7 +76,7 @@ const SignalsPage = () => {
             }
             setLoading(false);
         },
-        [localize]
+        []
     );
 
     useEffect(() => {
@@ -178,7 +178,7 @@ const SignalsPage = () => {
                                     <Clock size={12} aria-hidden /> {localize('Contract')} {fmtDuration(signal.duration.value, signal.duration.unit)}
                                 </span>
                                 <span>
-                                    <CalendarClock size={12} aria-hidden /> {localize('Entry window')} {fmtLocal(signal.schedule.entry_window_start)}
+                                    <CalendarClock size={12} aria-hidden /> {localize('Entry')} {fmtLocal(signal.schedule.preferred_entry_at || signal.schedule.entry_window_start)}
                                 </span>
                                 <span>
                                     {localize('Signal expires')} {fmtLocal(signal.schedule.expires_at)}
@@ -196,7 +196,7 @@ const SignalsPage = () => {
                                 </p>
                             )}
                             <div className='signals-card__actions'>
-                                {signal.status === 'live' && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && findSignalContract(signal.contract_category) &&
+                                {(signal.can_take ?? signal.status === 'live') && (!signal.schedule.access_until || Date.parse(signal.schedule.access_until) > Date.now()) && findSignalContract(signal.contract_category) &&
                                     (signal.duration.unit === 's' ? signal.duration.value >= 300 :
                                         signal.duration.unit === 'm' ? signal.duration.value >= 5 :
                                             ['h', 'd'].includes(signal.duration.unit)) && (
@@ -263,7 +263,10 @@ const SignalsPage = () => {
                                 {detail.signal.risk_guidance.suggested_max_attempts !== null && (
                                     <li>{localize('Suggested maximum attempts')} {detail.signal.risk_guidance.suggested_max_attempts}</li>
                                 )}
-                                <li>{localize('Recovery')}: {detail.signal.risk_guidance.max_recovery_attempts} × {detail.signal.risk_guidance.progression_type} · {detail.signal.risk_guidance.stop_on_first_win ? localize('stop on first win') : localize('no first-win stop')}</li>
+                                {detail.signal.risk_guidance.progression_type !== 'none' && (
+                                    <li>{localize('Suggested money management')} {localize(signalMoneyManagementLabel(detail.signal.risk_guidance.progression_type))}</li>
+                                )}
+                                <li>{localize('Suggested maximum recovery attempts')} {detail.signal.risk_guidance.max_recovery_attempts}</li>
                                 <li className='signals-warning'>{localize('Guidance is optional. You choose which settings to use when taking a signal.')}</li>
                             </ul>
                         </section>

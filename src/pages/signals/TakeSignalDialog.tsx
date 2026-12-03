@@ -2,19 +2,10 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
 import type { TSignal } from './types';
-import { PARTICIPATION_UNITS, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
+import { PARTICIPATION_UNITS, SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel, signalMoneyManagementLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
 
 type TConnection = { id: string; loginid: string; is_virtual: boolean; status: string; currency: string | null };
 type TTakeResult = { session_id: string; first_entry_utc?: string; already_taken?: boolean; scheduler_armed: boolean };
-
-const SYSTEMS = [
-    { value: 'none', label: 'None' },
-    { value: 'martingale', label: 'Martingale', parameter: 'Multiplier' },
-    { value: 'add', label: 'Add Fixed', parameter: 'Amount to add' },
-    { value: 'percentage', label: 'Account %', parameter: 'Account percentage' },
-    { value: 'compound_win', label: 'Compound Win + Stake' },
-    { value: 'compound_loss', label: 'Compound Loss + Stake' },
-];
 
 const toLocalInput = (iso: string) => {
     const date = new Date(iso);
@@ -41,8 +32,9 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
     const [longDuration, setLongDuration] = useState('');
     const [longUnit, setLongUnit] = useState<ParticipationUnit>('h');
     const isLongTerm = signal.category === 'long_term';
-    const system = SYSTEMS.find(item => item.value === method);
+    const system = SIGNAL_MONEY_MANAGEMENT.find(item => item.value === method);
     const account = connections.find(item => item.id === connectionId);
+    const suggestion = signalMoneyManagementLabel(signal.risk_guidance.progression_type);
 
     useEffect(() => {
         let active = true;
@@ -159,8 +151,11 @@ const TakeSignalDialog = ({ signal, onClose }: { signal: TSignal; onClose: () =>
                             <label className='premium-field'>
                                 <span>Money management</span>
                                 <select value={method} disabled={busy} onChange={event => { setMethod(event.target.value); setParameter(''); }}>
-                                    {SYSTEMS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+                                    {SIGNAL_MONEY_MANAGEMENT.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
                                 </select>
+                                {suggestion && signal.risk_guidance.progression_type !== 'none' && (
+                                    <small className='signals-page__hint'>Suggested by the publisher: {suggestion}</small>
+                                )}
                             </label>
                             {system?.parameter && (
                                 <label className='premium-field'>

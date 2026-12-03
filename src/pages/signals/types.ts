@@ -11,7 +11,7 @@ export type TSignalSchedule = {
 export type TSignalRisk = {
     suggested_max_attempts: number | null;
     max_recovery_attempts: number;
-    progression_type: 'none' | 'martingale';
+    progression_type: 'none' | 'martingale' | 'add' | 'percentage' | 'compound_win' | 'compound_loss';
     stop_on_first_win: boolean;
     note: string;
 };
@@ -31,6 +31,7 @@ export type TSignal = {
     schedule: TSignalSchedule;
     risk_guidance: TSignalRisk;
     status: string;
+    can_take?: boolean;
     revision: number;
     version: number;
     updated_at: string;

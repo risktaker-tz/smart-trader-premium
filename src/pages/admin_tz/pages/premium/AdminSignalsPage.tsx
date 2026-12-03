@@ -1,19 +1,17 @@
 import '@/utils/premium/signal-controls.scss';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, RefreshCw, Radio } from 'lucide-react';
-import { useTranslations } from '@deriv-com/translations';
+import { localize as translate, useTranslations } from '@deriv-com/translations';
 import { premiumAdminAction } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
 import './signals-admin.scss';
 import { TAdminSignal } from './types';
-import { CANDLE_MINUTES, PARTICIPATION_UNITS, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
+import { CANDLE_MINUTES, PARTICIPATION_UNITS, SIGNAL_MONEY_MANAGEMENT, signalDirectionLabel, type ParticipationUnit } from '@/utils/premium/signal-display';
 import { SIGNAL_CONTRACTS } from '@/utils/premium/signal-contracts';
-import { api_base } from '@/external/bot-skeleton/services/api/api-base';
-import { normalizeContractFamilies } from '../../../../lib/range-trader/contract-catalog';
 
 type TMarket = { symbol: string; label: string };
-type TContractRow = { contract_type: string };
 type TDurationRange = { duration_unit: string; min: number; max: number };
+type TContractFamily = { contract_type: string; duration_ranges: TDurationRange[] };
 const DIRECTIONS = ['call', 'put'] as const;
 type Direction = typeof DIRECTIONS[number];
 
@@ -23,13 +21,6 @@ const participationFields = (minutes: number | null, category: string) => {
     return { participation_value: String(minutes / PARTICIPATION_UNITS[unit]), participation_unit: unit };
 };
 const UNIT_SECONDS: Record<string, number> = { s: 1, m: 60, h: 3600, d: 86400 };
-
-const readMarkets = (): TMarket[] =>
-    [...new Map<string, TMarket>((api_base.active_symbols || []).flatMap(item => {
-        const symbol: string | undefined = item.underlying_symbol ?? item.symbol;
-        const label: string = item.underlying_symbol_name ?? item.display_name ?? symbol ?? '';
-        return symbol && !Number(item.is_trading_suspended) ? [[symbol, { symbol, label }]] : [];
-    })).values()].sort((left, right) => left.label.localeCompare(right.label));
 
 const DURATION_PRESETS = [
     ...[5, 10, 15, 20, 30, 45].map(value => ({ value, unit: 'm', label: `${value} min` })),
@@ -101,54 +92,51 @@ const AdminSignalsPage = () => {
     const [busy, setBusy] = useState(false);
     const [showComposer, setShowComposer] = useState(false);
     const [draft, setDraft] = useState(emptyDraft);
-    const [markets, setMarkets] = useState(readMarkets);
-    const [terms, setTerms] = useState<{ symbol: string; rows: TContractRow[]; failed?: boolean } | null>(null);
+    const [markets, setMarkets] = useState<TMarket[]>([]);
+    const [marketError, setMarketError] = useState('');
+    const [marketRetry, setMarketRetry] = useState(0);
+    const [termRetry, setTermRetry] = useState(0);
+    const [terms, setTerms] = useState<{ symbol: string; families: TContractFamily[]; error?: string } | null>(null);
+    const loadingSignals = useRef(false);
 
     useEffect(() => {
         if (!showComposer) return;
         let active = true;
-        const refresh = () => { if (active) setMarkets(readMarkets()); };
-        refresh();
-        window.addEventListener('bot.active_symbols.ready', refresh);
-        if (!api_base.active_symbols?.length) {
-            void (api_base.active_symbols_promise ?? api_base.getActiveSymbols()).then(refresh, refresh);
-        }
-        return () => {
-            active = false;
-            window.removeEventListener('bot.active_symbols.ready', refresh);
-        };
-    }, [showComposer]);
+        setMarketError('');
+        void premiumAdminAction<{ markets: TMarket[] }>('signal_market_catalog').then(response => {
+            if (!active) return;
+            if (response.ok && response.data) setMarkets(response.data.markets);
+            else setMarketError(response.error || 'Could not load Deriv markets.');
+        });
+        return () => { active = false; };
+    }, [showComposer, marketRetry]);
 
     useEffect(() => {
         if (!showComposer || !draft.symbol) return;
         let active = true;
-        const read = async () => {
-            try {
-                const response = await api_base.api?.send({ contracts_for: draft.symbol }) as {
-                    contracts_for?: { available?: TContractRow[] };
-                } | undefined;
-                const rows = response?.contracts_for?.available;
-                if (active) setTerms({ symbol: draft.symbol, rows: rows ?? [], failed: !rows });
-            } catch {
-                if (active) setTerms({ symbol: draft.symbol, rows: [], failed: true });
-            }
-        };
-        void read();
+        const symbol = draft.symbol;
+        setTerms(null);
+        void premiumAdminAction<{ families: TContractFamily[] }>('signal_market_catalog', { symbol }).then(response => {
+            if (!active) return;
+            setTerms({
+                symbol,
+                families: response.data?.families ?? [],
+                ...(!response.ok ? { error: response.error || 'Could not load Deriv contracts.' } : {}),
+            });
+        });
         return () => { active = false; };
-    }, [draft.symbol, showComposer]);
+    }, [draft.symbol, showComposer, termRetry]);
 
-    const rows = terms?.symbol === draft.symbol ? terms.rows : [];
-    const rowsFor = (contract: typeof SIGNAL_CONTRACTS[number], direction: Direction) =>
-        rows.filter(row => row.contract_type === contract.codes[direction]);
-    const contracts = SIGNAL_CONTRACTS.filter(contract => DIRECTIONS.some(direction => rowsFor(contract, direction).length));
+    const activeTerms = terms?.symbol === draft.symbol ? terms : null;
+    const families = activeTerms?.families ?? [];
+    const rangesFor = (contract: typeof SIGNAL_CONTRACTS[number], direction: Direction) =>
+        (families.find(family => family.contract_type === contract.codes[direction])?.duration_ranges ?? [])
+            .filter(range => range.max * UNIT_SECONDS[range.duration_unit] >= 300);
+    const contracts = SIGNAL_CONTRACTS.filter(contract => DIRECTIONS.some(direction => rangesFor(contract, direction).length));
     const selectedContract = contracts.find(contract => contract.value === draft.contract_category);
-    const directions = selectedContract
-        ? DIRECTIONS.filter(direction => rowsFor(selectedContract, direction).length)
-        : [];
+    const directions = selectedContract ? DIRECTIONS.filter(direction => rangesFor(selectedContract, direction).length) : [];
     const direction = directions.find(candidate => candidate === draft.direction);
-    const ranges: TDurationRange[] = selectedContract && direction
-        ? normalizeContractFamilies(rowsFor(selectedContract, direction))[0]?.duration_ranges ?? []
-        : [];
+    const ranges = selectedContract && direction ? rangesFor(selectedContract, direction) : [];
     const minDuration = (range: TDurationRange) => Math.max(range.min, Math.ceil(300 / UNIT_SECONDS[range.duration_unit]));
     const validDuration = (value: number, unit: string) =>
         value <= 3650 && ranges.some(range => range.duration_unit === unit && value >= minDuration(range) && value <= range.max)
@@ -170,11 +158,13 @@ const AdminSignalsPage = () => {
         validDuration(draft.duration_value, draft.duration_unit) && participationValid);
 
     const load = useCallback(async (page = 1) => {
+        if (loadingSignals.current) return;
+        loadingSignals.current = true;
         setLoading(true);
         setError('');
         const response = await premiumAdminAction<{ signals: TAdminSignal[]; next_page: number | null }>('signal_list', { page });
         if (!response.ok) {
-            setError(response.error || localize('Failed to load signals.'));
+            setError(response.error || translate('Failed to load signals.'));
         } else {
             const incoming = response.data?.signals || [];
             setSignals(current => page === 1
@@ -182,8 +172,9 @@ const AdminSignalsPage = () => {
                 : [...current, ...incoming.filter(signal => !current.some(existing => existing.id === signal.id))]);
             setNextPage(response.data?.next_page ?? null);
         }
+        loadingSignals.current = false;
         setLoading(false);
-    }, [localize]);
+    }, []);
 
     useEffect(() => {
         load();
@@ -238,41 +229,39 @@ const AdminSignalsPage = () => {
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
-    const saveDraft = (publishNow = false) => {
-        const payload = {
+    const draftPayload = () => {
+        const suggestedEntry = fromLocalInput(draft.preferred_entry_at);
+        const expiresAt = fromLocalInput(draft.signal_expires_at);
+        const previousEnd = fromLocalInput(draft.entry_window_end);
+        return {
             ...draft,
             category,
             participation_minutes: participationMinutes,
-            entry_window_start: fromLocalInput(draft.entry_window_start),
-            entry_window_end: fromLocalInput(category === 'long_term' ? draft.signal_expires_at : draft.entry_window_end),
-            preferred_entry_at: fromLocalInput(draft.preferred_entry_at),
-            signal_expires_at: fromLocalInput(draft.signal_expires_at),
+            entry_window_start: fromLocalInput(draft.entry_window_start) || suggestedEntry || new Date().toISOString(),
+            entry_window_end: previousEnd && previousEnd < expiresAt ? previousEnd : expiresAt,
+            preferred_entry_at: suggestedEntry,
+            signal_expires_at: expiresAt,
+        };
+    };
+
+    const saveDraft = (publishNow = false) => act(
+        draft.id ? 'signal_update' : 'signal_create',
+        {
+            ...draftPayload(),
             publish_now: publishNow,
             expected_version: draft.version,
             reason: draft.reason || (draft.id ? 'edited' : 'created'),
-        };
-        return act(
-            draft.id ? 'signal_update' : 'signal_create',
-            payload,
-            draft.id
-                ? localize('Signal saved as a new revision — members see the update on next fetch.')
-                : publishNow ? localize('Signal published.') : localize('Signal created as a draft. Publish when ready.')
-        );
-    };
+        },
+        draft.id
+            ? localize('Signal saved as a new revision.')
+            : publishNow ? localize('Signal published.') : localize('Signal created as a draft. Publish when ready.')
+    );
 
     const preview = async () => {
         setBusy(true);
         setError('');
         setNotice('');
-        const payload = {
-            ...draft,
-            category,
-            participation_minutes: participationMinutes,
-            entry_window_start: fromLocalInput(draft.entry_window_start),
-            entry_window_end: fromLocalInput(category === 'long_term' ? draft.signal_expires_at : draft.entry_window_end),
-            preferred_entry_at: fromLocalInput(draft.preferred_entry_at),
-            signal_expires_at: fromLocalInput(draft.signal_expires_at),
-        };
+        const payload = draftPayload();
         const response = await premiumAdminAction<{ valid: boolean; errors: string[] }>('signal_preview', payload);
         if (!response.ok) setError(response.error || 'Preview failed');
         else if (response.data?.valid) setNotice(localize('Preview: all fields valid. Members will see exactly these values (times shown in their own timezone with UTC reference).'));
@@ -317,7 +306,7 @@ const AdminSignalsPage = () => {
                     <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => act('signal_reconcile', {}, localize('Reconcile complete — expired signals materialized by server clock.'))}>
                         <RefreshCw size={14} /> {localize('Reconcile expiry')}
                     </button>
-                    <button className='premium-btn premium-btn--ghost' onClick={() => void load()} disabled={busy}>
+                    <button className='premium-btn premium-btn--ghost' onClick={() => void load()} disabled={busy || loading}>
                         {localize('Refresh')}
                     </button>
                 </div>
@@ -350,7 +339,7 @@ const AdminSignalsPage = () => {
                     <div className='premium-grid-2'>
                         <label className='premium-field'>
                             <span>{localize('Market')}</span>
-                            <select value={draft.symbol} onChange={event => {
+                            <select value={draft.symbol} disabled={!markets.length && !draft.symbol} onChange={event => {
                                 const symbol = event.target.value;
                                 setTerms(null);
                                 setDraft({
@@ -358,7 +347,7 @@ const AdminSignalsPage = () => {
                                     contract_category: '', direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '',
                                 });
                             }}>
-                                <option value=''>{localize('Select a market')}</option>
+                                <option value=''>{localize(!markets.length && !marketError ? 'Loading markets…' : 'Select a market')}</option>
                                 {draft.symbol && !markets.some(market => market.symbol === draft.symbol) && (
                                     <option value={draft.symbol}>{draft.symbol_label || draft.symbol}</option>
                                 )}
@@ -367,14 +356,32 @@ const AdminSignalsPage = () => {
                         </label>
                         <label className='premium-field'>
                             <span>{localize('Contract type')}</span>
-                            <select value={selectedContract?.value ?? ''} onChange={event =>
+                            <select value={selectedContract?.value ?? ''} disabled={!contracts.length} onChange={event =>
                                 setDraft({ ...draft, contract_category: event.target.value, direction: '', barrier: '', barrier2: '', duration_value: 0, duration_unit: '' })
                             }>
-                                <option value=''>{localize('Select a contract type')}</option>
+                                <option value=''>{localize(!draft.symbol ? 'Select a market first' : !activeTerms ? 'Loading contracts…' : 'Select a contract type')}</option>
                                 {contracts.map(contract => <option key={contract.value} value={contract.value}>{contract.label}</option>)}
                             </select>
                         </label>
-                        {terms?.failed && <p role='alert'>{localize('Deriv contract availability could not be loaded for this market.')}</p>}
+                        {marketError && (
+                            <div role='alert'>
+                                {marketError}{' '}
+                                <button type='button' className='premium-btn premium-btn--ghost' onClick={() => setMarketRetry(value => value + 1)}>
+                                    {localize('Retry markets')}
+                                </button>
+                            </div>
+                        )}
+                        {activeTerms?.error && (
+                            <div role='alert'>
+                                {activeTerms.error}{' '}
+                                <button type='button' className='premium-btn premium-btn--ghost' onClick={() => setTermRetry(value => value + 1)}>
+                                    {localize('Retry contracts')}
+                                </button>
+                            </div>
+                        )}
+                        {activeTerms && !activeTerms.error && !contracts.length && (
+                            <p role='status'>{localize('No supported Live Signal contracts are available for this market.')}</p>
+                        )}
                         {directions.length > 0 && (
                             <label className='premium-field'>
                                 <span>{localize('Direction')}</span>
@@ -401,13 +408,14 @@ const AdminSignalsPage = () => {
                         <label className='premium-field'>
                             <span>{localize('Purchase duration')}</span>
                             <select
-                                value={canSave ? durationKey({ value: draft.duration_value, unit: draft.duration_unit }) : ''}
+                                value={validDuration(draft.duration_value, draft.duration_unit) ? durationKey({ value: draft.duration_value, unit: draft.duration_unit }) : ''}
+                                disabled={!durationOptions.length}
                                 onChange={event => {
                                     const option = durationOptions.find(item => durationKey(item) === event.target.value);
                                     setDraft({ ...draft, duration_value: option?.value ?? 0, duration_unit: option?.unit ?? '' });
                                 }}
                             >
-                                <option value=''>{localize('Select a purchase duration')}</option>
+                                <option value=''>{localize(direction ? 'Select a purchase duration' : 'Select a contract and direction first')}</option>
                                 {durationOptions.map(option => (
                                     <option key={durationKey(option)} value={durationKey(option)}>{option.label}</option>
                                 ))}
@@ -416,85 +424,73 @@ const AdminSignalsPage = () => {
                     </div>
                     <div className='premium-grid-2'>
                         <label className='premium-field'>
-                            <span>{localize('Participation duration')}</span>
-                            <input
-                                type='number'
-                                min='0'
-                                step='any'
-                                value={draft.participation_value}
-                                onChange={event => setDraft({ ...draft, participation_value: event.target.value })}
-                                placeholder={localize('Until signal expiry')}
-                            />
+                            <span>{localize('Suggested money management')}</span>
+                            <select value={draft.progression_type} onChange={event => setDraft({ ...draft, progression_type: event.target.value })}>
+                                {SIGNAL_MONEY_MANAGEMENT.map(method => (
+                                    <option key={method.value} value={method.value}>{localize(method.label)}</option>
+                                ))}
+                            </select>
+                            <small className='premium-page__hint'>{localize('Members choose their own money management settings.')}</small>
                         </label>
                         <label className='premium-field'>
-                            <span>{localize('Participation duration unit')}</span>
-                            <select value={draft.participation_unit} onChange={event =>
-                                setDraft({ ...draft, participation_unit: event.target.value as ParticipationUnit })
-                            }>
-                                <option value='m'>{localize('Minutes')}</option>
-                                <option value='h'>{localize('Hours')}</option>
-                                <option value='d'>{localize('Days')}</option>
-                            </select>
+                            <span>{localize('Suggested entry time (optional)')}</span>
+                            <input type='datetime-local' value={draft.preferred_entry_at} onChange={event => setDraft({ ...draft, preferred_entry_at: event.target.value, entry_window_start: '' })} />
                         </label>
-                        <p className='premium-page__hint' aria-live='polite'>
-                            {!participationValid
-                                ? localize('Enter at least 10 minutes in whole-minute increments.')
-                                : category === 'short_term' ? localize('Short-Term') : localize('Long-Term')}
-                        </p>
-                        {category === 'long_term' && (
+                        <label className='premium-field'>
+                            <span>{localize('Signal expiration time')}</span>
+                            <input type='datetime-local' value={draft.signal_expires_at} onChange={event => setDraft({ ...draft, signal_expires_at: event.target.value })} />
+                        </label>
+                        <label className='premium-field'>
+                            <span>{localize('Suggested maximum recovery attempts')}</span>
+                            <input type='number' min={0} max={20} step={1} value={draft.max_recovery_attempts} onChange={event => setDraft({ ...draft, max_recovery_attempts: Number(event.target.value) })} />
+                        </label>
+                    </div>
+                    <details>
+                        <summary>{localize('More signal settings')}</summary>
+                        <div className='premium-grid-2'>
                             <label className='premium-field'>
-                                <span>{localize('Candle timeframe')}</span>
-                                <select value={draft.candle_seconds} onChange={e => setDraft({ ...draft, candle_seconds: Number(e.target.value) })}>
-                                    {CANDLE_MINUTES.map(minutes => (
-                                        <option key={minutes} value={minutes * 60}>{minutes === 1440 ? '1 d' : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`}</option>
-                                    ))}
+                                <span>{localize('How long members can join')}</span>
+                                <input type='number' min='0' step='any' value={draft.participation_value} onChange={event => setDraft({ ...draft, participation_value: event.target.value })} placeholder={localize('Until signal expiration')} />
+                            </label>
+                            <label className='premium-field'>
+                                <span>{localize('Time unit')}</span>
+                                <select value={draft.participation_unit} onChange={event => setDraft({ ...draft, participation_unit: event.target.value as ParticipationUnit })}>
+                                    <option value='m'>{localize('Minutes')}</option>
+                                    <option value='h'>{localize('Hours')}</option>
+                                    <option value='d'>{localize('Days')}</option>
                                 </select>
                             </label>
-                        )}
-                        <label className='premium-field'>
-                            <span>{localize('Preparation ends (earliest entry)')}</span>
-                            <input type='datetime-local' value={draft.entry_window_start} onChange={e => setDraft({ ...draft, entry_window_start: e.target.value })} />
-                        </label>
-                        {category === 'short_term' && (
+                            <p className='premium-page__hint' aria-live='polite'>
+                                {!participationValid
+                                    ? localize('Enter at least 10 minutes in whole-minute increments.')
+                                    : category === 'short_term' ? localize('Short-Term') : localize('Long-Term')}
+                            </p>
+                            {category === 'long_term' && (
+                                <label className='premium-field'>
+                                    <span>{localize('Candle timeframe')}</span>
+                                    <select value={draft.candle_seconds} onChange={event => setDraft({ ...draft, candle_seconds: Number(event.target.value) })}>
+                                        {CANDLE_MINUTES.map(minutes => (
+                                            <option key={minutes} value={minutes * 60}>{minutes === 1440 ? '1 d' : minutes % 60 === 0 ? `${minutes / 60} h` : `${minutes} min`}</option>
+                                        ))}
+                                    </select>
+                                </label>
+                            )}
                             <label className='premium-field'>
-                                <span>{localize('Entry window end')}</span>
-                                <input type='datetime-local' value={draft.entry_window_end} onChange={e => setDraft({ ...draft, entry_window_end: e.target.value })} />
+                                <span>{localize('Suggested maximum purchases (optional)')}</span>
+                                <input type='number' min={1} max={21} step={1} value={draft.suggested_max_attempts} onChange={event => setDraft({ ...draft, suggested_max_attempts: event.target.value })} />
+                            </label>
+                            <label className='premium-field'>
+                                <span>{localize('Change reason')}</span>
+                                <input value={draft.reason} onChange={event => setDraft({ ...draft, reason: event.target.value })} />
+                            </label>
+                        </div>
+                        {draft.progression_type === 'martingale' && (
+                            <label className='signals-form-check'>
+                                <input type='checkbox' checked={draft.stop_on_first_win} onChange={event => setDraft({ ...draft, stop_on_first_win: event.target.checked })} />
+                                {localize('Suggest stopping recovery after the first win')}
                             </label>
                         )}
-                        <label className='premium-field'>
-                            <span>{localize('Preferred entry (optional, inside the window)')}</span>
-                            <input type='datetime-local' value={draft.preferred_entry_at} onChange={e => setDraft({ ...draft, preferred_entry_at: e.target.value })} />
-                        </label>
-                        <label className='premium-field'>
-                            <span>{localize('Signal expires at (new entries stop; contracts still settle)')}</span>
-                            <input type='datetime-local' value={draft.signal_expires_at} onChange={e => setDraft({ ...draft, signal_expires_at: e.target.value })} />
-                        </label>
-                    </div>
-                    <div className='premium-grid-2'>
-                        <label className='premium-field'>
-                            <span>{localize('Suggested maximum attempts (optional)')}</span>
-                            <input type='number' min={1} max={21} step={1} value={draft.suggested_max_attempts} onChange={e => setDraft({ ...draft, suggested_max_attempts: e.target.value })} />
-                        </label>
-                        <label className='premium-field'>
-                            <span>{localize('Max recovery attempts (0 = none)')}</span>
-                            <input type='number' min={0} max={20} value={draft.max_recovery_attempts} onChange={e => setDraft({ ...draft, max_recovery_attempts: Number(e.target.value) })} />
-                        </label>
-                        <label className='premium-field'>
-                            <span>{localize('Suggested progression')}</span>
-                            <select value={draft.progression_type} onChange={e => setDraft({ ...draft, progression_type: e.target.value })}>
-                                <option value='none'>None</option>
-                                <option value='martingale'>Martingale (capped)</option>
-                            </select>
-                        </label>
-                    </div>
-                    <label className='signals-form-check'>
-                        <input type='checkbox' checked={draft.stop_on_first_win} onChange={e => setDraft({ ...draft, stop_on_first_win: e.target.checked })} />
-                        {localize('Stop recovery on first win')}
-                    </label>
-                    <label className='premium-field' style={{ marginTop: 8 }}>
-                        <span>{localize('Change reason (audit trail)')}</span>
-                        <input value={draft.reason} onChange={e => setDraft({ ...draft, reason: e.target.value })} />
-                    </label>
+                    </details>
                     <div className='premium-card__actions'>
                         <button className='premium-btn premium-btn--primary' disabled={busy || !canSave} onClick={() => saveDraft()}>
                             {draft.id ? localize('Save revision') : localize('Create draft')}

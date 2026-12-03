@@ -6,6 +6,7 @@
 const {
     validateSignalPayload,
     effectiveStatus,
+    signalFeedStatus,
 } = require('../_premium_handlers/_signal_validation');
 
 const baseValid = {
@@ -45,6 +46,29 @@ describe('signal payload validation', () => {
     test('rejects a participation duration below ten minutes or with fractional minutes', () => {
         expect(validateSignalPayload({ ...baseValid, participation_minutes: 9 }).ok).toBe(false);
         expect(validateSignalPayload({ ...baseValid, participation_minutes: 45.5 }).ok).toBe(false);
+    });
+
+    test.each(['none', 'martingale', 'add', 'percentage', 'compound_win', 'compound_loss'])(
+        'accepts %s as a money-management suggestion and preserves the Deriv symbol',
+        progression_type => {
+            const result = validateSignalPayload({ ...baseValid, symbol: 'frxEURUSD', progression_type });
+            expect(result.ok).toBe(true);
+            expect(result.value).toMatchObject({ symbol: 'frxEURUSD', progression_type });
+        }
+    );
+
+    test('shows a published signal in Upcoming until the suggested entry is due', () => {
+        const row = {
+            ...baseValid,
+            status: 'live',
+            published_at: '2026-12-01T08:30:00Z',
+            preferred_entry_at: '2026-12-01T09:30:00Z',
+        };
+        const before = Date.parse('2026-12-01T09:29:59Z');
+        expect(signalFeedStatus(row, before)).toBe('scheduled');
+        expect(effectiveStatus(row, before)).toBe('live');
+        expect(signalFeedStatus(row, before + 1000)).toBe('live');
+        expect(signalFeedStatus({ ...row, status: 'revoked' }, before)).toBe('revoked');
     });
 
     test('rejects invalid market codes and unsupported direction/category combos', () => {

@@ -6,6 +6,7 @@
  * only in this release).
  */
 const { publishStrategy } = require('./_strategy_posts');
+const { getSignalCatalog } = require('./_signal_catalog');
 const { validateChannelPayload } = require('./_contact_validation');
 const { validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, publicationFields } = require('./_signal_validation');
 const {
@@ -46,9 +47,10 @@ module.exports = async (req, res) => {
         const action = String(body?.action || '');
         const args = body?.args || {};
 
-        const { allowed } = consumeRateLimit(req, `premium:admin:${action}`, ACTIONS_MUTATING.has(action) ? 30 : 120, 60000);
+        const { allowed, retryAfterSeconds } = consumeRateLimit(req, `premium:admin:${action}`, ACTIONS_MUTATING.has(action) ? 30 : 120, 60000);
         if (!allowed) {
-            return sendJson(res, 429, { error: 'Too many requests' });
+            res.setHeader('Retry-After', String(retryAfterSeconds));
+            return sendJson(res, 429, { error: 'Too many requests. Try again shortly.' });
         }
 
         const callRpc = async (fn, params) => {
@@ -520,6 +522,19 @@ module.exports = async (req, res) => {
                 await audit(supabase, 'admin', 'contact_reorder', 'contact_channel', orderedIds.join(',').slice(0, 200),
                     null, { order: orderedIds }, String(args.reason || ''), null);
                 return sendJson(res, 200, { reordered: orderedIds.length });
+            }
+
+            case 'signal_market_catalog': {
+                try {
+                    return sendJson(res, 200, await getSignalCatalog(args.symbol));
+                } catch (error) {
+                    if (error.statusCode === 400) return sendJson(res, 400, { error: error.message });
+                    if (error.statusCode === 429) {
+                        res.setHeader('Retry-After', String(error.retryAfterSeconds));
+                        return sendJson(res, 429, { error: error.message });
+                    }
+                    return sendJson(res, 502, { error: 'Deriv could not provide market information. Try again.' });
+                }
             }
 
             case 'signal_list': {

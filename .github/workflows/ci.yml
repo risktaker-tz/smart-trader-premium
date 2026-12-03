@@ -50,7 +50,7 @@ jobs:
         run: npm ci
 
       - name: Verify Premium signal regressions
-        run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-signals-validation.test.js
+        run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-signals-validation.test.js src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
 
       - name: Build Premium assets
         run: npm run build

@@ -17,7 +17,7 @@ const {
     sendJson,
     serviceClient,
 } = require('./_prem');
-const { effectiveStatus, signalAccessDeadline } = require('./_signal_validation');
+const { effectiveStatus, signalAccessDeadline, signalFeedStatus } = require('./_signal_validation');
 const { buildSignalTakePlan } = require('./_signal_take_plan');
 const { findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
@@ -44,7 +44,7 @@ const requireActiveMember = async (supabase, user) => {
     return active ? profile : null;
 };
 
-const toMemberDto = (row, followState, accessDeadline = signalAccessDeadline(row)) => ({
+const toMemberDto = (row, followState, now = Date.now(), accessDeadline = signalAccessDeadline(row)) => ({
     id: row.id,
     title: row.title,
     rationale: row.market_rationale || null,
@@ -72,12 +72,30 @@ const toMemberDto = (row, followState, accessDeadline = signalAccessDeadline(row
         stop_on_first_win: row.stop_on_first_win,
         note: 'Guidance only — recommendations never execute orders or guarantee recovery.',
     },
-    status: effectiveStatus(row),
+    status: signalFeedStatus(row, now),
+    can_take: effectiveStatus(row, now) === 'live' && (accessDeadline === null || accessDeadline > now),
     revision: row.current_revision,
     version: row.version,
     updated_at: row.updated_at,
     following: Boolean(followState),
 });
+
+const memberSignalsAwaitingSettlement = async (supabase, userId, signalIds) => {
+    if (signalIds.length === 0) return new Set();
+    const { data: takes, error } = await supabase.from('signal_takes')
+        .select('signal_id,session_id').eq('user_id', userId).in('signal_id', signalIds);
+    if (error) throw error;
+    const bySession = new Map((takes || []).map(take => [take.session_id, take.signal_id]));
+    if (!bySession.size) return new Set();
+    const sessionIds = [...bySession.keys()];
+    const [contracts, intents] = await Promise.all([
+        supabase.from('range_contracts').select('session_id').in('session_id', sessionIds).in('status', ['open', 'unknown']),
+        supabase.from('range_trade_intents').select('session_id').in('session_id', sessionIds).in('status', ['submitted', 'outcome_unknown']),
+    ]);
+    if (contracts.error) throw contracts.error;
+    if (intents.error) throw intents.error;
+    return new Set([...(contracts.data || []), ...(intents.data || [])].map(row => bySession.get(row.session_id)));
+};
 
 module.exports = async (req, res) => {
     prepareCors(req, res, 'GET, POST, OPTIONS');
@@ -167,8 +185,10 @@ module.exports = async (req, res) => {
                     .order('id', { ascending: false })
                     .range(start, start + pageSize);
                 if (error) throw error;
+                const historyPage = (history || []).slice(0, pageSize);
+                const unsettled = await memberSignalsAwaitingSettlement(supabase, user.id, historyPage.map(row => row.id));
                 return sendJson(res, 200, {
-                    signals: (history || []).slice(0, pageSize).map(row => toMemberDto(row, followedIds.has(row.id))),
+                    signals: historyPage.filter(row => !unsettled.has(row.id)).map(row => toMemberDto(row, followedIds.has(row.id))),
                     next_page: (history || []).length > pageSize ? page + 1 : null,
                     server_time: now,
                 });
@@ -183,7 +203,7 @@ module.exports = async (req, res) => {
 
             const withStatus = (all || [])
                 .filter(row => !row.deleted_at)
-                .map(row => ({ row, status: effectiveStatus(row) }));
+                .map(row => ({ row, status: signalFeedStatus(row) }));
 
             let selected;
             switch (tab) {
@@ -198,8 +218,7 @@ module.exports = async (req, res) => {
                     break;
                 case 'live':
                 default:
-                    selected = withStatus.filter(x =>
-                        x.status === 'live' || x.status === 'paused');
+                    selected = withStatus.filter(x => x.status === 'live');
                     break;
             }
             return sendJson(res, 200, {

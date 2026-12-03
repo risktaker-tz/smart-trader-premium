@@ -6,7 +6,7 @@
 const { GRID_PRESETS_SECONDS, RANGE_MIN_SECONDS } = require('../_range_core/types');
 const { SIGNAL_CONTRACTS, findSignalContract } = require('../../src/utils/premium/signal-contracts');
 
-const SYMBOL_PATTERN = /^[A-Z0-9_]{2,40}$/;
+const SYMBOL_PATTERN = /^[A-Za-z0-9_]{2,40}$/;
 
 const CONTRACT_DIRECTIONS = {
     ...Object.fromEntries(SIGNAL_CONTRACTS.map(contract => [contract.value, Object.keys(contract.codes)])),
@@ -81,7 +81,7 @@ const validateSignalPayload = payload => {
     if (!['short_term', 'long_term'].includes(category)) errors.push('Category must be short_term or long_term');
     value.category = category;
 
-    const symbol = clean(payload?.symbol).toUpperCase();
+    const symbol = clean(payload?.symbol);
     if (!SYMBOL_PATTERN.test(symbol)) errors.push('Symbol must be a valid Deriv market code (e.g. R_10, BOOM500)');
     value.symbol = symbol;
     value.symbol_label = clean(payload?.symbol_label).slice(0, 80);
@@ -175,7 +175,9 @@ const validateSignalPayload = payload => {
     value.max_recovery_attempts = maxRecovery;
 
     const progression = clean(payload?.progression_type) || 'none';
-    if (!['none', 'martingale'].includes(progression)) errors.push('Progression must be none or martingale');
+    if (!['none', 'martingale', 'add', 'percentage', 'compound_win', 'compound_loss'].includes(progression)) {
+        errors.push('Select a supported suggested money-management method');
+    }
     value.progression_type = progression;
 
     value.stop_on_first_win = payload?.stop_on_first_win !== false;
@@ -191,6 +193,13 @@ const effectiveStatus = (row, nowMs = Date.now()) => {
     if (row.signal_expires_at && new Date(row.signal_expires_at).getTime() <= nowMs) return 'expired_pending_settlement';
     if (row.status === 'scheduled' && row.publish_at && new Date(row.publish_at).getTime() <= nowMs) return 'live';
     return row.status;
+};
+
+const signalFeedStatus = (row, now = Date.now()) => {
+    const status = effectiveStatus(row, now);
+    if (status !== 'live') return status;
+    const entryTimes = [row.entry_window_start, row.preferred_entry_at].map(Date.parse);
+    return entryTimes.some(timestamp => timestamp > now) ? 'scheduled' : 'live';
 };
 
 const validateSignalExecutionDuration = signal => {
@@ -230,4 +239,4 @@ const publicationFields = (signal, now = Date.now()) => {
     };
 };
 
-module.exports = { signalAccessDeadline, publicationFields, validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };
+module.exports = { signalFeedStatus, signalAccessDeadline, publicationFields, validateSignalPayload, validateSignalExecutionDuration, effectiveStatus, DURATION_ENVELOPES, CONTRACT_DIRECTIONS };

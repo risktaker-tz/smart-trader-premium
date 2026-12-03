@@ -20,7 +20,7 @@ export type TAdminSignal = {
     candle_seconds: number | null;
     suggested_max_attempts: number | null;
     max_recovery_attempts: number;
-    progression_type: 'none' | 'martingale';
+    progression_type: 'none' | 'martingale' | 'add' | 'percentage' | 'compound_win' | 'compound_loss';
     stop_on_first_win: boolean;
     status: string;
     effective_status: string;
