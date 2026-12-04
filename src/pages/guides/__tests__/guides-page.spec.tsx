@@ -2,6 +2,11 @@ import { render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import GuidesPage from '../guides-page';
 
+jest.mock('@deriv-com/translations', () => ({
+    localize: (message: string, params?: { id: number }) =>
+        params ? message.replace('{{ id }}', String(params.id)) : message,
+}));
+
 jest.mock('@/utils/supabase/adminGuides', () => ({
     fetchAdminGuides: () => Promise.resolve([
         { id: 4, title: 'Latest admin guide', content: 'Published guidance.' },
