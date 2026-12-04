@@ -5,6 +5,7 @@
  * by the SQL functions themselves; role checks are enforced here (owner-admin
  * only in this release).
  */
+const { RISE_FALL_SERVER_SETTING, RISE_FALL_SERVER_DEFAULT } = require('./_rise_fall_control');
 const { publishStrategy } = require('./_strategy_posts');
 const { validateChannelPayload } = require('./_contact_validation');
 const {
@@ -334,6 +335,9 @@ module.exports = async (req, res) => {
                     return sendJson(res, 400, { error: 'Only premium_* settings can be changed here' });
                 }
                 const value = String(args.value);
+                if (key === RISE_FALL_SERVER_SETTING && !['true', 'false'].includes(value)) {
+                    return sendJson(res, 400, { error: 'Rise/Fall server trading must be true or false' });
+                }
                 if (key === 'premium_autonomous_enabled' && !['true', 'false'].includes(value)) {
                     return sendJson(res, 400, { error: 'Autonomous trading must be true or false' });
                 }
@@ -357,7 +361,11 @@ module.exports = async (req, res) => {
                     .like('key', 'premium_%')
                     .order('key');
                 if (error) throw error;
-                return sendJson(res, 200, { settings: data });
+                const settings = data || [];
+                if (!settings.some(setting => setting.key === RISE_FALL_SERVER_SETTING)) {
+                    settings.push(RISE_FALL_SERVER_DEFAULT);
+                }
+                return sendJson(res, 200, { settings });
             }
 
             case 'strategy_publish': {

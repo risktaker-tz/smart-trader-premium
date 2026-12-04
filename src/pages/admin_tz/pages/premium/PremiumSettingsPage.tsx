@@ -7,6 +7,7 @@ import '@/components/premium/premium.scss';
 type TSetting = { key: string; value: string; description: string | null };
 
 const PREMIUM_SETTING_LABELS: Record<string, string> = {
+    premium_rise_fall_server_enabled: 'Rise/Fall server-side trading (all users)',
     premium_autonomous_enabled: 'Autonomous (offline) trading master switch',
     premium_global_new_buys_enabled: 'Global new purchases enabled (release gate)',
     premium_max_recovery_rounds: 'Server ceiling: max recovery rounds',
@@ -79,15 +80,17 @@ const PremiumSettingsPage = () => {
                     <h3>{localize(PREMIUM_SETTING_LABELS[setting.key] || setting.key)}</h3>
                     <p className='premium-page__hint'>{setting.description || setting.key}</p>
                     <div className='premium-filters'>
-                        {setting.key === 'premium_autonomous_enabled' ? (
+                        {['premium_rise_fall_server_enabled', 'premium_autonomous_enabled'].includes(setting.key) ? (
                             <select
                                 aria-label={localize(PREMIUM_SETTING_LABELS[setting.key])}
-                                value={setting.value === 'false' ? 'false' : 'true'}
+                                value={setting.key === 'premium_rise_fall_server_enabled'
+                                    ? (setting.value === 'true' ? 'true' : 'false')
+                                    : (setting.value === 'false' ? 'false' : 'true')}
                                 disabled={busy || loading}
                                 onChange={event => void saveSetting(setting.key, event.target.value)}
                             >
-                                <option value='true'>{localize('True')}</option>
-                                <option value='false'>{localize('False')}</option>
+                                <option value='true'>{localize('On')}</option>
+                                <option value='false'>{localize('Off')}</option>
                             </select>
                         ) : (
                             <>
