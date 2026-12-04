@@ -22,7 +22,6 @@ type TClientDetail = {
     subscriptions: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string; source: string }>;
     payment_claims: Array<{ id: string; method: string; reference: string | null; note: string | null; status: string; claimed_at: string; reviewed_at: string | null; reviewed_by: string | null; reject_reason: string | null }>;
     sessions: Array<{ id: string; status: string; mode: string; symbol: string; trade_count: number; cumulative_pl: number }>;
-    journal_summary: { trades: number; net_pl: number };
 };
 
 const statusChip = (status: string) => {
@@ -345,11 +344,8 @@ const PremiumClientsPage = () => {
                     </section>
 
                     <section className='premium-section'>
-                        <h3>{localize('Bots & trades')}</h3>
-                        <p className='premium-page__hint'>
-                            {selected.sessions?.length || 0} sessions · {selected.journal_summary?.trades || 0} journal trades · net P/L{' '}
-                            {selected.journal_summary?.net_pl?.toFixed(2) ?? '0.00'}
-                        </p>
+                        <h3>{localize('Bot sessions')}</h3>
+                        <p className='premium-page__hint'>{selected.sessions?.length || 0}</p>
                     </section>
 
                     <div className='premium-card__actions'>

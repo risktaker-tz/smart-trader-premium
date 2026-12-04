@@ -1,11 +1,10 @@
 import { type ReactNode } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate } from 'react-router-dom';
 import { usePremiumAccess, isGateExemptPath } from './premium-context';
 import './premium.scss';
 
 export const PremiumGate = ({ children }: { children: ReactNode }) => {
     const { state } = usePremiumAccess();
-    const { pathname } = useLocation();
 
     if (isGateExemptPath(window.location.pathname)) return <>{children}</>;
     if (state === 'loading') return <div className='premium-loading' aria-busy='true' />;
