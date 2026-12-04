@@ -120,7 +120,7 @@ const MarketingLayout = () => {
                     </div>
                     <p style={{ margin: '10px 0 0', fontSize: '0.8rem', lineHeight: 1.55, color: 'var(--mkt-muted)', flexBasis: '100%' }}>
                         Trading involves substantial risk of loss. Smart Traders Premium provides software and
-                        optional advisory signals; it is not financial advice, does not guarantee outcomes, and
+                        trading tools. It is not financial advice, does not guarantee outcomes, and
                         members remain responsible for their own Deriv accounts and orders.
                     </p>
                 </div>

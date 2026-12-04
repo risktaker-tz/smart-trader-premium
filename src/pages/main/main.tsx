@@ -1,7 +1,6 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import {
-    Radio, Activity, BookOpenCheck, FlaskConical, Layers3 } from 'lucide-react';
+import { FlaskConical } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -54,10 +53,6 @@ import './main.scss';
 const TradingView = lazy(() => import('../trading-view'));
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
-const RangeTraderPage = lazy(() => import('../range-trader'));
-const TradingJournalPage = lazy(() => import('../trading-journal'));
-const ActiveTradesPage = lazy(() => import('../active-trades'));
-const SignalsPage = lazy(() => import('../signals'));
 
 // Smart Traders Premium — owner-approved tabs only (blueprint §3.1). Requests
 // for excluded modules fail closed to Home; their components are not imported.
@@ -70,6 +65,10 @@ const EXCLUDED_DBOT_TABS = [
     DBOT_TABS.ANALYSIS,
     DBOT_TABS.COMPETITIONS,
     DBOT_TABS.PAYMENTS,
+    DBOT_TABS.RANGE_TRADER,
+    DBOT_TABS.TRADING_JOURNAL,
+    DBOT_TABS.ACTIVE_TRADES,
+    DBOT_TABS.LIVE_SIGNALS,
 ];
 
 const AppWrapper = observer(() => {
@@ -119,10 +118,6 @@ const AppWrapper = observer(() => {
         'payments',
         'digit_trading_lab',
         'auto_pattern_detector',
-        'trading_journal',
-        'active_trades',
-        'live_signals',
-        'range_trader',
     ];
     const { isDesktop } = useDevice();
     const { flags, isLoaded: areFeatureFlagsLoaded } = usePublicFeatureFlags();
@@ -133,8 +128,6 @@ const AppWrapper = observer(() => {
     const is_home_focused = active_tab === HOME;
     const is_dashboard_focused = active_tab === DASHBOARD;
     const is_payments_focused = active_tab === DBOT_TABS.PAYMENTS;
-    const is_range_trader_focused = active_tab === DBOT_TABS.RANGE_TRADER;
-    const is_live_signals_focused = active_tab === DBOT_TABS.LIVE_SIGNALS;
 
     // ── Trading Lab keep-alive mount (MASTER INTEGRATION §6.6 — global
     // session ownership) ──
@@ -248,13 +241,6 @@ const AppWrapper = observer(() => {
         return hash_index >= 0 ? hash_index : tab;
     };
     const active_hash_tab = GetHashedValue(active_tab);
-
-    // Signal links can open another workspace without remounting the member shell.
-    React.useEffect(() => {
-        if (location.hash === '#range_trader') setActiveTab(DBOT_TABS.RANGE_TRADER);
-        if (location.hash === '#trading_journal') setActiveTab(DBOT_TABS.TRADING_JOURNAL);
-        if (location.hash === '#live_signals') setActiveTab(DBOT_TABS.LIVE_SIGNALS);
-    }, [location.hash, setActiveTab]);
 
     // Set up modal state change listener
     React.useEffect(() => {
@@ -616,25 +602,6 @@ const AppWrapper = observer(() => {
                             <div
                                 label={
                                     <>
-                                        <Layers3 size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Premium Range Trader' />
-                                    </>
-                                }
-                                id='id-premium-range-trader'
-                            >
-                                <Suspense
-                                    fallback={
-                                        <ChunkLoader message={localize('Please wait, loading range trader...')} />
-                                    }
-                                >
-                                    <div className='range-trader-scroll'>
-                                        <RangeTraderPage />
-                                    </div>
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
                                         <LabelPairedChartTradingviewMdRegularIcon
                                             height='24px'
                                             width='24px'
@@ -651,59 +618,6 @@ const AppWrapper = observer(() => {
                                     }
                                 >
                                     <TradingView />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <BookOpenCheck size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Trading Journal' />
-                                    </>
-                                }
-                                id='id-trading-journal'
-                            >
-                                <Suspense
-                                    fallback={
-                                        <ChunkLoader message={localize('Please wait, loading trading journal...')} />
-                                    }
-                                >
-                                    <TradingJournalPage />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <Activity size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Active Trades' />
-                                    </>
-                                }
-                                id='id-active-trades'
-                            >
-                                <Suspense
-                                    fallback={
-                                        <ChunkLoader message={localize('Please wait, loading active trades...')} />
-                                    }
-                                >
-                                    <ActiveTradesPage />
-                                </Suspense>
-                            </div>
-                            <div
-                                label={
-                                    <>
-                                        <Radio size={24} color='var(--text-general)' />
-                                        <Localize i18n_default_text='Live Signals' />
-                                    </>
-                                }
-                                id='id-live-signals'
-                            >
-                                <Suspense
-                                    fallback={
-                                        <ChunkLoader message={localize('Please wait, loading live signals...')} />
-                                    }
-                                >
-                                    <div className='signals-scroll'>
-                                        <SignalsPage />
-                                    </div>
                                 </Suspense>
                             </div>
                         </Tabs>
@@ -734,9 +648,8 @@ const AppWrapper = observer(() => {
                     />
                 </div>
             </div>
-            {is_range_trader_focused && <div id='range-run-panel-host' className={isDesktop ? 'main__run-strategy-wrapper' : undefined} />}
             <DesktopWrapper>
-                {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && !is_range_trader_focused && !is_live_signals_focused && (
+                {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && (
                     <div className='main__run-strategy-wrapper'>
                         {is_drawer_open && <RunStrategy />}
                         <RunPanel />
@@ -750,8 +663,7 @@ const AppWrapper = observer(() => {
                     !is_smart_trader_focused &&
                     !is_home_focused &&
                     !is_dashboard_focused &&
-                    !is_payments_focused &&
-                    !is_range_trader_focused && !is_live_signals_focused && <RunPanel />}
+                    !is_payments_focused && <RunPanel />}
             </MobileWrapper>
             <Dialog
                 cancel_button_text={cancel_button_text || localize('Cancel')}

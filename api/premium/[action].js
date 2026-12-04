@@ -20,15 +20,11 @@ try {
         claim: require('../_premium_handlers/claim'),
         config: require('../_premium_handlers/config'),
         contacts: require('../_premium_handlers/contacts'),
-        signals: require('../_premium_handlers/signals'),
         connections: require('../_premium_handlers/connections'),
-        journal: require('../_premium_handlers/journal'),
         me: require('../_premium_handlers/me'),
         monitor: require('../_premium_handlers/monitor'),
-        positions: require('../_premium_handlers/positions'),
         redeem: require('../_premium_handlers/redeem'),
         sessions: require('../_premium_handlers/sessions'),
-        range: require('../_premium_handlers/range'),
     };
 } catch (error) {
     loadError = String((error && error.message) || error);

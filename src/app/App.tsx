@@ -67,7 +67,6 @@ const router = createBrowserRouter(
             {/* Member application shell — premium-gated. */}
             <Route element={<Layout />}>
                 <Route path='home' element={<AppRoot />} />
-                <Route path='range-trader' element={<Navigate to='../home#range_trader' replace />} />
                 <Route path='tutorials' element={<TutorialsPage />} />
                 <Route path='guides' element={<GuidesPage />} />
                 <Route path='endpoint' element={<Endpoint />} />

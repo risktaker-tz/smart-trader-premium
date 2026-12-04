@@ -46,15 +46,12 @@ describe('<Home /> shortcuts', () => {
 
         // Auto Pattern Detector was removed by the approved exclusions pass.
         expect(cardLabels).not.toContain('Auto Pattern Detector');
-        expect(cardLabels.indexOf('Live Signals')).toBe(cardLabels.indexOf('Active Trades') - 1);
-        expect(cardLabels.indexOf('Trading Journal')).toBeGreaterThan(cardLabels.indexOf('Trading Lab'));
-        expect(cardLabels.indexOf('Live Signals')).toBe(cardLabels.indexOf('Trading Journal') + 1);
+        for (const label of ['Premium Range Trader', 'Trading Journal', 'Active Trades', 'Live Signals']) {
+            expect(cardLabels).not.toContain(label);
+        }
 
-        await userEvent.click(screen.getByRole('button', { name: /Live Signals/i }));
-        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.LIVE_SIGNALS);
-
-        await userEvent.click(screen.getByRole('button', { name: /Trading Journal/i }));
-        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.TRADING_JOURNAL);
+        await userEvent.click(screen.getByRole('button', { name: /Trading Lab/i }));
+        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.DIGIT_TRADING_LAB);
 
         await userEvent.click(screen.getByRole('button', { name: /Guides/i }));
         expect(screen.getByText('/guides')).toBeInTheDocument();

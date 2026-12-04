@@ -6,7 +6,7 @@
  */
 import { runPremiumHandler, type RangeScheduler } from './node-handler-adapter';
 
-const PORTED_ACTIONS = new Set(['admin', 'claim', 'config', 'connections', 'contacts', 'journal', 'me', 'redeem', 'sessions', 'signals', 'positions', 'range', 'deriv-token', 'trading-lab-config', 'user-activity', 'admin-login']);
+const PORTED_ACTIONS = new Set(['admin', 'claim', 'config', 'connections', 'contacts', 'me', 'redeem', 'sessions', 'deriv-token', 'trading-lab-config', 'user-activity', 'admin-login']);
 
 
 const jsonResponse = (payload: unknown, status = 200): Response =>

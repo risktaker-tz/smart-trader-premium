@@ -1,6 +1,6 @@
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
-import { Activity, Bot, FlaskConical, MessageCircle, NotebookPen } from 'lucide-react';
+import { Activity, Bot, FlaskConical, MessageCircle } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 
@@ -116,7 +116,7 @@ const MarketingHome = () => {
                         <p className='mkt-tagline'>A focused trading workspace, run on your rules.</p>
                         <p className='mkt-lede'>
                             Smart Traders Premium brings automated Deriv trading, purpose-built strategy
-                            tools and a disciplined journal into one membership — with administrator-verified
+                            tools into one membership with administrator-verified
                             access and immediate trading eligibility for active members.
                         </p>
                         <div className='mkt-hero__ctas'>
@@ -150,10 +150,6 @@ const MarketingHome = () => {
                                 <CheckIcon />
                                 Administrator-verified access codes on every account
                             </li>
-                            <li>
-                                <CheckIcon />
-                                Journal with broker-confirmed results and a quote-before-sale flow
-                            </li>
                         </ul>
                         <div className='mkt-hero__panel-foot'>
                             Members trade through their own authorized Deriv account.
@@ -175,15 +171,6 @@ const MarketingHome = () => {
                             <a href={`${BASE}/services`} style={{ color: 'var(--mkt-accent)', fontWeight: 600 }}>
                                 See the tools →
                             </a>
-                        </div>
-                        <div className='mkt-card'>
-                            <span className='mkt-card__icon'><NotebookPen size={20} aria-hidden /></span>
-                            <h3>Journal &amp; Active Trades</h3>
-                            <p>
-                                Every settled position lands in your journal with actual signed profit or loss.
-                                Open positions stay visible with broker-confirmed data and an explicit
-                                quote-before-sale flow.
-                            </p>
                         </div>
                     </div>
                 </section>

@@ -13,32 +13,29 @@ html_handling = "none"
 not_found_handling = "none"
 run_worker_first = true
 
-# Autonomous coordination: SQLite-backed Durable Object with alarms.
-[durable_objects]
-bindings = [{ name = "RANGE_COORDINATOR", class_name = "RangeCoordinator" }]
-
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["RangeCoordinator"]
 
-# Low-frequency supervisory reconciliation — a recovery layer, NOT the
-# precision scheduler (that is the per-session DO alarm).
+[[migrations]]
+tag = "v2"
+deleted_classes = ["RangeCoordinator"]
+
+
 [triggers]
-crons = ["*/5 * * * *"]
+crons = []
 
 # Environment (non-secret). Secrets are set via `wrangler secret put`:
 #   SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL (secret-safe), PREMIUM_ENCRYPTION_KEY, COORDINATOR_SECRET,
 #   RANGE_BOUNDARY_TOLERANCE_MS, RANGE_EXECUTION_LATENCY_MS, RANGE_ALIGNMENT_TOLERANCE_MS,
 #   DERIV_REST_BASE_URL
 [secrets]
-required = ["PREMIUM_ENCRYPTION_KEY", "SUPABASE_SERVICE_ROLE_KEY", "COORDINATOR_SECRET"]
+required = ["PREMIUM_ENCRYPTION_KEY", "SUPABASE_SERVICE_ROLE_KEY"]
 
 [vars]
 PREMIUM_BASE_PATH = "/premium"
 # Public client ID for the registered Smart Traders Premium OAuth application.
 APP_ID = "3558zVCzEQFe4ptsXiUHR"
-RANGE_COORDINATOR_ENABLED = "true"
-PRODUCTION_TRADING_ENABLED = "true"
 LEGACY_MONITOR_ENABLED = "false"
 SUPABASE_URL = "https://udbvdzrjufeiftyzngea.supabase.co"
 SUPABASE_URL_PUBLIC = "https://udbvdzrjufeiftyzngea.supabase.co"

@@ -1,6 +1,6 @@
 import {
-    Bell, Bot, Clock3, FileClock, FlaskConical, Gauge, MessageSquareShare, NotebookPen,
-    Radio, ShieldCheck, TimerReset, Wallet,
+    Bot, FlaskConical, Gauge, MessageSquareShare,
+    ShieldCheck, TimerReset, Wallet,
 } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
 
@@ -20,7 +20,7 @@ const MarketingServices = () => (
                 <p className='mkt-muted'>
                     For eligible contracts lasting fifteen minutes or longer, the platform keeps working after
                     you close the browser: purchases follow your configured entry, recovery rules and limits,
-                    and every settlement is reconciled against the broker before your journal is updated.
+                    and settlements are reconciled against the broker.
                 </p>
                 <div className='mkt-grid'>
                     <div className='mkt-card'>
@@ -79,66 +79,6 @@ const MarketingServices = () => (
                 </div>
             </section>
 
-            <section className='mkt-section'>
-                <h2>Journal &amp; Active Trades</h2>
-                <div className='mkt-grid'>
-                    <div className='mkt-card'>
-                        <span className='mkt-card__icon'><NotebookPen size={20} aria-hidden /></span>
-                        <h3>Trading journal</h3>
-                        <p>
-                            A persistent, searchable record of your trades with real signed profit or loss —
-                            filter by date, symbol and mode, export to CSV, clear it when you choose.
-                        </p>
-                    </div>
-                    <div className='mkt-card'>
-                        <span className='mkt-card__icon'><FileClock size={20} aria-hidden /></span>
-                        <h3>Active trades</h3>
-                        <p>
-                            Open positions as confirmed by the broker, not by guesswork. Early sale shows a
-                            quoted price first and requires your explicit confirmation.
-                        </p>
-                    </div>
-                    <div className='mkt-card'>
-                        <span className='mkt-card__icon'><Bell size={20} aria-hidden /></span>
-                        <h3>Settlement you can audit</h3>
-                        <p>
-                            Settled contracts post exactly once to the ledger, and unknown purchase outcomes
-                            suspend trading until broker evidence resolves them.
-                        </p>
-                    </div>
-                </div>
-            </section>
-
-            <section className='mkt-section'>
-                <h2>Live Signals (new)</h2>
-                <p className='mkt-muted'>
-                    An optional advisory service: the administrator publishes time-bounded trade ideas —
-                    market, direction, recommended contract duration, an explicit entry window and a signal
-                    expiry — and approved members can follow them inside the workspace. Following a signal
-                    only adds it to your watchlist and notifications; it never places an order on your
-                    account. Money-management figures are guidance, recovery is capped and clearly labeled,
-                    and every signal is archived with transparent, source-labeled outcome records. Signals
-                    are not a guarantee of profit, and publisher reference outcomes are never presented as
-                    your personal results.
-                </p>
-                <div className='mkt-grid'>
-                    <div className='mkt-card'>
-                        <span className='mkt-card__icon'><SignalIcon /></span>
-                        <h3>Follow, don't auto-trade</h3>
-                        <p>Watchlist + in-app updates by default. Any future auto-follow of signals would be a separate, per-account explicit opt-in through the same guarded trading pipeline.</p>
-                    </div>
-                    <div className='mkt-card'>
-                        <span className='mkt-card__icon'><ClockIcon /></span>
-                        <h3>Explicit windows, no ambiguity</h3>
-                        <p>Entry windows, preferred entries and expiry are separate, timestamped fields — shown in your timezone with a UTC reference, so &quot;three days left&quot; never means two different things.</p>
-                    </div>
-                    <div className='mkt-card'>
-                        <span className='mkt-card__icon'><ShieldCheck size={20} aria-hidden /></span>
-                        <h3>Transparent performance</h3>
-                        <p>Signal history keeps immutable revisions, publisher reference outcomes (clearly labeled editorial records) and your own verified broker results apart. Win rates state their denominator; no cherry-picking.</p>
-                    </div>
-                </div>
-            </section>
 
             <section className='mkt-section'>
                 <h2>Account types &amp; safety gates</h2>
@@ -188,5 +128,3 @@ const MarketingServices = () => (
 
 export default MarketingServices;
 
-const SignalIcon = () => <Radio size={20} aria-hidden />;
-const ClockIcon = () => <Clock3 size={20} aria-hidden />;

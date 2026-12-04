@@ -152,26 +152,6 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
             action: () => openMoreTab(DBOT_TABS.DIGIT_TRADING_LAB),
         },
         {
-            title: localize('Premium Range Trader'),
-            caption: localize('Own the clock — grid trading'),
-            action: () => openMoreTab(DBOT_TABS.RANGE_TRADER),
-        },
-        {
-            title: localize('Trading Journal'),
-            caption: localize('Review your trades'),
-            action: () => openMoreTab(DBOT_TABS.TRADING_JOURNAL),
-        },
-        {
-            title: localize('Live Signals'),
-            caption: localize('Browse live and upcoming signals'),
-            action: () => openMoreTab(DBOT_TABS.LIVE_SIGNALS),
-        },
-        {
-            title: localize('Active Trades'),
-            caption: localize('Track open positions'),
-            action: () => openMoreTab(DBOT_TABS.ACTIVE_TRADES),
-        },
-        {
             title: localize('Guides'),
             caption: localize('Read updates'),
             action: () => navigate('/guides'),

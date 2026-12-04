@@ -24,20 +24,6 @@ type TAdminSession = {
     profiles: { email: string } | null;
 };
 
-type TAdminContract = {
-    id: string;
-    broker_contract_id: string;
-    loginid: string;
-    symbol: string | null;
-    contract_type: string | null;
-    stake: number | null;
-    payout: number | null;
-    status: string;
-    purchase_time: string | null;
-    expiry_time: string | null;
-    profiles: { email: string } | null;
-};
-
 const statusChip = (status: string) => {
     if (['running', 'waiting_contract', 'scheduled'].includes(status)) return 'premium-chip--open';
     if (['stopped', 'completed'].includes(status)) return 'premium-chip--settled';
@@ -48,7 +34,6 @@ const statusChip = (status: string) => {
 const PremiumTradingDeskPage = () => {
     const { localize } = useTranslations();
     const [sessions, setSessions] = useState<TAdminSession[]>([]);
-    const [contracts, setContracts] = useState<TAdminContract[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [busy, setBusy] = useState(false);
@@ -57,13 +42,10 @@ const PremiumTradingDeskPage = () => {
         setLoading(true);
         setError('');
         try {
-            const [sessionsResponse, contractsResponse] = await Promise.all([
-                premiumAdminAction<{ sessions: TAdminSession[] }>('sessions'),
-                premiumAdminAction<{ contracts: TAdminContract[] }>('contracts'),
-            ]);
+            const sessionsResponse = await premiumAdminAction<{ sessions: TAdminSession[] }>('sessions');
             if (!sessionsResponse.ok) throw new Error(sessionsResponse.error || 'Failed to load sessions');
             setSessions(sessionsResponse.data?.sessions || []);
-            if (contractsResponse.ok) setContracts(contractsResponse.data?.contracts || []);
+
         } catch (err) {
             setError((err as Error)?.message || 'Failed to load');
         } finally {
@@ -89,10 +71,10 @@ const PremiumTradingDeskPage = () => {
         <div className='premium-page'>
             <div className='premium-page__header'>
                 <div>
-                    <h2>{localize('Bot Sessions & Open Contracts')}</h2>
+                    <h2>{localize('Bot Sessions')}</h2>
                     <p className='premium-page__hint'>
                         {localize(
-                            'Read-only oversight of trading desks. Admin stop is authoritative for NEW purchases; open contracts are always reconciled, never silently sold.'
+                            'Review Trading Lab bot sessions and stop new purchases when needed.'
                         )}
                     </p>
                 </div>
@@ -163,56 +145,6 @@ const PremiumTradingDeskPage = () => {
                 </div>
             </section>
 
-            <section className='premium-section'>
-                <h3>{localize('Open & recent contracts')}</h3>
-                <div className='premium-table-wrap'>
-                    <table className='premium-table'>
-                        <thead>
-                            <tr>
-                                <th>{localize('Client')}</th>
-                                <th>{localize('Account')}</th>
-                                <th>{localize('Broker contract')}</th>
-                                <th>{localize('Market')}</th>
-                                <th>{localize('Stake')}</th>
-                                <th>{localize('Payout')}</th>
-                                <th>{localize('Status')}</th>
-                                <th>{localize('Expires')}</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            {loading && <tr><td colSpan={8}>{localize('Loading…')}</td></tr>}
-                            {!loading && contracts.length === 0 && <tr><td colSpan={8}>{localize('No contracts.')}</td></tr>}
-                            {!loading &&
-                                contracts.map(contract => (
-                                    <tr key={contract.id}>
-                                        <td>{contract.profiles?.email || '—'}</td>
-                                        <td>{contract.loginid}</td>
-                                        <td>{contract.broker_contract_id}</td>
-                                        <td>
-                                            {contract.symbol} · {contract.contract_type}
-                                        </td>
-                                        <td>{contract.stake ?? '—'}</td>
-                                        <td>{contract.payout ?? '—'}</td>
-                                        <td>
-                                            <span
-                                                className={`premium-chip ${
-                                                    contract.status === 'open'
-                                                        ? 'premium-chip--open'
-                                                        : contract.status === 'settled'
-                                                          ? 'premium-chip--settled'
-                                                          : 'premium-chip--sold'
-                                                }`}
-                                            >
-                                                {contract.status}
-                                            </span>
-                                        </td>
-                                        <td>{contract.expiry_time ? new Date(contract.expiry_time).toLocaleString() : '—'}</td>
-                                    </tr>
-                                ))}
-                        </tbody>
-                    </table>
-                </div>
-            </section>
         </div>
     );
 };
