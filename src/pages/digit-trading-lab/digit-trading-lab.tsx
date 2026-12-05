@@ -13420,33 +13420,38 @@ const DigitTradingLabInner = () => {
                 /* non-critical */
             }
 
-            // ── Integrate with drawer: set running state, open drawer ──
-            try {
-                run_panel?.setIsRunning(true);
-                run_panel?.setHasOpenContract(false);
-                run_panel?.setContractStage(contract_stages.RUNNING);
-                run_panel?.toggleDrawer(true);
-            } catch {
-                /* non-critical */
-            }
-            window.dispatchEvent(new Event(DIGIT_STREAM_ENSURE_EVENT));
+            if (ct !== 'rise_fall' || riseFallArmRef.current?.generation !== generation) {
+                // ── Integrate with drawer: set running state, open drawer ──
+                try {
+                    run_panel?.setIsRunning(true);
+                    run_panel?.setHasOpenContract(false);
+                    run_panel?.setContractStage(contract_stages.RUNNING);
+                    run_panel?.toggleDrawer(true);
+                } catch {
+                    /* non-critical */
+                }
 
-            // ── Ensure bot.contract listeners are registered for Summary + Transactions ──
-            // run_panel.registerBotListeners() already registers these, but the lab bypasses
-            // the XML bot flow. Unregister first to prevent duplicates, then re-register.
-            try {
-                const scHandler = summary_card?.onBotContractEvent;
-                const txHandler = transactions?.onBotContractEvent;
-                if (scHandler) {
-                    observer.unregister('bot.contract', scHandler);
-                    observer.register('bot.contract', scHandler);
+                window.dispatchEvent(new Event(DIGIT_STREAM_ENSURE_EVENT));
+
+                // ── Ensure bot.contract listeners are registered for Summary + Transactions ──
+                // run_panel.registerBotListeners() already registers these, but the lab bypasses
+                // the XML bot flow. Unregister first to prevent duplicates, then re-register.
+                try {
+                    const scHandler = summary_card?.onBotContractEvent;
+                    const txHandler = transactions?.onBotContractEvent;
+                    if (scHandler) {
+                        observer.unregister('bot.contract', scHandler);
+                        observer.register('bot.contract', scHandler);
+                    }
+                    if (txHandler) {
+                        observer.unregister('bot.contract', txHandler);
+                        observer.register('bot.contract', txHandler);
+                    }
+                } catch {
+                    /* non-critical */
                 }
-                if (txHandler) {
-                    observer.unregister('bot.contract', txHandler);
-                    observer.register('bot.contract', txHandler);
-                }
-            } catch {
-                /* non-critical */
+            } else {
+                window.dispatchEvent(new Event(DIGIT_STREAM_ENSURE_EVENT));
             }
 
             // ── ZERO-DELAY START ──
@@ -13497,7 +13502,9 @@ const DigitTradingLabInner = () => {
     // Stop trading
     const stopTrading = useCallback(
         (ct: DigitContractType, fromDrawer = false) => {
-            if (ct === 'rise_fall' && riseFallArmRef.current?.submitting) {
+            const serverDraft = ct === 'rise_fall' &&
+                riseFallArmRef.current?.generation === runGenerationRef.current[ct];
+            if (serverDraft && riseFallArmRef.current?.submitting) {
                 emitError('The server handoff is being confirmed. Use Stop in Live Trades when the session appears.');
                 return;
             }
@@ -13745,6 +13752,19 @@ const DigitTradingLabInner = () => {
             const stoppedSession = { ...sessionsRef.current[ct], isRunning: false, isWaitingForSettlement: false };
             sessionsRef.current = { ...sessionsRef.current, [ct]: stoppedSession };
             updateSession(ct, { isRunning: false, isWaitingForSettlement: false });
+
+            if (serverDraft) {
+                riseFallArmRef.current = null;
+                if (!Object.values(runningLoopRef.current).some(Boolean)) {
+                    try {
+                        chart_store?.setIgnoreBlocklySymbol(false);
+                    } catch {
+                        /* non-critical */
+                    }
+                }
+                window.dispatchEvent(new Event(DIGIT_STREAM_ENSURE_EVENT));
+                return;
+            }
 
             // ── Re-allow Blockly symbol sync for Bot Builder ──
             try {
