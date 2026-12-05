@@ -57,7 +57,7 @@ jobs:
 
       - name: Verify Rise/Fall money-management and control
         if: github.ref == 'refs/heads/codex/premium-rise-fall-settlement'
-        run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-rise-fall-control.test.js src/pages/digit-trading-lab/__tests__/rise-fall-server-money.spec.ts
+        run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-rise-fall-control.test.js api/__tests__/premium-rise-fall-worker.test.js src/pages/digit-trading-lab/__tests__/rise-fall-server-money.spec.ts
 
       - name: Build Premium assets
         run: npm run build

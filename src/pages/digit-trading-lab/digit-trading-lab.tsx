@@ -1096,7 +1096,7 @@ const DigitTradingLabInner = () => {
     const premiumRiseFall = typeof window !== 'undefined' && /^\/premium(?:\/|$)/.test(window.location.pathname);
     const [riseFallServerEnabled, setRiseFallServerEnabled] = useState(false);
     const [riseFallForceSync, setRiseFallForceSync] = useState(false);
-    const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean } | null>(null);
+    const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean; submitting?: boolean } | null>(null);
 
     const publishHedgeContract = useMemo(
         () =>
@@ -11421,6 +11421,7 @@ const DigitTradingLabInner = () => {
                 const { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType,
                     mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
                     resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold } = config;
+                serverRiseFall.submitting = true;
                 try {
                     const result = await submitRiseFallStart({
                         action: 'start', request_id: crypto.randomUUID(), loginid: serverRiseFall.loginid,
@@ -11434,6 +11435,7 @@ const DigitTradingLabInner = () => {
                 } catch {
                     emitError('Could not confirm the server handoff. Check Live Trades.');
                 } finally {
+                    serverRiseFall.submitting = false;
                     if (isRunActive(ct, generation, runId)) stopTradingRef.current(ct);
                     releasePurchaseOwnership();
                 }
@@ -13495,6 +13497,10 @@ const DigitTradingLabInner = () => {
     // Stop trading
     const stopTrading = useCallback(
         (ct: DigitContractType, fromDrawer = false) => {
+            if (ct === 'rise_fall' && riseFallArmRef.current?.submitting) {
+                emitError('The server handoff is being confirmed. Use Stop in Live Trades when the session appears.');
+                return;
+            }
             const stoppedRunId = runContextRef.current[ct]?.id || null;
             runContextRef.current[ct]?.controller.abort();
             runContextRef.current[ct] = null;

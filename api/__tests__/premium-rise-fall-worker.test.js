@@ -1,0 +1,188 @@
+/** @jest-environment node */
+const fs = require('node:fs');
+const vm = require('node:vm');
+const assert = require('node:assert/strict');
+const ts = require('typescript');
+const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS };
+const compile = path => ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: options }).outputText;
+
+const sutMoney = { exports: {} };
+vm.runInNewContext(compile('src/pages/digit-trading-lab/trading-lab-money-management.ts'), sutMoney);
+const config = {
+    baseStake: 5, stakeMode: 'fixed', percentageStake: 10, takeProfit: 0, stopLoss: 0, tradeLimit: 0,
+    mmType: 'martingale', mmParam: 2, stakeList: '', cwrRecoveryMode: 'none', cwrRecoveryMultiplier: 2,
+    activationTrigger: 'loss', activationCount: 1, resetStakeEnabled: false,
+    resetStakeTrigger: 'win', resetStakeCount: 1, resetStakeProfitMode: 'base_stake',
+    resetStakeProfitThreshold: 1, duration: 30, unit: 'm', forceSync: false,
+};
+let now = 1796450000000;
+function TestDate(value) { return new Date(value ?? now); }
+TestDate.now = () => now;
+
+function Model() {
+    const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [] };
+    let serial = 0;
+    function from(table) {
+        let filters = [];
+        let change, isInsert = false, range = null, list = false;
+        const query = {
+            select: () => query,
+            eq: (key, value) => { filters.push(row => row[key] === value); return query; },
+            is: (key, value) => query.eq(key, value),
+            in: (key, values) => { filters.push(row => values.includes(row[key])); return query; },
+            upsert: record => { isInsert = true; change = record; return query; },
+            update: fields => { change = fields; return query; },
+            order: () => query,
+            range: (low, high) => { range = [low, high]; list = true; return query; },
+            maybeSingle: () => query,
+            single: () => query,
+            then: res => {
+                let rows = tables[table].filter(row => filters.every(test => test(row)));
+                if (isInsert) {
+                    const found = rows.find(row => row.loginid === change.loginid && row.broker_contract_id === change.broker_contract_id);
+                    if (!found) tables[table].push({ id: 'row-' + ++serial, status: 'open', ...change });
+                    return Promise.resolve(res({ data: null }));
+                }
+                if (change) rows.forEach(row => Object.assign(row, change));
+                if (range) rows = rows.slice(range[0], range[1] + 1);
+                return Promise.resolve(res({ data: list ? rows.map(row => ({...row})) : rows[0] ? { ...rows[0] } : null }));
+            },
+        };
+        return query;
+    }
+    async function rpc(name, args) {
+        const session = tables.bot_sessions.find(row => row.id === args.p_session_id);
+        if (name === 'fn_request_stop') {
+            session.status = 'stopped';
+            session.generation++;
+            return { data: { success: true } };
+        }
+        if (name === 'fn_claim_premium_rise_fall_purchase') {
+            if (session.status === 'stopped' || session.generation !== args.p_expected_generation ||
+                session.trade_count !== args.p_expected_trade_count) return { data: null };
+            const data = { id: 'intent-' + ++serial, session_id: session.id, status: 'in_flight' };
+            tables.trade_intents.push(data);
+            session.status = 'waiting_contract';
+            return { data };
+        }
+        if (name === 'fn_settle_premium_rise_fall') {
+            const row = tables.broker_contracts.find(row => row.broker_contract_id === args.p_broker_contract_id);
+            if (row.status !== 'open') return { data: false };
+            row.status = 'settled';
+            tables.trade_settlements.push({ session_id: session.id, loginid: session.loginid, profit: args.p_profit });
+            session.trade_count++;
+            if (args.p_sold) session.status = 'stopped';
+            return { data: true };
+        }
+        throw new Error(name);
+    }
+    return { tables, from, rpc };
+}
+
+function setup() {
+    const db = Model();
+    const buys = [];
+    const contractStatuses = new Map();
+    let lostAck = false;
+    const deriv = {
+        connectAuthenticatedSocket: async () => ({close(){}}),
+        getBalance: async () => 200,
+        getProposal: async (creds, input) => ({ id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 }),
+        buyContract: async (creds, input) => {
+            const id = String(101 + buys.length);
+            buys.push({ id, stake: input.max_price, account: creds.loginid });
+            if (lostAck) throw new Error('timeout');
+            contractStatuses.set(id, { contract_id: id, status: 'open', profit: null, expiry_time: now + 1800000 });
+            return { contract_id: id, buy_price: input.max_price, purchase_time: now };
+        },
+        getContractStatus: async (_, id) => contractStatuses.get(id),
+        quoteEarlySale: async () => ({ sell_price: 2 }),
+        sellContract: async (_, { contract_id }) => {
+            contractStatuses.set(contract_id, { contract_id, status: 'sold', profit: -3 });
+            return { contract_id, sold_for: 2 };
+        },
+    };
+    const program = {
+        exports: {}, Response, Request, Date: TestDate,
+        require: path => {
+            if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx) { this.ctx = ctx; } } };
+            if (path.endsWith('_deriv.js')) return deriv;
+            if (path.endsWith('_prem.js')) return { serviceClient: () => db, decryptSecret: () => 'fixture' };
+            return sutMoney.exports;
+        },
+    };
+    vm.runInNewContext(compile('worker/src/rise-fall-session.ts'), program);
+    function session(id, isVirtual) {
+        const loginid = isVirtual ? 'VR123456' : 'CR123456';
+        const data = {
+            id, user_id: 'tester', deriv_connection_id: 'connection-' + id, loginid, is_virtual: isVirtual,
+            status: 'ready', strategy_key: 'rise_fall_settlement', currency: 'USD', symbol: 'TEST', contract_type: 'CALL', generation: 0,
+            trade_count: 0, base_stake: 5, strategy_config: config,
+        };
+        db.tables.bot_sessions.push(data);
+        db.tables.deriv_connections.push({
+            id: data.deriv_connection_id, user_id: data.user_id, loginid, is_virtual: isVirtual,
+            currency: 'USD', status: 'active', revoked_at: null,
+        });
+        const state = new Map();
+        let alarm = null;
+        const ctx = { storage: {
+            get: async k => state.get(k), put: async (k, v) => state.set(k, v),
+            delete: async k => state.delete(k), getAlarm: async () => alarm,
+            setAlarm: async ms => { alarm = ms; }, deleteAlarm: async () => { alarm = null; },
+        }};
+        let worker = new program.exports.RiseFallSession(ctx);
+        return {
+            state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx); },
+            tick: async () => { alarm = null; return worker.alarm(); },
+            command: async (action, extra) => worker.fetch(new Request('https://test.invalid', {
+                method: 'POST', body: JSON.stringify({ action, id, ...extra }),
+            })),
+        };
+    }
+    return { db, session, buys, contractStatuses, setLostAck(value) { lostAck = value; } };
+}
+
+test('Rise/Fall Worker isolates settlements and stops and blocks a second buy when the first outcome is unknown', async () => {
+    const env = setup();
+    const a = env.session('A', true);
+    const b = env.session('B', false);
+    await a.command('arm');
+    await b.command('arm');
+    await Promise.all([a.tick(), b.tick()]);
+    assert.equal(env.buys.length, 2);
+    assert.equal(a.alarm, now + 1800000);
+    assert.equal(b.alarm, now + 1800000);
+    const resolve = (account, settlement) => {
+        const id = env.buys.find(buy => buy.account === account).id;
+        env.contractStatuses.set(id, { contract_id: id, ...settlement });
+    };
+    now += 1800000;
+    resolve('VR123456', { status: 'lost', profit: -5 });
+    resolve('CR123456', { status: 'won', profit: 4 });
+    await env.db.rpc('fn_request_stop', { p_session_id: 'B' });
+    a.restart();
+    await Promise.all([a.tick(), b.tick()]);
+    assert.deepEqual(env.buys.map(buy => buy.stake), [5, 5, 10]);
+    assert.equal(a.state.trade_count, 1);
+    assert.equal(b.state.trade_count, 1);
+    assert.equal(b.alarm, null);
+    const open = env.db.tables.broker_contracts.find(row => row.session_id === 'A' && row.status === 'open');
+    const sale = await a.command('sell', { contract: open.id, price: 2 });
+    assert.equal(sale.ok, true);
+    await a.tick();
+    assert.equal(env.buys.length, 3);
+    assert.equal(a.state.trade_count, 2);
+    assert.equal(a.state.status, 'stopped');
+
+    const c = env.session('C', true);
+    env.setLostAck(true);
+    await c.command('arm');
+    await c.tick();
+    assert.equal(env.buys.length, 4);
+    c.restart();
+    await c.tick();
+    assert.equal(env.buys.length, 4);
+    assert.equal(c.state.status, 'stopped');
+    assert.equal(c.alarm, null);
+});
