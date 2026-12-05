@@ -1,0 +1,30 @@
+name: Compare Premium release regressions
+on:
+  push:
+    branches: [codex/premium-rise-fall-release-preflight]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: production-mirror
+            revision: 26a249664646744672660d9b1373a6c51b410b89
+          - label: rise-fall-candidate
+            revision: 47c957b3f8a4d56b8ef282fc61dcad1e9da49451
+    name: ${{ matrix.label }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.revision }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Compare the same Over/Under and Bubble Lab suites
+        run: npx --no-install jest --runInBand --ci --coverage=false src/pages/digit-trading-lab/__tests__/over-under-automation-engine.spec.ts src/components/bubble-lab/__tests__/bubble-lab-stats.spec.tsx
