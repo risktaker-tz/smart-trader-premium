@@ -197,6 +197,7 @@ const getContractStatus = async (creds, contractId, socketPromise) =>
             profit: toNumber(c.profit),
             payout: toNumber(c.payout),
             stake: toNumber(c.buy_price) ?? toNumber(c.stake_value),
+            bid_price: toNumber(c.bid_price),
             sell_price: toNumber(c.sell_price),
             sell_time: c.sell_time == null ? null : Number(c.sell_time) * 1000,
             purchase_time: c.purchase_time ? Number(c.purchase_time) * 1000 : null,
@@ -298,12 +299,15 @@ const buyContract = async (creds, input, socketPromise) =>
         };
     }, socketPromise);
 
-const quoteEarlySale = async (creds, contractId) => {
+const quoteEarlySale = async (creds, contractId, { useOpenBid = false } = {}) => {
     const status = await getContractStatus(creds, contractId);
     if (!status.is_valid_to_sell || status.is_sold || status.is_settled) return null;
+    // The open bid is the resale offer. Deriv reports sell_price after execution.
+    const price = useOpenBid ? status.bid_price : status.sell_price;
+    if (useOpenBid && (price == null || price < 0)) return null;
     return {
         contract_id: contractId,
-        sell_price: status.sell_price,
+        sell_price: price,
         indicative: status.profit,
         is_valid_to_sell: true,
     };

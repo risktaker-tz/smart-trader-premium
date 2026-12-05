@@ -81,7 +81,7 @@ export class RiseFallSession extends DurableObject<RiseFallRolloutEnv> {
                 return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
             }
             const creds = await this.credentials(session);
-            const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id);
+            const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id, { useOpenBid: true });
             if (input.action === 'quote') return Response.json({ quote });
             if (!quote || !Number.isFinite(input.price) || quote.sell_price == null ||
                 quote.sell_price < Number(input.price)) {

@@ -97,7 +97,10 @@ function setup(env) {
             return { contract_id: id, buy_price: input.max_price, purchase_time: now };
         },
         getContractStatus: async (_, id) => contractStatuses.get(id),
-        quoteEarlySale: async () => ({ sell_price: 2 }),
+        quoteEarlySale: async (_creds, _id, { useOpenBid }) => {
+            assert.equal(useOpenBid, true);
+            return { sell_price: 2 };
+        },
         sellContract: async (_, { contract_id }) => {
             contractStatuses.set(contract_id, { contract_id, status: 'sold', profit: -3 });
             return { contract_id, sold_for: 2 };
@@ -198,4 +201,35 @@ test('the production rollout Worker blocks Real purchases and runs on the allowl
     await Promise.all([demo.tick(), real.tick()]);
     assert.deepEqual(env.buys.map(buy => buy.account), ['VR123456']);
     assert.equal(real.state.status, 'stopped');
+});
+
+test('the Rise/Fall resale quote comes from the open bid, even when the settled sell price is absent', async () => {
+    const contract = { contract_id: 101, status: 'open', bid_price: '2.50', sell_price: null, is_valid_to_sell: 1 };
+    class FixtureSocket extends EventTarget {
+        constructor() {
+            super();
+            queueMicrotask(() => this.dispatchEvent(new Event('open')));
+        }
+        send(payload) {
+            const request = JSON.parse(payload);
+            assert.equal(request.proposal_open_contract, 1);
+            assert.equal(request.contract_id, 101);
+            queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', {
+                data: JSON.stringify({ req_id: request.req_id, proposal_open_contract: contract }),
+            })));
+        }
+        close() {}
+    }
+    const context = {
+        module: { exports: {} }, process: { env: {} }, URL, setTimeout, clearTimeout, WebSocket: FixtureSocket,
+        fetch: async () => ({ ok: true, json: async () => ({ url: 'wss://fixture.example' }) }),
+    };
+    vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
+    const { quoteEarlySale } = context.module.exports;
+    const credentials = { token: 'fixture', loginid: 'fixture' };
+    assert.equal((await quoteEarlySale(credentials, 101, { useOpenBid: true })).sell_price, 2.5);
+    contract.bid_price = '8.75';
+    assert.equal((await quoteEarlySale(credentials, 101, { useOpenBid: true })).sell_price, 8.75);
+    contract.is_valid_to_sell = 0;
+    assert.equal(await quoteEarlySale(credentials, 101, { useOpenBid: true }), null);
 });

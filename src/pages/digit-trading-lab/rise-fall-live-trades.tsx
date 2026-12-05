@@ -311,7 +311,9 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
                                 <span>Deriv resale offer: {price} {row.currency}</span>
                                 <strong>Profit/loss at this offer: {riseFallResalePL(price, position.stake, row.currency)}</strong>
                                 <button type='button' className='dtl__stop-btn' disabled={busy[row.id]}
-                                    onClick={() => void control(row, 'sell')}>Sell for {price} {row.currency}</button>
+                                    onClick={() => void control(row, 'sell')}>
+                                    {price === 0 ? 'Sell at market' : `Sell for ${price} ${row.currency}`}
+                                </button>
                             </div>
                         )}
                     </div>
