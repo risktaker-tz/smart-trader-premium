@@ -16,7 +16,7 @@ env:
   APP_ID: '3558zVCzEQFe4ptsXiUHR'
   SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
   SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
-  LIVE_BASELINE: '08126e70fdea96a072ca21c83a0c6a75beb5179f'
+  LIVE_BASELINE: 'fa9ead6171e1068fafa92f3597de26529071f9b2'
 
 jobs:
   release:
@@ -43,6 +43,7 @@ jobs:
           api/__tests__/premium-signals-validation.test.js
           src/pages/digit-trading-lab/__tests__/rise-fall-server-money.spec.ts
           src/pages/digit-trading-lab/__tests__/rise-fall-live-trades.spec.tsx
+          src/pages/digit-trading-lab/__tests__/rise-fall-boom-crash-engine.spec.ts
           src/pages/digit-trading-lab/__tests__/trading-lab-contract-wiring.spec.ts
           src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
           src/pages/range-trader/__tests__/activity-display.spec.ts
