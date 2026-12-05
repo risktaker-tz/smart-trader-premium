@@ -90,14 +90,14 @@ export function useRiseFallLiveTrades(enabled: boolean) {
     const [loadError, setLoadError] = useState('');
     const [pendingStarts, setPendingStarts] = useState(() => enabled ? readPendingStarts() : []);
     const [receipt, setReceipt] = useState<Receipt | null>(() => {
-        const pending = pendingStarts.at(-1);
+        const pending = pendingStarts[pendingStarts.length - 1];
         return pending ? { loginid: pending.loginid, symbol: pending.symbol, contract_type: pending.contract_type,
             status: 'unconfirmed' } : null;
     });
     const receiptId = useRef<string | undefined>(undefined);
     const revision = useRef(0);
     const submitting = useRef(new Set<string>());
-    const latestStartId = useRef(pendingStarts.at(-1)?.request_id);
+    const latestStartId = useRef(pendingStarts[pendingStarts.length - 1]?.request_id);
 
     const refresh = useCallback(async () => {
         if (!enabled) return;

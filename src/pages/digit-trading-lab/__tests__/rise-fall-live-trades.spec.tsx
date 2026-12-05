@@ -31,6 +31,10 @@ function Harness({ watch = true }: { watch?: boolean }) {
                 action: 'start', request_id: 'request-1', loginid: first.loginid,
                 symbol: second.symbol, contract_type: 'PUT',
             } as RiseFallStart)}>Submit fixture</button>
+            <button onClick={() => void live.submit({
+                action: 'start', request_id: 'request-2', loginid: first.loginid,
+                symbol: first.symbol, contract_type: 'CALL',
+            } as RiseFallStart)}>Submit another layer</button>
             <RiseFallStartFeedback {...live} onOpenWatch={() => undefined} />
             {watch && <RiseFallWatch {...live} />}
             <RiseFallLiveTrades {...live} />
@@ -114,4 +118,26 @@ it('keeps the original request after an ambiguous Start and an unsuccessful veri
     expect(sessionStorage.getItem(pendingRiseFallStart)).toBe(original);
     expect(request.mock.calls.filter(([, options]) => options?.method === 'POST').map(([, options]) => options?.body))
         .toEqual([JSON.parse(original!), JSON.parse(original!)]);
+});
+
+it('submits a new layer while the original Start is still in flight', async () => {
+    const resolveStart = new Map<string, (result: Awaited<ReturnType<typeof premiumRequest>>) => void>();
+    request.mockImplementation((_path, options) => options?.method === 'POST'
+        ? new Promise(resolve => { resolveStart.set((options.body as RiseFallStart).request_id, resolve); })
+        : Promise.resolve({ ok: true, status: 200, data: { enabled: true, sessions: [] } }));
+    render(<Harness watch={false} />);
+    await screen.findByRole('button', { name: 'Refresh' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit fixture' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit another layer' }));
+    expect([...resolveStart.keys()]).toEqual(['request-1', 'request-2']);
+
+    await act(async () => resolveStart.get('request-2')?.({
+        ok: true, status: 202, data: { id: second.id, server_owned: true },
+    }));
+    expect(sessionStorage.getItem(pendingRiseFallStart)).toContain('request-1');
+    expect(sessionStorage.getItem(pendingRiseFallStart)).not.toContain('request-2');
+    await act(async () => resolveStart.get('request-1')?.({ ok: false, status: 503, data: null }));
+    expect(await screen.findByRole('button', { name: 'Verify pending Start' })).toBeInTheDocument();
+    expect(JSON.parse(sessionStorage.getItem(pendingRiseFallStart)!).request_id).toBe('request-1');
 });

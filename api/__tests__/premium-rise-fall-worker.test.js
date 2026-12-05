@@ -85,10 +85,14 @@ function setup(env) {
     const buys = [];
     const contractStatuses = new Map();
     let lostAck = false;
+    const proposals = [];
     const deriv = {
         connectAuthenticatedSocket: async () => ({close(){}}),
         getBalance: async () => 200,
-        getProposal: async (creds, input) => ({ id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 }),
+        getProposal: async (creds, input) => {
+            proposals.push(input);
+            return { id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 };
+        },
         buyContract: async (creds, input) => {
             const id = String(101 + buys.length);
             buys.push({ id, stake: input.max_price, account: creds.loginid });
@@ -145,7 +149,7 @@ function setup(env) {
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
-    return { db, session, buys, contractStatuses, setLostAck(value) { lostAck = value; } };
+    return { db, session, buys, contractStatuses, proposals, setLostAck(value) { lostAck = value; } };
 }
 
 test('Rise/Fall Worker isolates settlements and stops and blocks a second buy when the first outcome is unknown', async () => {
@@ -232,4 +236,21 @@ test('the Rise/Fall resale quote comes from the open bid, even when the settled 
     assert.equal((await quoteEarlySale(credentials, 101, { useOpenBid: true })).sell_price, 8.75);
     contract.is_valid_to_sell = 0;
     assert.equal(await quoteEarlySale(credentials, 101, { useOpenBid: true }), null);
+});
+
+test('Force Sync aligns an eligible loss re-entry in the same alarm cycle', async () => {
+    const env = setup();
+    const layer = env.session('force-sync', true);
+    layer.state.strategy_config = { ...layer.state.strategy_config, forceSync: true };
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(env.proposals[0].force_sync_period_seconds, 1800);
+    const first = env.buys[0].id;
+
+    now += 1800000;
+    env.contractStatuses.set(first, { contract_id: first, status: 'lost', profit: -5 });
+    await layer.tick();
+    assert.equal(env.buys.length, 2);
+    assert.equal(env.proposals[1].force_sync_period_seconds, 1800);
+    assert.equal(env.buys[1].stake, 10);
 });
