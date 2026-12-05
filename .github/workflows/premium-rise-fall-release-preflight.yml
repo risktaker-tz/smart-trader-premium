@@ -1,0 +1,40 @@
+name: Premium Rise/Fall release environment preflight
+on:
+  push:
+    branches: [codex/premium-rise-fall-release-preflight]
+permissions:
+  contents: read
+jobs:
+  inspect-release-environments:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_SECRET: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_ACCOUNT_VARIABLE: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+      PREMIUM_ENCRYPTION_KEY: ${{ secrets.PREMIUM_ENCRYPTION_KEY }}
+    steps:
+      - name: Check existing Worker settings and preview credential availability
+        shell: bash
+        run: |
+          set +x
+          account_id="${CLOUDFLARE_ACCOUNT_SECRET:-$CLOUDFLARE_ACCOUNT_VARIABLE}"
+          if [[ -n "$SUPABASE_SERVICE_ROLE_KEY" ]]; then echo "Actions supplies the Supabase service credential."; else echo "Actions has no Supabase service credential."; fi
+          if [[ -n "$PREMIUM_ENCRYPTION_KEY" ]]; then echo "Actions supplies the Premium encryption key."; else echo "Actions has no Premium encryption key."; fi
+          if [[ ! "$account_id" =~ ^[a-fA-F0-9]{32}$ || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo "::error::Cloudflare deployment identity is unavailable."
+            exit 1
+          fi
+          for worker in smart-traders-premium smart-traders-premium-staging; do
+            result="$(curl --silent --show-error --max-time 20 "https://api.cloudflare.com/client/v4/accounts/$account_id/workers/scripts/$worker/settings" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")"
+            if jq -e '.success == true' >/dev/null <<<"$result"; then
+              echo "$worker exists."
+              jq -r '(.result.bindings // []) as $bindings |
+                "Supabase service binding=" + (any($bindings[]; .name == "SUPABASE_SERVICE_ROLE_KEY" and .type == "secret_text") | tostring),
+                "Premium encryption binding=" + (any($bindings[]; .name == "PREMIUM_ENCRYPTION_KEY" and .type == "secret_text") | tostring)' <<<"$result"
+            else
+              echo "$worker settings are unavailable."
+              jq -r '.errors[]?.code' <<<"$result"
+            fi
+          done
