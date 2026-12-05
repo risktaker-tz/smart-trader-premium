@@ -1,4 +1,3 @@
-/** @jest-environment node */
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -103,7 +102,9 @@ function setup() {
         },
     };
     const program = {
-        exports: {}, Response, Request, Date: TestDate,
+        exports: {},
+        Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400 }) },
+        Date: TestDate,
         require: path => {
             if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx) { this.ctx = ctx; } } };
             if (path.endsWith('_deriv.js')) return deriv;
@@ -135,9 +136,7 @@ function setup() {
         return {
             state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx); },
             tick: async () => { alarm = null; return worker.alarm(); },
-            command: async (action, extra) => worker.fetch(new Request('https://test.invalid', {
-                method: 'POST', body: JSON.stringify({ action, id, ...extra }),
-            })),
+            command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
     return { db, session, buys, contractStatuses, setLostAck(value) { lostAck = value; } };
