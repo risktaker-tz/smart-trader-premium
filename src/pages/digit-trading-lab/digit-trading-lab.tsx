@@ -16276,15 +16276,24 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
                             <RiseFallWatch {...riseFallLayers} loadError={riseFallLive.loadError} />,
                             drawerHost
                         )}
-                        {premiumRiseFall && contractType === 'rise_fall' && riseFallServerEnabled && (
+                        {premiumRiseFall && contractType === 'rise_fall' && (
                             <SortableCard id='premium_force_sync' title='Force Sync'>
                                 <CollapsibleCard title='Force Sync' subtitle='Server-side Rise/Fall'
                                     persistenceKey='digit_trading_lab_rise_fall_force_sync'>
-                                    <label className='dtl__rise-fall-layer-actions'>
-                                        <input type='checkbox' checked={riseFallForceSync}
-                                            onChange={event => setRiseFallForceSync(event.target.checked)} />
-                                        Align the first server-side trade to the timeframe boundary
-                                    </label>
+                                    <div className='dtl__config-field'>
+                                        <Text size='xs' color='less-prominent'>
+                                            {riseFallServerEnabled
+                                                ? 'Align the first server-side trade to the timeframe boundary'
+                                                : 'Unavailable for the current selection'}
+                                        </Text>
+                                        <ToggleSwitch
+                                            id='dtl-premium-rise-fall-force-sync'
+                                            name='Force Sync'
+                                            is_enabled={riseFallServerEnabled && riseFallForceSync}
+                                            disabled={!riseFallServerEnabled}
+                                            handleToggle={() => setRiseFallForceSync(enabled => !enabled)}
+                                        />
+                                    </div>
                                 </CollapsibleCard>
                             </SortableCard>
                         )}

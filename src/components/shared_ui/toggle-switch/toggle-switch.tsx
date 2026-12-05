@@ -9,12 +9,14 @@ type TToggleSwitch = {
     id: string;
     is_enabled: boolean;
     name?: string;
+    disabled?: boolean;
 };
 
 const ToggleSwitch = ({
     className,
     classNameButton,
     classNameLabel,
+    disabled,
     handleToggle,
     id,
     is_enabled,
@@ -28,6 +30,7 @@ const ToggleSwitch = ({
                 id={id}
                 type='checkbox'
                 checked={is_enabled}
+                disabled={disabled}
                 onChange={handleToggle}
             />
             <label className={classNames('dc-toggle-switch__label', classNameLabel)} htmlFor={id}>
