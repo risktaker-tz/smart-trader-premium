@@ -35,7 +35,9 @@ type Session = {
 };
 type Quote = { sell_price: number | null };
 
-export function RiseFallLiveTrades({ onAvailability }: { onAvailability: (available: boolean) => void }) {
+export type RiseFallAvailability = { enabled: boolean; demoLogin: string | null };
+
+export function RiseFallLiveTrades({ onAvailability }: { onAvailability: (availability: RiseFallAvailability) => void }) {
     const [rows, setRows] = useState<Session[]>([]);
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
@@ -44,13 +46,13 @@ export function RiseFallLiveTrades({ onAvailability }: { onAvailability: (availa
     const [pending, setPending] = useState(false);
 
     const refresh = useCallback(async () => {
-        const result = await premiumRequest<{ enabled: boolean; sessions: Session[] }>('/rise-fall');
+        const result = await premiumRequest<{ enabled: boolean; demo_login?: string | null; sessions: Session[] }>('/rise-fall');
         setPending(Boolean(sessionStorage.getItem(pendingRiseFallStart)));
         if (!result.ok || !result.data) {
             setError(result.status === 404 ? '' : result.error || 'Live Trades could not be loaded.');
             return;
         }
-        onAvailability(result.data.enabled);
+        onAvailability({ enabled: result.data.enabled, demoLogin: result.data.demo_login ?? null });
         setRows(result.data.sessions);
         setReady(true);
     }, [onAvailability]);

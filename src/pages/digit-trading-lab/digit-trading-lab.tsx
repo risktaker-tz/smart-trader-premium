@@ -1,4 +1,4 @@
-import { pendingRiseFallStart, RiseFallLiveTrades, submitRiseFallStart } from './rise-fall-live-trades';
+import { pendingRiseFallStart, RiseFallLiveTrades, submitRiseFallStart, type RiseFallAvailability } from './rise-fall-live-trades';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import classNames from 'classnames';
 import { reaction } from 'mobx';
@@ -1094,7 +1094,9 @@ const DigitTradingLabInner = () => {
     } = useDigitAnalysisContext();
     const { client, chart_store, run_panel, summary_card, transactions, common } = useStore();
     const premiumRiseFall = typeof window !== 'undefined' && /^\/premium(?:\/|$)/.test(window.location.pathname);
-    const [riseFallServerEnabled, setRiseFallServerEnabled] = useState(false);
+    const [riseFallAvailability, setRiseFallAvailability] = useState<RiseFallAvailability>({ enabled: false, demoLogin: null });
+    const riseFallServerEnabled = riseFallAvailability.enabled && (!riseFallAvailability.demoLogin ||
+        (Boolean(client.is_virtual) && client.loginid === riseFallAvailability.demoLogin));
     const [riseFallForceSync, setRiseFallForceSync] = useState(false);
     const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean; submitting?: boolean } | null>(null);
 
@@ -16236,7 +16238,7 @@ const DigitTradingLabInner = () => {
                             />
                         </SortableCard>
 
-                        {premiumRiseFall && <RiseFallLiveTrades onAvailability={setRiseFallServerEnabled} />}
+                        {premiumRiseFall && <RiseFallLiveTrades onAvailability={setRiseFallAvailability} />}
                         {premiumRiseFall && contractType === 'rise_fall' && riseFallServerEnabled && (
                             <section className='dtl__card' aria-label='Force Sync'>
                                 <h3>Force Sync</h3>

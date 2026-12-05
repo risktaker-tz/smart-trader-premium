@@ -2,6 +2,8 @@ import { getUserFromRequest, serviceClient, consumeRateLimit } from '../../api/_
 import { readRiseFallPurchaseControl } from '../../api/_premium_handlers/_rise_fall_control.js';
 import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/trading-lab-money-management';
 
+import { canStartDemoRollout, type RiseFallDemoRollout } from './rise-fall-rollout';
+
 const STRATEGY = 'rise_fall_settlement';
 const ACTIVE = ['ready', 'scheduled', 'running', 'waiting_contract', 'stop_requested'];
 const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason';
@@ -9,13 +11,18 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
-export async function handleRiseFall(request: Request, namespace: DurableObjectNamespace) {
+export async function handleRiseFall(request: Request, namespace: DurableObjectNamespace, rollout: RiseFallDemoRollout | null = null) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return response({ error: 'Origin not allowed.' }, 403);
     const auth = { headers: { authorization: request.headers.get('Authorization') ?? '' } };
     const user = await getUserFromRequest(auth, { allowInactiveMembership: true });
     if (!user) return response({ error: 'Authentication required.' }, 401);
+    if (rollout && user.id !== rollout.member) {
+        return request.method === 'GET'
+            ? response({ enabled: false, demo_login: null, sessions: [] })
+            : response({ error: 'Rise/Fall is limited to the release test account.' }, 403);
+    }
     const supabase = serviceClient();
     const rateRequest = { headers: { 'x-forwarded-for': request.headers.get('CF-Connecting-IP') ?? 'unknown' } };
     if (!consumeRateLimit(rateRequest, `premium:rise-fall:${user.id}:${request.method}`, 60, 60_000).allowed) {
@@ -50,6 +57,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         }
         return response({
             enabled: control.enabled,
+            demo_login: rollout?.login ?? null,
             sessions: active.map(row => ({ ...row, open_contract: positions.get(row.id) ?? null, unresolved: unresolved.has(row.id) })),
         });
     }
@@ -65,6 +73,11 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return response({ error: 'Premium access required.' }, 403);
         const config = validStart(input);
         if (!config) return response({ error: 'Invalid Rise/Fall settings.' }, 400);
+        if (rollout && !canStartDemoRollout(rollout, {
+            member: user.id, login: input.loginid, isVirtual: input.is_virtual, tradeLimit: config.tradeLimit,
+        })) {
+            return response({ error: 'The release test requires the approved Demo account and a trade limit of one or two.' }, 403);
+        }
         const { data: connection, error: connectionError } = await supabase.from('deriv_connections').select('id')
             .eq('user_id', user.id).eq('loginid', input.loginid).eq('is_virtual', input.is_virtual)
             .eq('status', 'active').is('revoked_at', null).maybeSingle();

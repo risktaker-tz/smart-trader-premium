@@ -1,4 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
+import { canStartDemoRollout, getDemoRollout, type RiseFallRolloutEnv } from './rise-fall-rollout';
 import * as deriv from '../../api/_premium_handlers/_deriv.js';
 import { decryptSecret, serviceClient } from '../../api/_premium_handlers/_prem.js';
 import {
@@ -41,6 +42,7 @@ type Session = {
     session_end: string | null;
     base_stake: number;
     duration_seconds: number;
+    max_trades: number;
     strategy_config: Configuration;
 };
 type Position = {
@@ -52,7 +54,7 @@ type Position = {
     stake: number;
 };
 
-export class RiseFallSession extends DurableObject {
+export class RiseFallSession extends DurableObject<RiseFallRolloutEnv> {
     private pending: Promise<unknown> = Promise.resolve();
     private get storage() { return this.ctx.storage; }
 
@@ -121,7 +123,7 @@ export class RiseFallSession extends DurableObject {
     }
 
     private async load(id: string): Promise<Session | null> {
-        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,strategy_config,session_end')
+        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end')
             .eq('id', id).eq('strategy_key', STRATEGY).maybeSingle());
     }
 
@@ -222,6 +224,13 @@ export class RiseFallSession extends DurableObject {
         if (!RUNNING.includes(session.status)) return;
         if (session.session_end && Date.parse(session.session_end) <= Date.now()) {
             await this.stop(session, 'session_end');
+            return;
+        }
+        const rollout = getDemoRollout(this.env);
+        if (rollout && !canStartDemoRollout(rollout, {
+            member: session.user_id, login: session.loginid, isVirtual: session.is_virtual, tradeLimit: session.max_trades,
+        })) {
+            await this.stop(session, 'outside_demo_rollout');
             return;
         }
         const config = session.strategy_config;
