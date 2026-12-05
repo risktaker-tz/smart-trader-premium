@@ -93,3 +93,25 @@ it.each([[7.5, /-USD\s*2\.50/], [12.5, /\+USD\s*2\.50/]])(
         expect(screen.getByRole('button', { name: `Sell for ${price} USD` })).toBeInTheDocument();
     }
 );
+
+it('keeps the original request after an ambiguous Start and an unsuccessful verification', async () => {
+    request.mockImplementation(async (_path, options) => options?.method === 'POST'
+        ? { ok: false, status: 503, data: null }
+        : { ok: true, status: 200, data: { enabled: true, sessions: [] } });
+    render(<Harness watch={false} />);
+    await screen.findByRole('button', { name: 'Refresh' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Submit fixture' }));
+    const verify = await screen.findByRole('button', { name: 'Verify pending Start' });
+    expect(screen.getByRole('status')).toHaveTextContent('Start unconfirmed');
+    const original = sessionStorage.getItem(pendingRiseFallStart);
+
+    request.mockImplementation(async (_path, options) => options?.method === 'POST'
+        ? { ok: false, status: 401, data: null, error: 'Sign in to verify.' }
+        : { ok: true, status: 200, data: { enabled: true, sessions: [] } });
+    fireEvent.click(verify);
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Sign in to verify.'));
+    expect(sessionStorage.getItem(pendingRiseFallStart)).toBe(original);
+    expect(request.mock.calls.filter(([, options]) => options?.method === 'POST').map(([, options]) => options?.body))
+        .toEqual([JSON.parse(original!), JSON.parse(original!)]);
+});

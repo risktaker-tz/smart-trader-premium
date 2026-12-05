@@ -21,7 +21,8 @@ export type RiseFallStart = {
 type Position = { id: string; broker_contract_id: string; stake: number; expiry_time: string | null };
 type Session = {
     id: string; loginid: string; symbol: string; contract_type: string; currency: string;
-    status: string; stop_reason: string | null; trade_count: number; open_contract: Position | null; unresolved: boolean;
+    status: string; trade_count: number; open_contract: Position | null; unresolved: boolean;
+    purchase_state?: 'in_flight' | 'unknown' | null;
 };
 type Quote = { sell_price: number | null };
 type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type'> & {
@@ -53,6 +54,7 @@ function layerStatus(row: Session) {
             ? 'Open · stopping after settlement'
             : 'Open · confirmed by Deriv';
     }
+    if (row.purchase_state === 'in_flight') return 'Order processing · awaiting Deriv confirmation';
     if (row.unresolved) return 'Purchase outcome unverified';
     if (row.status === 'stopped') return row.trade_count > 0 ? 'Stopped · settled' : 'Stopped before purchase';
     if (row.status === 'stop_requested') return 'Stopping';
@@ -61,15 +63,16 @@ function layerStatus(row: Session) {
     return 'Awaiting Deriv confirmation';
 }
 
-export function riseFallStartMessage(receipt: Receipt, row?: Session | null) {
+function riseFallStartMessage(receipt: Receipt, row?: Session | null) {
     if (receipt.status === 'sending') return 'Sending Start…';
-    if (receipt.status === 'unconfirmed') return 'Start unconfirmed. Use Verify pending Start in Live Trades.';
+    if (receipt.status === 'unconfirmed') return [receipt.error, 'Start unconfirmed. Use Verify pending Start in Live Trades.']
+        .filter(Boolean).join(' ');
     if (receipt.status === 'rejected') return receipt.error || 'Start rejected.';
     if (!row) return 'Start accepted by server · awaiting Deriv confirmation';
     return layerStatus(row);
 }
 
-export function riseFallResalePL(price: number, stake: number, currency: string) {
+function riseFallResalePL(price: number, stake: number, currency: string) {
     return new Intl.NumberFormat(undefined, {
         style: 'currency', currency, currencyDisplay: 'code', signDisplay: 'always',
     }).format(price === stake ? 0 : price - stake);
@@ -109,6 +112,7 @@ export function useRiseFallLiveTrades(enabled: boolean) {
     const submit = useCallback(async (input: RiseFallStart) => {
         if (submitting.current) return;
         submitting.current = true;
+        const verifying = readPendingStart()?.request_id === input.request_id;
         const layer = { loginid: input.loginid, symbol: input.symbol, contract_type: input.contract_type };
         receiptId.current = undefined;
         setReceipt({ ...layer, status: 'sending' });
@@ -121,11 +125,11 @@ export function useRiseFallLiveTrades(enabled: boolean) {
                 receiptId.current = result.data.id;
                 sessionStorage.removeItem(pendingRiseFallStart);
                 setReceipt({ ...layer, status: 'accepted', id: result.data.id });
-            } else if ([400, 401, 403, 409, 413].includes(result.status)) {
+            } else if (!verifying && [400, 401, 403, 409, 413].includes(result.status)) {
                 sessionStorage.removeItem(pendingRiseFallStart);
                 setReceipt({ ...layer, status: 'rejected', error: result.error });
             } else {
-                setReceipt({ ...layer, status: 'unconfirmed' });
+                setReceipt({ ...layer, status: 'unconfirmed', error: result.error });
             }
         } catch {
             setReceipt({ ...layer, status: 'unconfirmed' });
@@ -290,7 +294,9 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
                 return (
                     <div key={row.id} className='dtl__rise-fall-layer'>
                         <LayerDetails row={row} />
-                        {row.unresolved && !position && <p>Check your Deriv transactions before starting this layer again.</p>}
+                        {row.unresolved && row.purchase_state !== 'in_flight' && !position && (
+                            <p>Check your Deriv transactions before starting this layer again.</p>
+                        )}
                         <div className='dtl__rise-fall-layer-actions'>
                             {!['stopped', 'stop_requested'].includes(row.status) && (
                                 <button type='button' className='dtl__stop-btn' disabled={busy[row.id]} onClick={() => void control(row, 'stop')}>Stop</button>

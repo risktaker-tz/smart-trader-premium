@@ -38,7 +38,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
                 .order('created_at', { ascending: false }),
             supabase.from('broker_contracts').select('id,session_id,broker_contract_id,stake,expiry_time,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).eq('status', 'open'),
-            supabase.from('trade_intents').select('session_id,bot_sessions!inner(strategy_key)')
+            supabase.from('trade_intents').select('session_id,status,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).in('status', ['in_flight', 'unknown']),
         ]);
         if (sessionsResult.error || positionsResult.error || unresolvedResult.error) {
@@ -47,10 +47,16 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         const positions = new Map((positionsResult.data ?? []).map(row => [row.session_id, {
             id: row.id, broker_contract_id: row.broker_contract_id, stake: row.stake, expiry_time: row.expiry_time,
         }]));
-        const unresolved = new Set((unresolvedResult.data ?? []).map(row => row.session_id));
+        const purchaseStates = new Map<string, 'in_flight' | 'unknown'>();
+        for (const row of unresolvedResult.data ?? []) {
+            if (!row.session_id) continue;
+            if (row.status === 'unknown' || !purchaseStates.has(row.session_id)) {
+                purchaseStates.set(row.session_id, row.status === 'unknown' ? 'unknown' : 'in_flight');
+            }
+        }
         const active = sessionsResult.data ?? [];
         const listed = new Set(active.map(row => row.id));
-        const detached = [...new Set([...positions.keys(), ...unresolved])].filter(id => id && !listed.has(id));
+        const detached = [...new Set([...positions.keys(), ...purchaseStates.keys()])].filter(id => id && !listed.has(id));
         if (detached.length) {
             const extra = await supabase.from('bot_sessions').select(SESSION_FIELDS)
                 .eq('user_id', user.id).eq('strategy_key', STRATEGY).in('id', detached);
@@ -58,7 +64,8 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             active.push(...(extra.data ?? []));
         }
         const withPosition = (row: (typeof active)[number]) => ({
-            ...row, open_contract: positions.get(row.id) ?? null, unresolved: unresolved.has(row.id),
+            ...row, open_contract: positions.get(row.id) ?? null, unresolved: purchaseStates.has(row.id),
+            purchase_state: purchaseStates.get(row.id) ?? null,
         });
         let receipt = receiptId ? active.find(row => row.id === receiptId) : undefined;
         if (receiptId && !receipt) {
