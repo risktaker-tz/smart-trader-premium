@@ -3,9 +3,19 @@
  * Zero dependency on Blockly bot engine or existing trade stores.
  * Uses direct api_base.api.send() for purchases and api_base.api.onMessage() for settlements.
  */
-import { createTradingLabSession, getCyclePnl, getEffectiveBaseStake, getResetStakeProfitThreshold, calculateNextStake, evaluateSessionRiskStops, processTradeResult, resetMoneyManagementCycle, roundStake } from './trading-lab-money-management';
-import type { TradeResultUpdate } from './trading-lab-money-management';
-export { parseStakeList, getEffectiveBaseStake, calculateCwrNextStake, getResetStakeProfitThreshold, calculateNextStake, evaluateSessionRiskStops, processTradeResult } from './trading-lab-money-management';
+import {
+    createTradingLabSession,
+    getCyclePnl,
+    getEffectiveBaseStake,
+    getResetStakeProfitThreshold,
+    calculateNextStake as sharedCalculateNextStake,
+    evaluateSessionRiskStops as sharedEvaluateSessionRiskStops,
+    processTradeResult as sharedProcessTradeResult,
+    resetMoneyManagementCycle,
+    roundStake,
+} from './trading-lab-money-management';
+import type { SessionRiskStopEvaluation, TradeResultUpdate } from './trading-lab-money-management';
+export { parseStakeList, getEffectiveBaseStake, calculateCwrNextStake, getResetStakeProfitThreshold } from './trading-lab-money-management';
 export type { TradeResultUpdate, SessionRiskStopEvaluation, CwrStakeEvent } from './trading-lab-money-management';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { normalizeAutoMarketGroups } from '@/external/bot-skeleton/services/tradeEngine/utils/auto-market-groups';
@@ -1240,6 +1250,16 @@ export const hasExecutionPrediction = (
     // sequence/recovery state machine owns every contract and barrier,
     // so Start is gated by the sequence validity (the runtime).
     contractType === 'digit_trading_automation';
+
+// Keep the existing engine signatures for controllers that accept a
+// projection of ContractTypeConfig. Browser and Worker share the formulas.
+export const calculateNextStake: (config: ContractTypeConfig, session: SessionState, balance: number) => number =
+    sharedCalculateNextStake;
+export const evaluateSessionRiskStops: (config: ContractTypeConfig, session: SessionState) => SessionRiskStopEvaluation =
+    sharedEvaluateSessionRiskStops;
+export const processTradeResult: (
+    profit: number, config: ContractTypeConfig, session: SessionState, balance?: number
+) => TradeResultUpdate = sharedProcessTradeResult;
 
 export const DEFAULT_SESSION = createTradingLabSession(DEFAULT_CONFIG.baseStake);
 
