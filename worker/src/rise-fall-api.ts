@@ -29,6 +29,8 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         return response({ error: 'Too many requests.' }, 429);
     }
     if (request.method === 'GET') {
+        const receiptId = url.searchParams.get('session_id');
+        if (receiptId !== null && !UUID.test(receiptId)) return response({ error: 'Invalid session ID.' }, 400);
         const [control, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
             supabase.from('bot_sessions').select(SESSION_FIELDS)
@@ -55,10 +57,21 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             if (extra.error) return response({ error: 'Open contracts could not be loaded.' }, 503);
             active.push(...(extra.data ?? []));
         }
+        const withPosition = (row: (typeof active)[number]) => ({
+            ...row, open_contract: positions.get(row.id) ?? null, unresolved: unresolved.has(row.id),
+        });
+        let receipt = receiptId ? active.find(row => row.id === receiptId) : undefined;
+        if (receiptId && !receipt) {
+            const result = await supabase.from('bot_sessions').select(SESSION_FIELDS)
+                .eq('user_id', user.id).eq('strategy_key', STRATEGY).eq('id', receiptId).maybeSingle();
+            if (result.error) return response({ error: 'Start status could not be loaded.' }, 503);
+            receipt = result.data ?? undefined;
+        }
         return response({
             enabled: control.enabled,
             demo_login: rollout?.login ?? null,
-            sessions: active.map(row => ({ ...row, open_contract: positions.get(row.id) ?? null, unresolved: unresolved.has(row.id) })),
+            sessions: active.map(withPosition),
+            ...(receiptId ? { receipt: receipt ? withPosition(receipt) : null } : {}),
         });
     }
     if (request.method !== 'POST') return response({ error: 'Method not allowed.' }, 405);

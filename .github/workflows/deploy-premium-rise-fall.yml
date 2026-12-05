@@ -2,7 +2,7 @@ name: Deploy Premium Rise/Fall Demo release
 
 on:
   push:
-    branches: [codex/premium-rise-fall-production]
+    branches: [codex/premium-rise-fall-production, codex/premium-rise-fall-feedback]
 
 permissions:
   contents: read
@@ -16,7 +16,7 @@ env:
   APP_ID: '3558zVCzEQFe4ptsXiUHR'
   SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
   SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
-  LIVE_BASELINE: '26a249664646744672660d9b1373a6c51b410b89'
+  LIVE_BASELINE: '08126e70fdea96a072ca21c83a0c6a75beb5179f'
 
 jobs:
   release:
@@ -42,6 +42,7 @@ jobs:
           api/__tests__/premium-rise-fall-control.test.js
           api/__tests__/premium-signals-validation.test.js
           src/pages/digit-trading-lab/__tests__/rise-fall-server-money.spec.ts
+          src/pages/digit-trading-lab/__tests__/rise-fall-live-trades.spec.tsx
           src/pages/digit-trading-lab/__tests__/trading-lab-contract-wiring.spec.ts
           src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
           src/pages/range-trader/__tests__/activity-display.spec.ts
@@ -53,22 +54,15 @@ jobs:
       - name: Verify candidate Worker bundle
         run: npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
       - name: Build a compatible forward restore
+        if: github.ref == 'refs/heads/codex/premium-rise-fall-production'
         run: |
           git worktree add --detach "$RUNNER_TEMP/premium-restore" "$LIVE_BASELINE"
           cd "$RUNNER_TEMP/premium-restore"
           npm ci
-          cat >> worker/src/index.ts <<'TS'
-          // Retain the Durable Object export after the namespace migration.
-          export class RiseFallSession {
-              fetch(): Response {
-                  return new Response(null, { status: 503 });
-              }
-          }
-          TS
-          cp "$GITHUB_WORKSPACE/worker/wrangler.toml" worker/wrangler.toml
           WORKERS_CI_COMMIT_SHA="$LIVE_BASELINE" npm run build
           npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
       - name: Confirm the live baseline and required bindings
+        if: github.ref == 'refs/heads/codex/premium-rise-fall-production'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -81,12 +75,14 @@ jobs:
           curl -fsS --max-time 20             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/smart-traders-premium/settings"             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
             jq -e '.success and (.result.bindings | any(.name == "SUPABASE_SERVICE_ROLE_KEY" and .type == "secret_text")) and (.result.bindings | any(.name == "PREMIUM_ENCRYPTION_KEY" and .type == "secret_text"))'
       - name: Deploy Premium with the Demo restriction
+        if: github.ref == 'refs/heads/codex/premium-rise-fall-production'
         id: deploy
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
       - name: Verify public revision, health, and authentication
+        if: github.ref == 'refs/heads/codex/premium-rise-fall-production'
         id: smoke
         run: |
           set -euo pipefail

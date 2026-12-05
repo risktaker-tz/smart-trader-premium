@@ -1,5 +1,8 @@
-import { pendingRiseFallStart, RiseFallLiveTrades, submitRiseFallStart, type RiseFallAvailability } from './rise-fall-live-trades';
+import {
+    pendingRiseFallStart, RiseFallLiveTrades, RiseFallStartFeedback, RiseFallWatch, useRiseFallLiveTrades,
+} from './rise-fall-live-trades';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import classNames from 'classnames';
 import { reaction } from 'mobx';
 import { botNotification } from '@/components/bot-notification/bot-notification';
@@ -1083,7 +1086,9 @@ const extractRawDigit = (quote: number | string, dp: number): number | null => {
 };
 
 // --------------- Inner Component (inside Provider) ---------------
-const DigitTradingLabInner = () => {
+type LabDrawerProps = { drawerHost?: HTMLDivElement | null; isLabTabActive?: boolean };
+
+const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) => {
     const {
         quotes,
         digits: streamDigits,
@@ -1094,7 +1099,28 @@ const DigitTradingLabInner = () => {
     } = useDigitAnalysisContext();
     const { client, chart_store, run_panel, summary_card, transactions, common } = useStore();
     const premiumRiseFall = typeof window !== 'undefined' && /^\/premium(?:\/|$)/.test(window.location.pathname);
-    const [riseFallAvailability, setRiseFallAvailability] = useState<RiseFallAvailability>({ enabled: false, demoLogin: null });
+    const riseFallLive = useRiseFallLiveTrades(premiumRiseFall);
+    const { availability: riseFallAvailability, submit: submitRiseFallStart } = riseFallLive;
+    const [showRiseFallWatch, setShowRiseFallWatch] = useState(false);
+    const watchOpened = useRef(false);
+    const openRiseFallWatch = useCallback(() => {
+        if (!isLabTabActive) return;
+        watchOpened.current = true;
+        setShowRiseFallWatch(true);
+        run_panel.toggleDrawer(true);
+    }, [isLabTabActive, run_panel]);
+    useEffect(() => {
+        if (!isLabTabActive) {
+            watchOpened.current = false;
+            setShowRiseFallWatch(false);
+        }
+    }, [isLabTabActive]);
+    const riseFallReceipt = riseFallLive.receipt?.loginid === client.loginid ? riseFallLive.receipt : null;
+    const riseFallLayers = {
+        rows: riseFallLive.rows.filter(row => row.loginid === client.loginid),
+        receipt: riseFallReceipt,
+        receiptRow: riseFallReceipt ? riseFallLive.receiptRow : null,
+    };
     const riseFallServerEnabled = riseFallAvailability.enabled && (!riseFallAvailability.demoLogin ||
         (Boolean(client.is_virtual) && client.loginid === riseFallAvailability.demoLogin));
     const [riseFallForceSync, setRiseFallForceSync] = useState(false);
@@ -11425,7 +11451,7 @@ const DigitTradingLabInner = () => {
                     resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold } = config;
                 serverRiseFall.submitting = true;
                 try {
-                    const result = await submitRiseFallStart({
+                    await submitRiseFallStart({
                         action: 'start', request_id: crypto.randomUUID(), loginid: serverRiseFall.loginid,
                         is_virtual: serverRiseFall.isVirtual, symbol: tradeSymbol, contract_type: derivType,
                         duration: tradeDuration, unit: tradeDurationUnit, force_sync: serverRiseFall.forceSync,
@@ -11433,7 +11459,6 @@ const DigitTradingLabInner = () => {
                             mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
                             resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold },
                     });
-                    if (!result.data?.server_owned) emitError(result.error || 'Verify the pending Start in Live Trades.');
                 } catch {
                     emitError('Could not confirm the server handoff. Check Live Trades.');
                 } finally {
@@ -13123,6 +13148,7 @@ const DigitTradingLabInner = () => {
             run_panel,
             scheduleFastTrade,
             scheduleTrade,
+            submitRiseFallStart,
             tickCount,
             updateSession,
         ]
@@ -13222,6 +13248,7 @@ const DigitTradingLabInner = () => {
                     (config.prediction === 'rise' || config.prediction === 'fall') && client.loginid
                     ? { generation, loginid: client.loginid, isVirtual: Boolean(client.is_virtual), forceSync: riseFallForceSync }
                     : null;
+                if (riseFallArmRef.current && !watchOpened.current) openRiseFallWatch();
             }
             // Record which surface started this run — Bubble Lab settlements
             // route their (optional, default-OFF) premium cue through this
@@ -13496,7 +13523,7 @@ const DigitTradingLabInner = () => {
             scheduleFastTrade(ct, generation);
         },
         [client.balance, client.loginid, client.is_virtual, premiumRiseFall, riseFallServerEnabled,
-            riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
+            openRiseFallWatch, riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
     );
 
     startTradingRef.current = startTrading;
@@ -16238,16 +16265,20 @@ const DigitTradingLabInner = () => {
                             />
                         </SortableCard>
 
-                        {premiumRiseFall && <RiseFallLiveTrades onAvailability={setRiseFallAvailability} />}
+                        {premiumRiseFall && <RiseFallLiveTrades {...riseFallLive} {...riseFallLayers} />}
+                        {isLabTabActive && showRiseFallWatch && drawerHost && createPortal(
+                            <RiseFallWatch {...riseFallLayers} loadError={riseFallLive.loadError} />,
+                            drawerHost
+                        )}
                         {premiumRiseFall && contractType === 'rise_fall' && riseFallServerEnabled && (
-                            <section className='dtl__card' aria-label='Force Sync'>
-                                <h3>Force Sync</h3>
-                                <label>
+                            <CollapsibleCard title='Force Sync' subtitle='Server-side Rise/Fall'
+                                persistenceKey='digit_trading_lab_rise_fall_force_sync'>
+                                <label className='dtl__rise-fall-layer-actions'>
                                     <input type='checkbox' checked={riseFallForceSync}
                                         onChange={event => setRiseFallForceSync(event.target.checked)} />
                                     Align the first server-side trade to the timeframe boundary
                                 </label>
-                            </section>
+                            </CollapsibleCard>
                         )}
 
                         {contractType === 'over_under' && (
@@ -17965,6 +17996,10 @@ const DigitTradingLabInner = () => {
                                         { value: 'rise' as PredictionSide, label: 'Rise' },
                                         { value: 'fall' as PredictionSide, label: 'Fall' },
                                     ]}
+                                    startFeedback={(riseFallServerEnabled || riseFallReceipt || riseFallLayers.rows.length > 0) && (
+                                        <RiseFallStartFeedback {...riseFallLayers} loadError={riseFallLive.loadError}
+                                            onOpenWatch={openRiseFallWatch} />
+                                    )}
                                     panelLabel='Rise/Fall'
                                     panelColor='#3b82f6'
                                     contractInfo={activeContractRef.current.rise_fall}
@@ -27561,6 +27596,7 @@ interface TradingPanelProps {
     serverTimeEpoch: number | null;
     canStart?: boolean;
     startHint?: string;
+    startFeedback?: React.ReactNode;
     toolbarContent?: React.ReactNode;
     hideDuration?: boolean;
     lockExecutionMode?: boolean;
@@ -27631,6 +27667,7 @@ const TradingPanel: React.FC<TradingPanelProps> = ({
     serverTimeEpoch,
     canStart,
     startHint,
+    startFeedback,
     toolbarContent,
     hideDuration = false,
     lockExecutionMode = false,
@@ -28690,6 +28727,7 @@ const TradingPanel: React.FC<TradingPanelProps> = ({
             defaultOpen={foldPersistenceKeyPrefix ? (foldDefaultOpen ?? true) : undefined}
         >
             <div className='dtl__trading-row'>{actionGroup}</div>
+            {startFeedback}
             {statsBar}
         </CollapsibleCard>
     ) : null;
@@ -28865,9 +28903,9 @@ const TradingPanel: React.FC<TradingPanelProps> = ({
 
 // --------------- Main Export ---------------
 // --------------- Main Export ---------------
-const DigitTradingLab = () => (
+const DigitTradingLab = (props: LabDrawerProps) => (
     <DigitAnalysisProvider>
-        <DigitTradingLabInner />
+        <DigitTradingLabInner {...props} />
         {/* One shared full-view Trading View for every Live Chart card's
         "Open Trading View" action — a portal below the app header, which
         carries the escape route while the view is open. */}

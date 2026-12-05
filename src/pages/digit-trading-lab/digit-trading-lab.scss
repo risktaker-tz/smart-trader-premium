@@ -6939,3 +6939,38 @@ body.dtl-tv-view-open {
         text-decoration: underline;
     }
 }
+
+.dtl__rise-fall-feedback,
+.dtl__rise-fall-watch,
+.dtl__rise-fall-layer,
+.dtl__rise-fall-layer-details {
+    display: grid;
+    gap: 0.6rem;
+    overflow-wrap: anywhere;
+}
+
+.dtl__rise-fall-watch {
+    max-height: 40vh;
+    overflow: auto;
+    padding: 1.2rem;
+    color: var(--text-prominent);
+}
+
+.dtl__rise-fall-watch .dtl__rise-fall-layer-details,
+.dtl__rise-fall-layer {
+    border-top: 1px solid var(--border-normal);
+    margin-top: 0.6rem;
+    padding-top: 0.8rem;
+}
+
+.dtl__rise-fall-layer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.8rem;
+}
+
+.dtl__rise-fall-feedback button,
+.dtl__rise-fall-layer-details button {
+    justify-self: start;
+}
