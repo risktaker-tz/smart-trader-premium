@@ -213,14 +213,21 @@ const getContractStatus = async (creds, contractId, socketPromise) =>
 
 const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
+        const hasFixedExpiry = input.date_expiry != null;
+        if (hasFixedExpiry &&
+            (!Number.isSafeInteger(input.date_expiry) || input.date_expiry < 1 ||
+             input.date_expiry > 9999999999 || input.duration != null || input.duration_unit != null)) {
+            throw new Error('A fixed expiry requires an epoch timestamp in seconds and no duration fields.');
+        }
         const payload = {
             proposal: 1,
             amount: input.amount,
             basis: input.basis || 'payout',
             contract_type: input.contract_type,
             currency: input.currency,
-            duration: input.duration,
-            duration_unit: input.duration_unit,
+            ...(hasFixedExpiry
+                ? { date_expiry: input.date_expiry }
+                : { duration: input.duration, duration_unit: input.duration_unit }),
             underlying_symbol: input.symbol,
         };
         if (input.barrier != null && input.barrier !== '') payload.barrier = String(input.barrier);
@@ -228,6 +235,10 @@ const getProposal = async (creds, input, socketPromise) =>
         if (input.prediction != null) payload.barrier = String(input.prediction);
         const response = await sendDeriv(socket, payload);
         const p = response.proposal || {};
+        const expiryTime = p.date_expiry == null ? null : Number(p.date_expiry) * 1000;
+        if (hasFixedExpiry && expiryTime !== null && expiryTime !== input.date_expiry * 1000) {
+            throw new Error('Deriv returned a proposal with a different expiry.');
+        }
         return {
             id: p.id,
             ask_price: toNumber(p.ask_price),
@@ -235,7 +246,7 @@ const getProposal = async (creds, input, socketPromise) =>
             spot: toNumber(p.spot),
             longcode: p.longcode,
             display_value: toNumber(p.display_value),
-            expiry_time: p.date_expiry == null ? null : Number(p.date_expiry) * 1000,
+            expiry_time: expiryTime,
         };
     }, socketPromise);
 
