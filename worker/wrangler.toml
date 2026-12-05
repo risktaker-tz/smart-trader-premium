@@ -22,6 +22,14 @@ tag = "v2"
 deleted_classes = ["RangeCoordinator"]
 
 
+[[migrations]]
+tag = "v3-rise-fall"
+new_sqlite_classes = ["RiseFallSession"]
+
+[[durable_objects.bindings]]
+name = "RISE_FALL_SESSIONS"
+class_name = "RiseFallSession"
+
 [triggers]
 crons = []
 

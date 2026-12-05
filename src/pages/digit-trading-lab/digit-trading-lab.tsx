@@ -1,3 +1,4 @@
+import { pendingRiseFallStart, RiseFallLiveTrades, submitRiseFallStart } from './rise-fall-live-trades';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import classNames from 'classnames';
 import { reaction } from 'mobx';
@@ -1092,6 +1093,11 @@ const DigitTradingLabInner = () => {
         symbol: streamSymbol,
     } = useDigitAnalysisContext();
     const { client, chart_store, run_panel, summary_card, transactions, common } = useStore();
+    const premiumRiseFall = typeof window !== 'undefined' && /^\/premium(?:\/|$)/.test(window.location.pathname);
+    const [riseFallServerEnabled, setRiseFallServerEnabled] = useState(false);
+    const [riseFallForceSync, setRiseFallForceSync] = useState(false);
+    const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean } | null>(null);
+
     const publishHedgeContract = useMemo(
         () =>
             createHedgeContractPublisher(
@@ -11401,6 +11407,38 @@ const DigitTradingLabInner = () => {
                     meetsOuaPredictionMinimum(side, currentBarrier, data.digits, latest.ouAutomationPredictionMinimum)
                 );
             };
+            const serverRiseFall = ct === 'rise_fall' ? riseFallArmRef.current : null;
+            if (serverRiseFall?.generation === generation) {
+                if (!canDispatchPurchase()) {
+                    releasePurchaseOwnership();
+                    return;
+                }
+                if (serverRiseFall.loginid !== client.loginid || (derivType !== 'CALL' && derivType !== 'PUT')) {
+                    emitError('The selected Deriv account or direction changed before the Rise/Fall handoff.');
+                    stopTradingRef.current(ct);
+                    return;
+                }
+                const { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType,
+                    mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
+                    resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold } = config;
+                try {
+                    const result = await submitRiseFallStart({
+                        action: 'start', request_id: crypto.randomUUID(), loginid: serverRiseFall.loginid,
+                        is_virtual: serverRiseFall.isVirtual, symbol: tradeSymbol, contract_type: derivType,
+                        duration: tradeDuration, unit: tradeDurationUnit, force_sync: serverRiseFall.forceSync,
+                        settings: { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType,
+                            mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
+                            resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold },
+                    });
+                    if (!result.data?.server_owned) emitError(result.error || 'Verify the pending Start in Live Trades.');
+                } catch {
+                    emitError('Could not confirm the server handoff. Check Live Trades.');
+                } finally {
+                    if (isRunActive(ct, generation, runId)) stopTradingRef.current(ct);
+                    releasePurchaseOwnership();
+                }
+                return;
+            }
             // Retry only pre-buy failures; ambiguous buy acknowledgements
             // must never be retried as new orders.
             // Definitive API rejections (e.g. "InvalidContractProposal") are handled by the API response,
@@ -13162,9 +13200,25 @@ const DigitTradingLabInner = () => {
                 }
             }
 
+            if (premiumRiseFall && ct === 'rise_fall' && !options?.origin &&
+                sessionStorage.getItem(pendingRiseFallStart)) {
+                emitError('Verify the pending Start in Live Trades before starting again.');
+                return;
+            }
+
             const generation = runGenerationRef.current[ct] + 1;
             runContextRef.current[ct]?.controller.abort();
             runGenerationRef.current[ct] = generation;
+            if (ct === 'rise_fall') {
+                const secondsPerUnit = { t: 0, s: 1, m: 60, h: 3600, d: 86400 };
+                const duration = config.purchaseDuration * secondsPerUnit[config.durationUnit];
+                riseFallArmRef.current = premiumRiseFall && riseFallServerEnabled && !options?.origin &&
+                    config.executionMode === 'continuous' && !config.riseFallHedging && !config.stepIndexHedging.enabled &&
+                    !config.autoMarketMonitorEnabled && config.tickSpeed !== 'fast' && duration >= 1800 &&
+                    (config.prediction === 'rise' || config.prediction === 'fall') && client.loginid
+                    ? { generation, loginid: client.loginid, isVirtual: Boolean(client.is_virtual), forceSync: riseFallForceSync }
+                    : null;
+            }
             // Record which surface started this run — Bubble Lab settlements
             // route their (optional, default-OFF) premium cue through this
             // ownership flag; execution is byte-for-byte identical either way.
@@ -13432,7 +13486,8 @@ const DigitTradingLabInner = () => {
             }
             scheduleFastTrade(ct, generation);
         },
-        [client.balance, client.loginid, run_panel, scheduleFastTrade, summary_card, transactions]
+        [client.balance, client.loginid, client.is_virtual, premiumRiseFall, riseFallServerEnabled,
+            riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
     );
 
     startTradingRef.current = startTrading;
@@ -16154,6 +16209,18 @@ const DigitTradingLabInner = () => {
                                 foldDefaultOpen={true}
                             />
                         </SortableCard>
+
+                        {premiumRiseFall && <RiseFallLiveTrades onAvailability={setRiseFallServerEnabled} />}
+                        {premiumRiseFall && contractType === 'rise_fall' && riseFallServerEnabled && (
+                            <section className='dtl__card' aria-label='Force Sync'>
+                                <h3>Force Sync</h3>
+                                <label>
+                                    <input type='checkbox' checked={riseFallForceSync}
+                                        onChange={event => setRiseFallForceSync(event.target.checked)} />
+                                    Align the first server-side trade to the timeframe boundary
+                                </label>
+                            </section>
+                        )}
 
                         {contractType === 'over_under' && (
                             <>

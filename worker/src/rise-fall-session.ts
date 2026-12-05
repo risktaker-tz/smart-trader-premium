@@ -1,0 +1,316 @@
+import { DurableObject } from 'cloudflare:workers';
+import * as deriv from '../../api/_premium_handlers/_deriv.js';
+import { decryptSecret, serviceClient } from '../../api/_premium_handlers/_prem.js';
+import {
+    calculateNextStake, createTradingLabSession, processTradeResult,
+    type TradingLabStakeConfig,
+} from '../../src/pages/digit-trading-lab/trading-lab-money-management';
+import type { SessionState } from '../../src/pages/digit-trading-lab/digit-trading-engine';
+
+const STRATEGY = 'rise_fall_settlement';
+const RUNNING = ['ready', 'running', 'waiting_contract'];
+const RECOVERY_DELAY = 30_000;
+const terminal = (status: Awaited<ReturnType<typeof deriv.getContractStatus>>) =>
+    ['won', 'lost', 'sold'].includes(status.status) || status.is_settled === true;
+const iso = (ms: number) => new Date(ms).toISOString();
+
+function checked<T>(result: { data: T; error: unknown }): T {
+    if (result.error) throw new Error('Could not persist or load Rise/Fall state.');
+    return result.data;
+}
+
+type BrokerPurchase = Awaited<ReturnType<typeof deriv.buyContract>>;
+type Acknowledgement = { intentId: string; purchase: BrokerPurchase; quotedExpiry: number | null };
+type Configuration = TradingLabStakeConfig & {
+    duration: number;
+    unit: 's' | 'm' | 'h' | 'd';
+    forceSync: boolean;
+};
+type Session = {
+    id: string;
+    user_id: string;
+    deriv_connection_id: string;
+    loginid: string;
+    is_virtual: boolean;
+    status: string;
+    currency: string;
+    symbol: string;
+    contract_type: 'CALL' | 'PUT';
+    generation: number;
+    trade_count: number;
+    session_end: string | null;
+    base_stake: number;
+    strategy_config: Configuration;
+};
+type Position = {
+    id: string;
+    intent_id: string;
+    broker_contract_id: string;
+    expiry_time: string | null;
+    stake: number;
+};
+
+export class RiseFallSession extends DurableObject {
+    private pending: Promise<unknown> = Promise.resolve();
+    private get storage() { return this.ctx.storage; }
+
+    private exclusive<T>(action: () => Promise<T>) {
+        const work = this.pending.then(action);
+        this.pending = work.catch(() => undefined);
+        return work;
+    }
+
+    async fetch(request: Request) {
+        const input = await request.json() as {
+            id: string; action: 'arm' | 'quote' | 'sell'; contract?: string; price?: number;
+        };
+        return this.exclusive(async () => {
+            const session = await this.load(input.id);
+            if (!session) return Response.json({ error: 'Rise/Fall session unavailable.' }, { status: 404 });
+            if (input.action === 'arm') {
+                await this.storage.put('session', input.id);
+                if (!(await this.storage.getAlarm())) await this.storage.setAlarm(Date.now());
+                return Response.json({ armed: true });
+            }
+            const position = await this.openPosition(session);
+            if (!position || position.id !== input.contract) {
+                return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
+            }
+            const creds = await this.credentials(session);
+            const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id);
+            if (input.action === 'quote') return Response.json({ quote });
+            if (!quote || !Number.isFinite(input.price) || quote.sell_price == null ||
+                quote.sell_price < Number(input.price)) {
+                return Response.json({ error: 'The sale quote changed or Deriv no longer offers resale.' }, { status: 409 });
+            }
+            try {
+                const sale = await deriv.sellContract(creds, {
+                    contract_id: position.broker_contract_id, price: Number(input.price),
+                });
+                if (String(sale.contract_id) !== position.broker_contract_id) throw new Error('Sale outcome unconfirmed.');
+                // Stop is persisted before a settlement can advance the session.
+                await this.stop(session, 'manual_sale');
+                await this.storage.setAlarm(Date.now());
+                return Response.json({ sold: true });
+            } catch {
+                await this.storage.setAlarm(Date.now());
+                return Response.json({ error: 'Sale could not be confirmed. Refresh before taking another action.' }, { status: 502 });
+            }
+        });
+    }
+
+    async alarm() {
+        return this.exclusive(async () => {
+            const id = await this.storage.get<string>('session');
+            if (!id) return;
+            try {
+                const session = await this.load(id);
+                if (session) await this.advance(session);
+                await this.storage.delete('retries');
+            } catch (error) {
+                const attempts = (await this.storage.get<number>('retries') ?? 0) + 1;
+                await this.storage.put('retries', attempts);
+                // Alarms are scoped to one active or unresolved session. Delay
+                // recovery during broker or database outages.
+                const backoff = Date.now() + Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
+                await this.storage.setAlarm(Math.max(backoff, Number((error as { retryAtMs?: number })?.retryAtMs) || 0));
+            }
+        });
+    }
+
+    private async load(id: string): Promise<Session | null> {
+        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,strategy_config,session_end')
+            .eq('id', id).eq('strategy_key', STRATEGY).maybeSingle());
+    }
+
+    private async openPosition(session: Session): Promise<Position | null> {
+        return checked(await serviceClient().from('broker_contracts').select('id,intent_id,broker_contract_id,expiry_time,stake')
+            .eq('session_id', session.id).eq('loginid', session.loginid).eq('status', 'open').maybeSingle());
+    }
+
+    private async credentials(session: Session) {
+        const connection = checked(await serviceClient().from('deriv_connections').select('encrypted_token,token_iv,token_tag')
+            .eq('id', session.deriv_connection_id).eq('user_id', session.user_id).eq('loginid', session.loginid)
+            .eq('is_virtual', session.is_virtual).eq('currency', session.currency).eq('status', 'active')
+            .is('revoked_at', null).maybeSingle());
+        if (!connection) throw new Error('Linked Deriv account unavailable.');
+        return {
+            loginid: session.loginid,
+            token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
+            is_virtual: session.is_virtual,
+        };
+    }
+
+    private async stop(session: Session, reason: string) {
+        const result = checked(await serviceClient().rpc('fn_request_stop', {
+            p_session_id: session.id, p_actor: 'rise_fall', p_reason: reason, p_fencing_user: session.user_id,
+        }));
+        if (!result?.success) throw new Error('Could not stop this Rise/Fall session.');
+    }
+
+    private async persistAcknowledgement(session: Session, ack: Acknowledgement) {
+        const client = serviceClient();
+        const purchase = ack.purchase;
+        const brokerId = String(purchase.contract_id);
+        const status = await deriv.getContractStatus(await this.credentials(session), brokerId);
+        if (String(status.contract_id) !== brokerId) throw new Error('Deriv returned a mismatched contract.');
+        const expiry = status.expiry_time ?? ack.quotedExpiry;
+        checked(await client.from('broker_contracts').upsert({
+            user_id: session.user_id, session_id: session.id, intent_id: ack.intentId, loginid: session.loginid,
+            broker_contract_id: brokerId, symbol: session.symbol, contract_type: session.contract_type,
+            stake: purchase.buy_price ?? status.stake, payout: purchase.payout,
+            purchase_time: purchase.purchase_time ? iso(purchase.purchase_time) : null,
+            expiry_time: expiry ? iso(expiry) : null,
+        }, { onConflict: 'loginid,broker_contract_id', ignoreDuplicates: true }));
+        const owned = checked(await client.from('broker_contracts').select('intent_id,session_id')
+            .eq('loginid', session.loginid).eq('broker_contract_id', brokerId).single());
+        if (owned?.intent_id !== ack.intentId || owned.session_id !== session.id) {
+            throw new Error('Deriv contract ownership could not be established.');
+        }
+        checked(await client.from('trade_intents').update({
+            status: 'confirmed', broker_contract_id: brokerId, resolved_at: iso(Date.now()),
+        }).eq('id', ack.intentId).eq('session_id', session.id));
+        await this.storage.delete('ack');
+        await this.storage.setAlarm(Math.max(Date.now(), expiry ?? Date.now() + RECOVERY_DELAY));
+    }
+
+    private async advance(initial: Session) {
+        const client = serviceClient();
+        let session = initial;
+        const ack = await this.storage.get<Acknowledgement>('ack');
+        if (ack) {
+            await this.persistAcknowledgement(session, ack);
+            return;
+        }
+
+        const open = await this.openPosition(session);
+        if (open) {
+            const status = await deriv.getContractStatus(await this.credentials(session), open.broker_contract_id);
+            if (String(status.contract_id) !== open.broker_contract_id) throw new Error('Deriv returned a mismatched contract.');
+            if (!terminal(status) || status.profit == null || !Number.isFinite(status.profit)) {
+                await this.storage.setAlarm(Math.max(Date.now() + 5_000, status.expiry_time ?? (Date.parse(open.expiry_time ?? '') || 0)));
+                return;
+            }
+            checked(await client.rpc('fn_settle_premium_rise_fall', {
+                p_session_id: session.id, p_loginid: session.loginid, p_broker_contract_id: open.broker_contract_id,
+                p_profit: status.profit, p_settled_at: iso(status.sell_time ?? Date.now()),
+                p_payout: status.payout ?? status.sell_price,
+                p_sold: status.status === 'sold',
+                p_sell_price: status.sell_price,
+            }));
+            session = (await this.load(session.id))!;
+        }
+
+        const unresolved = checked(await client.from('trade_intents').select('id')
+            .eq('session_id', session.id).in('status', ['pending', 'in_flight', 'unknown']).maybeSingle());
+        if (unresolved) {
+            // Concurrent Starts on the same account can produce identical
+            // contracts. Without a correlated broker ID, never guess or rebuy.
+            checked(await client.from('trade_intents').update({ status: 'unknown' }).eq('id', unresolved.id)
+                .in('status', ['pending', 'in_flight']));
+            await this.stop(session, 'buy_outcome_unknown');
+            return;
+        }
+        if (!RUNNING.includes(session.status)) return;
+        if (session.session_end && Date.parse(session.session_end) <= Date.now()) {
+            await this.stop(session, 'session_end');
+            return;
+        }
+        const config = session.strategy_config;
+        const creds = await this.credentials(session);
+        const socket = deriv.connectAuthenticatedSocket(creds);
+        try {
+            const balance = await deriv.getBalance(creds, socket);
+            const state = await this.recoverMoneyManagement(session, balance);
+            if (state.stopReason) {
+                await this.stop(session, state.stopReason);
+                return;
+            }
+            const stake = calculateNextStake(config, state.session, balance);
+            if (!Number.isFinite(stake) || stake <= 0 || stake > balance) {
+                await this.stop(session, 'invalid_or_unfunded_stake');
+                return;
+            }
+            const opening = config.forceSync && session.trade_count === 0;
+            const params = {
+                symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
+                basis: 'stake',
+                ...(opening ? { force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]) }
+                    : { duration: config.duration, duration_unit: config.unit }),
+            };
+            let quote: Awaited<ReturnType<typeof deriv.getProposal>>;
+            try {
+                quote = await deriv.getProposal(creds, params, socket);
+            } catch (error) {
+                if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode &&
+                    !('brokerRateLimited' in error)) {
+                    await this.stop(session, 'deriv_proposal_rejected');
+                    return;
+                }
+                throw error;
+            }
+            if (!quote.id || quote.ask_price == null || quote.ask_price > stake) {
+                await this.stop(session, 'invalid_deriv_quote');
+                return;
+            }
+            // Durable recovery wake is installed before any claimed dispatch.
+            await this.storage.setAlarm(Date.now() + RECOVERY_DELAY);
+            const intent = checked(await client.rpc('fn_claim_premium_rise_fall_purchase', {
+                p_session_id: session.id, p_expected_generation: session.generation,
+                p_expected_trade_count: session.trade_count, p_stake: stake, p_proposal_id: quote.id,
+            }));
+            if (!intent?.id) {
+                await this.stop(session, 'purchase_control_or_limit');
+                await this.storage.deleteAlarm();
+                return;
+            }
+            // Stop also works while a quote or buy call is being prepared.
+            const final = await this.load(session.id);
+            if (!final || final.generation !== session.generation || !RUNNING.includes(final.status)) {
+                checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
+                    .eq('id', intent.id).eq('status', 'in_flight'));
+                await this.storage.deleteAlarm();
+                return;
+            }
+            checked(await client.from('bot_sessions').update({ current_stake: stake })
+                .eq('id', session.id).eq('generation', session.generation));
+            let purchase: BrokerPurchase;
+            try {
+                purchase = await deriv.buyContract(creds, { proposal_id: quote.id, max_price: stake }, socket);
+            } catch (error) {
+                if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode) {
+                    checked(await client.from('trade_intents').update({ status: 'rejected', resolved_at: iso(Date.now()) }).eq('id', intent.id));
+                    await this.stop(session, 'deriv_buy_rejected');
+                    await this.storage.deleteAlarm();
+                    return;
+                }
+                throw error;
+            }
+            if (purchase.contract_id == null) throw new Error('Purchase outcome unconfirmed.');
+            const acknowledgement = { intentId: intent.id, purchase, quotedExpiry: quote.expiry_time ?? quote.target_expiry_time ?? null };
+            await this.storage.put('ack', acknowledgement);
+            await this.persistAcknowledgement(session, acknowledgement);
+        } finally {
+            try { (await socket).close(); } catch { /* socket already closed */ }
+        }
+    }
+
+    private async recoverMoneyManagement(session: Session, balance: number) {
+        const checkpoint = await this.storage.get<{ at: number; session: SessionState; stopReason: string | null }>('money');
+        let state = checkpoint ?? { at: 0, session: createTradingLabSession(Number(session.base_stake)), stopReason: null };
+        if (state.at === session.trade_count) return state;
+        // The durable session normally needs only the current settlement.
+        // History is used only if a previous settlement committed before its
+        // money-management checkpoint could be saved.
+        const results = checked(await serviceClient().from('trade_settlements').select('profit')
+            .eq('session_id', session.id).eq('loginid', session.loginid).order('created_at').order('id')
+            .range(state.at, session.trade_count - 1));
+        if (results.length !== session.trade_count - state.at) throw new Error('Settlement history is incomplete.');
+        for (const result of results) {
+            const update = processTradeResult(Number(result.profit), session.strategy_config, state.session, balance);
+            state = { at: state.at + 1, session: update.session, stopReason: update.stopReason };
+        }
+        await this.storage.put('money', state);
+        return state;
+    }
+}

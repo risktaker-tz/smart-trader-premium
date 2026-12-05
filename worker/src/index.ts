@@ -10,7 +10,12 @@
  *   no API request can ever receive 200 index.html.
  */
 
+import { handleRiseFall } from './rise-fall-api';
+
+export { RiseFallSession } from './rise-fall-session';
+
 export interface Env {
+    RISE_FALL_SESSIONS?: DurableObjectNamespace;
     ASSETS: { fetch: (request: Request) => Promise<Response> };
     SUPABASE_URL: string;
     SUPABASE_ANON_KEY: string;
@@ -53,6 +58,14 @@ export default {
                 runtime: 'cloudflare-worker',
                 time: new Date().toISOString(),
             });
+        }
+
+        if (path === '/premium/api/premium/rise-fall' && env.RISE_FALL_SESSIONS) {
+            try {
+                return await handleRiseFall(request, env.RISE_FALL_SESSIONS);
+            } catch {
+                return jsonResponse({ error: 'Rise/Fall request could not be verified.' }, 503);
+            }
         }
 
         // API dispatch before SPA fallback.

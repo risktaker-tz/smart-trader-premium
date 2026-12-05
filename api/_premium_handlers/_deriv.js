@@ -198,6 +198,7 @@ const getContractStatus = async (creds, contractId, socketPromise) =>
             payout: toNumber(c.payout),
             stake: toNumber(c.buy_price) ?? toNumber(c.stake_value),
             sell_price: toNumber(c.sell_price),
+            sell_time: c.sell_time == null ? null : Number(c.sell_time) * 1000,
             purchase_time: c.purchase_time ? Number(c.purchase_time) * 1000 : null,
             expiry_time: (c.date_expiry ?? c.expiry_time) == null ? null : Number(c.date_expiry ?? c.expiry_time) * 1000,
             date_start: c.date_start,
@@ -210,6 +211,15 @@ const getContractStatus = async (creds, contractId, socketPromise) =>
             currency: c.currency,
         };
     }, socketPromise);
+
+async function getBalance(creds, socketPromise) {
+    return withSocket(creds, async socket => {
+        const response = await sendDeriv(socket, { balance: 1 });
+        const balance = toNumber(response.balance?.balance);
+        if (balance == null || balance < 0) throw new Error('Deriv did not confirm an account balance.');
+        return balance;
+    }, socketPromise);
+}
 
 const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
@@ -354,6 +364,7 @@ const listRecentSettledContracts = async (creds, socketPromise) =>
 module.exports = {
     DERIV_APP_ID,
     getAuthenticatedWebSocketUrl,
+    getBalance,
     openDerivSocket,
     sendDeriv,
     withSocket,
