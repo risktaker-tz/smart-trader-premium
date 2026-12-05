@@ -1,10 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { premiumRequest } from '@/utils/premium/api';
 import {
     pendingRiseFallStart,
     RiseFallLiveTrades,
     RiseFallStartFeedback,
-    RiseFallWatch,
     type RiseFallStart,
     useRiseFallLiveTrades,
 } from '../rise-fall-live-trades';
@@ -23,7 +22,7 @@ const second = {
     status: 'scheduled',
 };
 
-function Harness({ watch = true }: { watch?: boolean }) {
+function Harness() {
     const live = useRiseFallLiveTrades(true);
     return (
         <>
@@ -36,7 +35,6 @@ function Harness({ watch = true }: { watch?: boolean }) {
                 symbol: first.symbol, contract_type: 'CALL',
             } as RiseFallStart)}>Submit another layer</button>
             <RiseFallStartFeedback {...live} onOpenWatch={() => undefined} />
-            {watch && <RiseFallWatch {...live} />}
             <RiseFallLiveTrades {...live} />
         </>
     );
@@ -51,15 +49,14 @@ it('separates a sent Start, server acceptance, and a confirmed Deriv purchase ac
     let rows: unknown[] = [first, { ...first, id: 'session-33333333', open_contract: {
         ...first.open_contract, id: 'position-3', broker_contract_id: '93',
     } }];
-    const drawer = () => within(screen.getByRole('region', { name: 'Rise/Fall active layers' }));
     let acknowledge: (value: Awaited<ReturnType<typeof premiumRequest>>) => void = () => undefined;
     request.mockImplementation((_path, options) => {
         if (options?.method === 'POST') return new Promise(resolve => { acknowledge = resolve; });
         return Promise.resolve({ ok: true, status: 200, data: { enabled: true, sessions: rows } });
     });
-    const page = render(<Harness />);
-    expect(await drawer().findByText(/Contract #91/)).toBeInTheDocument();
-    expect(drawer().getByText(/Contract #93/)).toBeInTheDocument();
+    render(<Harness />);
+    expect(await screen.findByText(/Contract #91/)).toBeInTheDocument();
+    expect(screen.getByText(/Contract #93/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Submit fixture' }));
     expect(screen.getByRole('status')).toHaveTextContent('Sending Start');
     expect(sessionStorage.getItem(pendingRiseFallStart)).toContain('request-1');
@@ -76,10 +73,8 @@ it('separates a sent Start, server acceptance, and a confirmed Deriv purchase ac
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Deriv-confirmed open trades: 3'));
     expect(screen.getByRole('status')).toHaveTextContent('Contract #92');
-    expect(drawer().getByText(/Stake.*Contract #92/)).toBeInTheDocument();
+    expect(screen.getByText(/Stake.*Contract #92/)).toBeInTheDocument();
 
-    page.rerender(<Harness watch={false} />);
-    expect(screen.queryByRole('region', { name: 'Rise/Fall active layers' })).not.toBeInTheDocument();
     expect(screen.getByText(/Stake.*Contract #92/)).toBeInTheDocument();
     expect(screen.queryByText(first.loginid)).not.toBeInTheDocument();
 });
@@ -90,7 +85,7 @@ it.each([[7.5, /-USD\s*2\.50/], [12.5, /\+USD\s*2\.50/]])(
         request.mockImplementation(async (_path, options) => options?.body?.action === 'quote'
             ? { ok: true, status: 200, data: { quote: { sell_price: price } } }
             : { ok: true, status: 200, data: { enabled: true, sessions: [first] } });
-        render(<Harness watch={false} />);
+        render(<Harness />);
         fireEvent.click(await screen.findByRole('button', { name: 'Check resale' }));
         expect(await screen.findByText(new RegExp(`Deriv resale offer: ${price} USD`))).toBeInTheDocument();
         expect(screen.getByText(/Profit\/loss at this offer/)).toHaveTextContent(profitLoss);
@@ -102,7 +97,7 @@ it('keeps the original request after an ambiguous Start and an unsuccessful veri
     request.mockImplementation(async (_path, options) => options?.method === 'POST'
         ? { ok: false, status: 503, data: null }
         : { ok: true, status: 200, data: { enabled: true, sessions: [] } });
-    render(<Harness watch={false} />);
+    render(<Harness />);
     await screen.findByRole('button', { name: 'Refresh' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit fixture' }));
@@ -125,7 +120,7 @@ it('submits a new layer while the original Start is still in flight', async () =
     request.mockImplementation((_path, options) => options?.method === 'POST'
         ? new Promise(resolve => { resolveStart.set((options.body as RiseFallStart).request_id, resolve); })
         : Promise.resolve({ ok: true, status: 200, data: { enabled: true, sessions: [] } }));
-    render(<Harness watch={false} />);
+    render(<Harness />);
     await screen.findByRole('button', { name: 'Refresh' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Submit fixture' }));

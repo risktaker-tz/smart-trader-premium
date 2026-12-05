@@ -16255,7 +16255,7 @@ const DigitTradingLabInner = () => {
                                     <div className='dtl__config-field'>
                                         <Text size='xs' color='less-prominent'>
                                             {riseFallServerEnabled
-                                                ? 'Align the first server-side trade to the timeframe boundary'
+                                                ? 'Align the first trade and eligible loss re-entries to the next boundary'
                                                 : 'Unavailable for the current selection'}
                                         </Text>
                                         <ToggleSwitch

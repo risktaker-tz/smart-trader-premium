@@ -243,18 +243,6 @@ export function RiseFallStartFeedback({ rows, receipt, receiptRow, loadError, on
     );
 }
 
-export function RiseFallWatch({ rows, receipt, receiptRow, loadError }: LayerView & { loadError: string }) {
-    return (
-        <section className='dtl__rise-fall-watch' aria-label='Rise/Fall active layers'>
-            <h3>Rise/Fall active layers ({rows.length})</h3>
-            {loadError && <p role='status'>Live update unavailable. Showing last known status.</p>}
-            <StartReceipt receipt={receipt} receiptRow={receiptRow} />
-            {!rows.length && !receipt && <p>No active layers yet.</p>}
-            {rows.map(row => <LayerDetails key={row.id} row={row} />)}
-        </section>
-    );
-}
-
 export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard }: LayerView & Pick<
     ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit' | 'pendingStarts'
 > & { wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode }) {
