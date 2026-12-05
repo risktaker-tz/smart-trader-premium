@@ -248,11 +248,11 @@ export class RiseFallSession extends DurableObject<RiseFallRolloutEnv> {
                 await this.stop(session, 'invalid_or_unfunded_stake');
                 return;
             }
-            const opening = config.forceSync && session.trade_count === 0;
+            const alignToBoundary = config.forceSync && (session.trade_count === 0 || state.session.lastProfit < 0);
             const params = {
                 symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
                 basis: 'stake',
-                ...(opening ? { force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]) }
+                ...(alignToBoundary ? { force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]) }
                     : { duration: config.duration, duration_unit: config.unit }),
             };
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;

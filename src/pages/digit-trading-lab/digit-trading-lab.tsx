@@ -1,5 +1,5 @@
 import {
-    pendingRiseFallStart, RiseFallLiveTrades, RiseFallStartFeedback, useRiseFallLiveTrades,
+    RiseFallLiveTrades, RiseFallStartFeedback, useRiseFallLiveTrades,
 } from './rise-fall-live-trades';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import classNames from 'classnames';
@@ -1115,7 +1115,7 @@ const DigitTradingLabInner = () => {
     const riseFallServerEnabled = riseFallAvailability.enabled && (!riseFallAvailability.demoLogin ||
         (Boolean(client.is_virtual) && client.loginid === riseFallAvailability.demoLogin));
     const [riseFallForceSync, setRiseFallForceSync] = useState(false);
-    const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean; submitting?: boolean } | null>(null);
+    const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean } | null>(null);
 
     const publishHedgeContract = useMemo(
         () =>
@@ -11440,23 +11440,16 @@ const DigitTradingLabInner = () => {
                 const { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType,
                     mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
                     resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold } = config;
-                serverRiseFall.submitting = true;
-                try {
-                    await submitRiseFallStart({
+                void submitRiseFallStart({
                         action: 'start', request_id: crypto.randomUUID(), loginid: serverRiseFall.loginid,
                         is_virtual: serverRiseFall.isVirtual, symbol: tradeSymbol, contract_type: derivType,
                         duration: tradeDuration, unit: tradeDurationUnit, force_sync: serverRiseFall.forceSync,
                         settings: { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType,
                             mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
                             resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold },
-                    });
-                } catch {
-                    emitError('Could not confirm the server handoff. Check Live Trades.');
-                } finally {
-                    serverRiseFall.submitting = false;
-                    if (isRunActive(ct, generation, runId)) stopTradingRef.current(ct);
-                    releasePurchaseOwnership();
-                }
+                }).catch(() => emitError('Could not confirm the server handoff. Check Live Trades.'));
+                if (isRunActive(ct, generation, runId)) stopTradingRef.current(ct);
+                releasePurchaseOwnership();
                 return;
             }
             // Retry only pre-buy failures; ambiguous buy acknowledgements
@@ -13221,12 +13214,6 @@ const DigitTradingLabInner = () => {
                 }
             }
 
-            if (premiumRiseFall && ct === 'rise_fall' && !options?.origin &&
-                sessionStorage.getItem(pendingRiseFallStart)) {
-                emitError('Verify the pending Start in Live Trades before starting again.');
-                return;
-            }
-
             const generation = runGenerationRef.current[ct] + 1;
             runContextRef.current[ct]?.controller.abort();
             runGenerationRef.current[ct] = generation;
@@ -13523,10 +13510,6 @@ const DigitTradingLabInner = () => {
         (ct: DigitContractType, fromDrawer = false) => {
             const serverDraft = ct === 'rise_fall' &&
                 riseFallArmRef.current?.generation === runGenerationRef.current[ct];
-            if (serverDraft && riseFallArmRef.current?.submitting) {
-                emitError('The server handoff is being confirmed. Use Stop in Live Trades when the session appears.');
-                return;
-            }
             const stoppedRunId = runContextRef.current[ct]?.id || null;
             runContextRef.current[ct]?.controller.abort();
             runContextRef.current[ct] = null;
@@ -16259,6 +16242,7 @@ const DigitTradingLabInner = () => {
                             <RiseFallLiveTrades
                                 {...riseFallLive}
                                 {...riseFallLayers}
+                                pendingStarts={riseFallLive.pendingStarts.filter(start => start.loginid === client.loginid)}
                                 wrapCard={(node, slot) => toolCardWrapper(
                                     <div ref={riseFallLiveTradesCard}>{node}</div>, slot
                                 )}

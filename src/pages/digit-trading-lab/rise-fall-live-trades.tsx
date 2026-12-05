@@ -35,13 +35,18 @@ type LiveTradesResponse = Snapshot & { enabled: boolean; demo_login?: string | n
 
 export type RiseFallAvailability = { enabled: boolean; demoLogin: string | null };
 
-function readPendingStart(): RiseFallStart | null {
+function readPendingStarts(): RiseFallStart[] {
     try {
-        const saved = sessionStorage.getItem(pendingRiseFallStart);
-        return saved ? JSON.parse(saved) : null;
+        const saved: RiseFallStart | RiseFallStart[] | null = JSON.parse(sessionStorage.getItem(pendingRiseFallStart) ?? 'null');
+        return Array.isArray(saved) ? saved : saved ? [saved] : [];
     } catch {
-        return null;
+        return [];
     }
+}
+
+function storePendingStarts(starts: RiseFallStart[]) {
+    if (starts.length === 0) sessionStorage.removeItem(pendingRiseFallStart);
+    else sessionStorage.setItem(pendingRiseFallStart, JSON.stringify(starts.length === 1 ? starts[0] : starts));
 }
 
 const layerName = (layer: Pick<Session, 'symbol' | 'contract_type'>) =>
@@ -83,14 +88,16 @@ export function useRiseFallLiveTrades(enabled: boolean) {
     const [snapshot, setSnapshot] = useState<Snapshot>({ sessions: [] });
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState('');
+    const [pendingStarts, setPendingStarts] = useState(() => enabled ? readPendingStarts() : []);
     const [receipt, setReceipt] = useState<Receipt | null>(() => {
-        const pending = enabled && readPendingStart();
+        const pending = pendingStarts.at(-1);
         return pending ? { loginid: pending.loginid, symbol: pending.symbol, contract_type: pending.contract_type,
             status: 'unconfirmed' } : null;
     });
     const receiptId = useRef<string | undefined>(undefined);
     const revision = useRef(0);
-    const submitting = useRef(false);
+    const submitting = useRef(new Set<string>());
+    const latestStartId = useRef(pendingStarts.at(-1)?.request_id);
 
     const refresh = useCallback(async () => {
         if (!enabled) return;
@@ -110,31 +117,40 @@ export function useRiseFallLiveTrades(enabled: boolean) {
     }, [enabled]);
 
     const submit = useCallback(async (input: RiseFallStart) => {
-        if (submitting.current) return;
-        submitting.current = true;
-        const verifying = readPendingStart()?.request_id === input.request_id;
+        const requestId = input.request_id;
+        if (submitting.current.has(requestId)) return;
+        submitting.current.add(requestId);
+        const saved = readPendingStarts();
+        const verifying = saved.some(start => start.request_id === requestId);
+        latestStartId.current = requestId;
         const layer = { loginid: input.loginid, symbol: input.symbol, contract_type: input.contract_type };
         receiptId.current = undefined;
         setReceipt({ ...layer, status: 'sending' });
+        setPendingStarts(saved.filter(start => !submitting.current.has(start.request_id)));
+        const finish = (status: Receipt['status'], id?: string, error?: string) => {
+            if (latestStartId.current !== requestId) return;
+            receiptId.current = id;
+            setReceipt({ ...layer, status, id, error });
+        };
         try {
-            sessionStorage.setItem(pendingRiseFallStart, JSON.stringify(input));
+            if (!verifying) storePendingStarts([...saved, input]);
             const result = await premiumRequest<{ id: string; server_owned: boolean }>('/rise-fall', {
                 method: 'POST', body: input,
             });
             if (result.data?.server_owned && result.data.id) {
-                receiptId.current = result.data.id;
-                sessionStorage.removeItem(pendingRiseFallStart);
-                setReceipt({ ...layer, status: 'accepted', id: result.data.id });
+                storePendingStarts(readPendingStarts().filter(start => start.request_id !== requestId));
+                finish('accepted', result.data.id);
             } else if (!verifying && [400, 401, 403, 409, 413].includes(result.status)) {
-                sessionStorage.removeItem(pendingRiseFallStart);
-                setReceipt({ ...layer, status: 'rejected', error: result.error });
+                storePendingStarts(readPendingStarts().filter(start => start.request_id !== requestId));
+                finish('rejected', undefined, result.error);
             } else {
-                setReceipt({ ...layer, status: 'unconfirmed', error: result.error });
+                finish('unconfirmed', undefined, result.error);
             }
         } catch {
-            setReceipt({ ...layer, status: 'unconfirmed' });
+            finish('unconfirmed');
         } finally {
-            submitting.current = false;
+            submitting.current.delete(requestId);
+            setPendingStarts(readPendingStarts().filter(start => !submitting.current.has(start.request_id)));
             void refresh();
         }
     }, [refresh]);
@@ -177,7 +193,7 @@ export function useRiseFallLiveTrades(enabled: boolean) {
         };
     }, [receipt?.status, receiptRow, rows, refresh]);
 
-    return { availability, loadError, ready, receipt, receiptRow, refresh, rows, submit };
+    return { availability, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
 }
 
 function LayerDetails({ row }: { row: Session }) {
@@ -239,8 +255,8 @@ export function RiseFallWatch({ rows, receipt, receiptRow, loadError }: LayerVie
     );
 }
 
-export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, wrapCard }: LayerView & Pick<
-    ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit'
+export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard }: LayerView & Pick<
+    ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit' | 'pendingStarts'
 > & { wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode }) {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -279,13 +295,11 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
         <CollapsibleCard title='Live Trades' ariaLabel='Live Trades' subtitle='Manage active layers and Deriv resale offers'
             persistenceKey='digit_trading_lab_rise_fall_live_trades'>
             <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); void refresh(); }}>Refresh</button>
-            {receipt?.status === 'unconfirmed' && (
-                <button type='button' className='dtl__start-btn' onClick={() => {
-                    const saved = readPendingStart();
-                    if (saved) void submit(saved);
-                    else setError('The original Start could not be restored.');
-                }}>Verify pending Start</button>
-            )}
+            {pendingStarts.map(start => (
+                <button key={start.request_id} type='button' className='dtl__start-btn' onClick={() => void submit(start)}>
+                    {pendingStarts.length === 1 ? 'Verify pending Start' : `Verify ${layerName(start)} Start`}
+                </button>
+            ))}
             {(error || loadError) && <p role='alert'>{error || loadError}</p>}
             {ready && !rows.length && <p>No active server-side Rise/Fall sessions.</p>}
             {rows.map(row => {
