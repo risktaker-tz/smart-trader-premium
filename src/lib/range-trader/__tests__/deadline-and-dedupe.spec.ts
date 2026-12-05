@@ -73,16 +73,17 @@ describe('deadline enforcement (acceptance matrix: Stop and limits)', () => {
         const session = await startSession(h.deps(), buildCmd({
             strategy: { ...buildCmd().strategy, trading_deadline_utc: new Date(T0).toISOString() },
         }));
-        // The first entry is due exactly at T0 — the risk gate runs before any quote.
-        await processDueEvents(h.deps());
+        // The deadline wins when an entry would be due at the same instant.
+        await processDueEvents(h.deps(), session.id);
 
         expect(h.broker.stats.proposals).toBe(0);
         expect(h.broker.stats.buys).toBe(0);
-        expect(h.store.intents.length).toBeGreaterThanOrEqual(1);
-        expect(h.store.intents[0].status).toBe('rejected');
-        expect(h.store.intents[0].submitted_utc).toBeNull();
-        expect(h.store.intents[0].error).toContain('TRADING_DEADLINE');
-        void session;
+        expect(h.store.intents).toHaveLength(0);
+        expect(await h.store.listPendingEvents(session.id)).toHaveLength(0);
+        expect(await h.store.loadSession(session.id)).toMatchObject({
+            status: 'stopped', stop_reason: 'trading deadline reached',
+        });
+        expect(h.store.journal.map(entry => entry.kind)).toContain('deadline_reached');
     });
 
     test('TRADING_DEADLINE: a deadline that passes after the quote aborts the intent before submission', async () => {
@@ -106,7 +107,7 @@ describe('deadline enforcement (acceptance matrix: Stop and limits)', () => {
         expect(h.store.intents[0].error).toContain('deadline passed before the order was sent');
     });
 
-    test('SESSION_DEADLINE: a session_end_utc in the past blocks purchases via the risk gate', async () => {
+    test('SESSION_DEADLINE: an already-armed session with a past window end stops before a purchase', async () => {
         const h = harness();
         const session = await startSession(h.deps(), buildCmd());
         const stored = await h.store.loadSession(session.id);
@@ -116,8 +117,12 @@ describe('deadline enforcement (acceptance matrix: Stop and limits)', () => {
 
         expect(h.broker.stats.buys).toBe(0);
         expect(h.broker.stats.proposals).toBe(0);
-        expect(h.store.intents[0].status).toBe('rejected');
-        expect(h.store.intents[0].error).toContain('SESSION_DEADLINE');
+        expect(h.store.intents).toHaveLength(0);
+        expect(await h.store.listPendingEvents(session.id)).toHaveLength(0);
+        expect(await h.store.loadSession(session.id)).toMatchObject({
+            status: 'stopped', stop_reason: 'trading deadline reached',
+        });
+        expect(h.store.journal.map(entry => entry.kind)).toContain('deadline_reached');
     });
 });
 

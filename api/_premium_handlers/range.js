@@ -22,6 +22,7 @@ const { SupabaseRangeStore } = require('./_range_store');
 const { RANGE_DEFAULT_SECONDS, RANGE_MIN_SECONDS, UNIT_MS } = require('../_range_core/types');
 const {
     startSession,
+    closeExpiredTradingWindow,
     stopBot,
     stopContract,
     stopLayer,
@@ -656,7 +657,7 @@ module.exports = async (req, res) => {
     } catch (error) {
         if (['BAD_GRID', 'BAD_DURATION', 'SUB_GRID_MIN', 'BAD_SETTINGS', 'MIN_STAKE',
             'BAD_MAX_TRADES', 'BAD_LIMIT', 'STALE_SETTINGS', 'NOT_STOPPED',
-            'SESSION_STOPPED', 'TERMINAL', 'LAYER_CAP'].includes(error?.code)) {
+            'SESSION_STOPPED', 'TERMINAL', 'TRADING_DEADLINE', 'LAYER_CAP'].includes(error?.code)) {
             return sendJson(res, 400, { code: error.code, error: error.message });
         }
         if (error?.code === 'NOT_FOUND') {
@@ -725,6 +726,8 @@ module.exports.runRangeEvents = async (sessionId, signal) => {
     const supabase = serviceClient();
     const session = await new SupabaseRangeStore(supabase).loadSession(sessionId);
     if (!session) return false;
+    const windowClosed = await closeExpiredTradingWindow(buildDeps(supabase, null), session);
+    if (windowClosed && !(await nextRangeEvent(supabase, sessionId))) return true;
     if (liveBlocked(session.account_kind)) {
         await journalSchedulerSuspension(supabase, sessionId, 'live_trading_disabled');
         return false;

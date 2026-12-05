@@ -220,12 +220,39 @@ const requalify = async (deps: EngineDeps, layer: RangeLayer): Promise<{ ok: boo
     }
 };
 
+const tradingDeadlineMs = (session: RangeSession): number => {
+    const windowEnd = Date.parse(session.session_end_utc ?? '');
+    const configured = Date.parse(session.strategy.trading_deadline_utc ?? '');
+    return Math.min(
+        Number.isFinite(windowEnd) ? windowEnd : Infinity,
+        Number.isFinite(configured) ? configured : Infinity
+    );
+};
+
+const armTradingDeadline = async (deps: EngineDeps, session: RangeSession): Promise<void> => {
+    const dueMs = tradingDeadlineMs(session);
+    if (!Number.isFinite(dueMs)) return;
+    await deps.store.putEvent(makeEvent({
+        id: makeId(),
+        sessionId: session.id,
+        layerId: null,
+        kind: 'authorization_deadline',
+        dueMs,
+        dedupeKey: buildDedupeKey(session.id, 'authorization_deadline', dueMs),
+        nowMs: deps.clock.nowMs(),
+    }));
+};
+
 const scheduleNextEntry = async (
     deps: EngineDeps, session: RangeSession, layer: RangeLayer, attemptedBoundary?: number, brokerNotBeforeMs?: number
 ): Promise<void> => {
     const now = deps.clock.nowMs();
     const earliest = Math.max(now, attemptedBoundary == null ? now : attemptedBoundary + 1, brokerNotBeforeMs ?? now);
     const boundary = nextBoundaryMs(earliest, layer.boundary_seconds);
+    if (boundary >= tradingDeadlineMs(session)) {
+        await armTradingDeadline(deps, session);
+        return;
+    }
     const entry = makeEvent({
         id: makeId(),
         sessionId: session.id,
@@ -391,6 +418,7 @@ export const startSession = async (deps: EngineDeps, cmd: StartCommand): Promise
         updated_at: nowIso,
     };
     await deps.store.saveSession(session);
+    await armTradingDeadline(deps, session);
     await journal(deps, session.id, null, 'session_started', {
         detail: { grid_seconds: cmd.strategy.grid_seconds, duration: `${cmd.strategy.duration_value}${cmd.strategy.duration_unit}`, layers: cmd.layers.length },
     });
@@ -470,13 +498,23 @@ export const stopBot = async (deps: EngineDeps, sessionId: string, actor: string
     await deps.store.saveSession(session);
     // Cancel all future purchase/bridge events; settlement reconciliation
     // events for already-open contracts are intentionally kept.
-    await deps.store.cancelEvents({ session_id: session.id, kinds: ['entry_due', 'prepare_entry', 'bridge_due', 'pre_expiry'] });
+    await deps.store.cancelEvents({ session_id: session.id, kinds: ['entry_due', 'prepare_entry', 'bridge_due', 'pre_expiry', 'authorization_deadline'] });
     await journal(deps, session.id, null, 'stop_requested', { detail: { reason } });
     await deps.store.putCommandAudit(session.id, actor, 'stop', { reason });
     session.status = 'stopped';
     session.updated_at = toUtcIso(deps.clock.nowMs());
     await deps.store.saveSession(session);
     await journal(deps, session.id, null, 'stopped', { detail: { reason } });
+};
+
+export const closeExpiredTradingWindow = async (deps: EngineDeps, session: RangeSession): Promise<boolean> => {
+    if (session.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(session.status) ||
+        deps.clock.nowMs() < tradingDeadlineMs(session)) {
+        return false;
+    }
+    await journal(deps, session.id, null, 'deadline_reached', {});
+    await stopBot(deps, session.id, 'engine:deadline', 'trading deadline reached');
+    return true;
 };
 
 /* ------------------------------------------------------------------ */
@@ -514,6 +552,9 @@ export const forceSyncLayer = async (
 
     const now = deps.clock.nowMs();
     const earliest = Math.max(now, options.notBeforeMs ?? now);
+    if (earliest >= tradingDeadlineMs(session)) {
+        throw new EngineError('The trading deadline has passed.', 'TRADING_DEADLINE');
+    }
     const boundary = nextBoundaryMs(earliest + (options.strictlyFuture ? 1 : 0), layer.boundary_seconds);
     if (options.queue) {
         // The queued bridge owns this boundary even though the coordinator
@@ -782,11 +823,11 @@ const attemptPurchase = async (
     const expiryTarget =
         opts.isBridge ? boundaryMs : (opts.previousContract ? quoteRequestedAt : boundaryMs) + durationValue * UNIT_MS[durationUnit];
     intent.requested_expiry_utc = toUtcIso(expiryTarget);
-    await deps.store.saveIntent(intent);
     const [currentSession, currentEntitlement, currentLayers] = await Promise.all([
         deps.store.loadSession(session.id),
         deps.store.getEntitlement(session.user_id),
         deps.store.listLayers(session.id),
+        deps.store.saveIntent(intent),
     ]);
     const currentLayer = currentLayers.find(item => item.id === layer.id);
     const deadline = currentSession?.strategy.trading_deadline_utc;
@@ -829,7 +870,16 @@ const attemptPurchase = async (
         return measured;
     }
 
-    if (opts.isBridge && Math.abs(deps.clock.nowMs() + deps.executionLatencyMs +
+    const estimatedExecutionMs = deps.clock.nowMs() + deps.executionLatencyMs;
+    if (!opts.isBridge && !opts.previousContract && proposal.expiryMs == null &&
+        estimatedExecutionMs - boundaryMs > deps.alignmentToleranceMs) {
+        intent.status = 'aborted';
+        intent.error = 'The estimated broker acceptance is outside the scheduled entry alignment tolerance.';
+        await deps.store.saveIntent(intent);
+        return { ...measured, entry_late_ms: estimatedExecutionMs - boundaryMs };
+    }
+
+    if (opts.isBridge && Math.abs(estimatedExecutionMs +
         durationValue * UNIT_MS[durationUnit] - expiryTarget) > deps.alignmentToleranceMs) {
         intent.status = 'aborted';
         intent.error = 'Force Sync could no longer reach the target within the alignment tolerance before submitting.';
@@ -1018,7 +1068,7 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
             await deps.store.markEvent(event.id, 'running', 1);
         }
         try {
-            const r = await handleEvent(deps, event);
+            const r = await handleEvent(deps, event, now);
             results.push(r);
             await deps.store.markEvent(event.id, 'done');
         } catch (e) {
@@ -1111,7 +1161,7 @@ export const processDueEvents = async (deps: EngineDeps, sessionId?: string): Pr
     return results;
 };
 
-const handleEvent = async (deps: EngineDeps, event: RangeEvent): Promise<ProcessedEventResult> => {
+const handleEvent = async (deps: EngineDeps, event: RangeEvent, queueCheckedAt: number): Promise<ProcessedEventResult> => {
     const base = {
         event_id: event.id,
         kind: event.kind,
@@ -1126,6 +1176,11 @@ const handleEvent = async (deps: EngineDeps, event: RangeEvent): Promise<Process
     if (session.status === 'stop_requested' || TERMINAL_SESSION_STATUSES.has(session.status)) {
         if (event.kind === 'settlement_reconcile') return reconcileEvent(deps, event, session, base);
         return { ...base, action: 'halted_by_stop' };
+    }
+
+    if (['authorization_deadline', 'prepare_entry', 'entry_due', 'bridge_due'].includes(event.kind) &&
+        await closeExpiredTradingWindow(deps, session)) {
+        return { ...base, action: 'deadline_stopped' };
     }
 
     switch (event.kind) {
@@ -1146,7 +1201,7 @@ const handleEvent = async (deps: EngineDeps, event: RangeEvent): Promise<Process
             };
         }
         case 'entry_due':
-            return entryDue(deps, event, session, base);
+            return entryDue(deps, event, session, base, queueCheckedAt);
         case 'bridge_due':
             return bridgeDue(deps, event, session, base);
         case 'pre_expiry':
@@ -1165,7 +1220,8 @@ const entryDue = async (
     deps: EngineDeps,
     event: RangeEvent,
     session: RangeSession,
-    base: Omit<ProcessedEventResult, 'action'>
+    base: Omit<ProcessedEventResult, 'action'>,
+    queueCheckedAt: number
 ): Promise<ProcessedEventResult> => {
     const [layers, openContracts] = await Promise.all([
         deps.store.listLayers(session.id), deps.store.listOpenContracts(session.id),
@@ -1226,12 +1282,13 @@ const entryDue = async (
     if (previousExpiryMs !== undefined && now - previousExpiryMs >= CONTINUATION_SYNC_AFTER_MS) {
         return queueRecoveryBridge(deps, session, layer, base, 'settlement', now - previousExpiryMs);
     }
-    if (!payload.previous_contract && now - targetBoundary > deps.onBoundaryToleranceMs) {
-        // A late full-duration entry can only recover through a fresh Force Sync plan.
+    if (!payload.previous_contract && queueCheckedAt - targetBoundary > deps.onBoundaryToleranceMs) {
+        // Measure the wake at queue inspection, before claiming and loading the
+        // event. The quote and pre-submission checks separately enforce alignment.
         await journal(deps, session.id, layer.id, 'entry_skipped_offgrid', {
-            detail: { target_boundary_ms: targetBoundary, now_ms: now, tolerance: deps.onBoundaryToleranceMs },
+            detail: { target_boundary_ms: targetBoundary, now_ms: queueCheckedAt, tolerance: deps.onBoundaryToleranceMs },
         });
-        return queueRecoveryBridge(deps, session, layer, base, 'missed_entry', now - targetBoundary);
+        return queueRecoveryBridge(deps, session, layer, base, 'missed_entry', queueCheckedAt - targetBoundary);
     }
 
     let measured;
@@ -1317,7 +1374,7 @@ const queueRecoveryBridge = async (
     try {
         await forceSyncLayer(deps, session.id, layer.id, `engine:${trigger}`, { queue: true, strictlyFuture: true, notBeforeMs });
     } catch (error) {
-        if (error instanceof EngineError && ['TERMINAL', 'LAYER_INACTIVE', 'ALREADY_BRIDGE', 'CONTRACT_OPEN'].includes(error.code)) {
+        if (error instanceof EngineError && ['TERMINAL', 'LAYER_INACTIVE', 'ALREADY_BRIDGE', 'CONTRACT_OPEN', 'TRADING_DEADLINE'].includes(error.code)) {
             return { ...base, action: `${action}_blocked` };
         }
         throw error;
@@ -1726,9 +1783,7 @@ const reconcileEvent = async (
         await stopBot(deps, fresh.id, 'engine:max_trades', 'max trades reached');
         return { ...base, action: 'max_trades_stopped' };
     }
-    if (fresh.strategy.trading_deadline_utc && deps.clock.nowMs() >= Date.parse(fresh.strategy.trading_deadline_utc)) {
-        await journal(deps, fresh.id, layer.id, 'deadline_reached', {});
-        await stopBot(deps, fresh.id, 'engine:deadline', 'trading deadline reached');
+    if (await closeExpiredTradingWindow(deps, fresh)) {
         return { ...base, action: 'deadline_stopped' };
     }
 
