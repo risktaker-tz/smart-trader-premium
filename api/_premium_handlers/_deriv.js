@@ -213,10 +213,27 @@ const getContractStatus = async (creds, contractId, socketPromise) =>
 
 const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
-        const hasFixedExpiry = input.date_expiry != null;
+        const forceSyncPeriod = input.force_sync_period_seconds;
+        let expiry = input.date_expiry;
+        if (forceSyncPeriod != null) {
+            if (!Number.isSafeInteger(forceSyncPeriod) || forceSyncPeriod < 1800 ||
+                !['CALL', 'PUT'].includes(input.contract_type) ||
+                expiry != null || input.duration != null || input.duration_unit != null) {
+                throw new Error('Force Sync requires a Rise/Fall timeframe of at least 30 minutes and no other expiry fields.');
+            }
+
+            const { time } = await sendDeriv(socket, { time: 1 });
+            if (!Number.isSafeInteger(time) || time < 1) {
+                throw new Error('Deriv did not provide a valid server time for Force Sync.');
+            }
+            // At an exact boundary, a complete interval remains.
+            expiry = time - (time % forceSyncPeriod) + forceSyncPeriod;
+        }
+
+        const hasFixedExpiry = expiry != null;
         if (hasFixedExpiry &&
-            (!Number.isSafeInteger(input.date_expiry) || input.date_expiry < 1 ||
-             input.date_expiry > 9999999999 || input.duration != null || input.duration_unit != null)) {
+            (!Number.isSafeInteger(expiry) || expiry < 1 ||
+             expiry > 9999999999 || input.duration != null || input.duration_unit != null)) {
             throw new Error('A fixed expiry requires an epoch timestamp in seconds and no duration fields.');
         }
         const payload = {
@@ -226,7 +243,7 @@ const getProposal = async (creds, input, socketPromise) =>
             contract_type: input.contract_type,
             currency: input.currency,
             ...(hasFixedExpiry
-                ? { date_expiry: input.date_expiry }
+                ? { date_expiry: expiry }
                 : { duration: input.duration, duration_unit: input.duration_unit }),
             underlying_symbol: input.symbol,
         };
@@ -236,7 +253,7 @@ const getProposal = async (creds, input, socketPromise) =>
         const response = await sendDeriv(socket, payload);
         const p = response.proposal || {};
         const expiryTime = p.date_expiry == null ? null : Number(p.date_expiry) * 1000;
-        if (hasFixedExpiry && expiryTime !== null && expiryTime !== input.date_expiry * 1000) {
+        if (hasFixedExpiry && expiryTime !== null && expiryTime !== expiry * 1000) {
             throw new Error('Deriv returned a proposal with a different expiry.');
         }
         return {
@@ -247,6 +264,7 @@ const getProposal = async (creds, input, socketPromise) =>
             longcode: p.longcode,
             display_value: toNumber(p.display_value),
             expiry_time: expiryTime,
+            ...(forceSyncPeriod != null ? { target_expiry_time: expiry * 1000 } : {}),
         };
     }, socketPromise);
 
