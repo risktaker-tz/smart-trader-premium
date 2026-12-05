@@ -101,16 +101,15 @@ describe('Rise/Fall Boom and Crash Indices — placement', () => {
         expect(TRADING_LAB_CONTRACT_TYPE_OPTIONS[index].label).toBe('Rise/Fall Boom and Crash Indices');
     });
 
-    it('has the Rise/Fall cards in the same order without the Step Index Hedging Automation card', () => {
+    it('keeps the shared Rise/Fall cards in order and excludes the Rise/Fall-only controls', () => {
         const own = CARD_REGISTRY.rise_fall_boom_crash;
-        // Exactly the Rise/Fall cards, in the same order, minus the Step Index card.
-        expect(own.defaults).toEqual(CARD_REGISTRY.rise_fall.defaults.filter(id => id !== 'step_hedging'));
+        const riseFall = CARD_REGISTRY.rise_fall;
+        const exclusiveCards = ['step_hedging', 'premium_force_sync', 'premium_live_trades'];
+        expect(own.defaults).toEqual(riseFall.defaults.filter(id => !exclusiveCards.includes(id)));
         expect(
-            Object.fromEntries(Object.entries(CARD_REGISTRY.rise_fall.titles).filter(([id]) => id !== 'step_hedging'))
+            Object.fromEntries(Object.entries(riseFall.titles).filter(([id]) => !exclusiveCards.includes(id)))
         ).toEqual(own.titles);
-        expect(own.defaults).not.toContain('step_hedging');
-        // The original Rise/Fall interface is untouched.
-        expect(CARD_REGISTRY.rise_fall.defaults).toContain('step_hedging');
+        expect(riseFall.defaults).toEqual(expect.arrayContaining(exclusiveCards));
     });
 });
 
