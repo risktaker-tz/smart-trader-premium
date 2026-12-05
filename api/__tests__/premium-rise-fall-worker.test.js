@@ -78,7 +78,9 @@ function Model() {
     return { tables, from, rpc };
 }
 
-function setup() {
+function setup(env) {
+    const rollout = { exports: {} };
+    vm.runInNewContext(compile('worker/src/rise-fall-rollout.ts'), rollout);
     const db = Model();
     const buys = [];
     const contractStatuses = new Map();
@@ -106,9 +108,10 @@ function setup() {
         Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400 }) },
         Date: TestDate,
         require: path => {
-            if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx) { this.ctx = ctx; } } };
+            if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx, bindings) { this.ctx = ctx; this.env = bindings; } } };
             if (path.endsWith('_deriv.js')) return deriv;
             if (path.endsWith('_prem.js')) return { serviceClient: () => db, decryptSecret: () => 'fixture' };
+            if (path === './rise-fall-rollout') return rollout.exports;
             return sutMoney.exports;
         },
     };
@@ -118,7 +121,7 @@ function setup() {
         const data = {
             id, user_id: 'tester', deriv_connection_id: 'connection-' + id, loginid, is_virtual: isVirtual,
             status: 'ready', strategy_key: 'rise_fall_settlement', currency: 'USD', symbol: 'TEST', contract_type: 'CALL', generation: 0,
-            trade_count: 0, base_stake: 5, strategy_config: config,
+            trade_count: 0, base_stake: 5, max_trades: 2, strategy_config: config,
         };
         db.tables.bot_sessions.push(data);
         db.tables.deriv_connections.push({
@@ -132,9 +135,9 @@ function setup() {
             delete: async k => state.delete(k), getAlarm: async () => alarm,
             setAlarm: async ms => { alarm = ms; }, deleteAlarm: async () => { alarm = null; },
         }};
-        let worker = new program.exports.RiseFallSession(ctx);
+        let worker = new program.exports.RiseFallSession(ctx, env);
         return {
-            state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx); },
+            state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx, env); },
             tick: async () => { alarm = null; return worker.alarm(); },
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
@@ -184,4 +187,15 @@ test('Rise/Fall Worker isolates settlements and stops and blocks a second buy wh
     assert.equal(env.buys.length, 4);
     assert.equal(c.state.status, 'stopped');
     assert.equal(c.alarm, null);
+});
+
+test('the production rollout Worker blocks Real purchases and runs on the allowlisted Demo', async () => {
+    const env = setup({ RISE_FALL_DEMO_MEMBER: 'tester', RISE_FALL_DEMO_LOGIN: 'VR123456' });
+    const demo = env.session('demo', true);
+    const real = env.session('real', false);
+    await demo.command('arm');
+    await real.command('arm');
+    await Promise.all([demo.tick(), real.tick()]);
+    assert.deepEqual(env.buys.map(buy => buy.account), ['VR123456']);
+    assert.equal(real.state.status, 'stopped');
 });
