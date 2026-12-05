@@ -38,7 +38,8 @@ jobs:
   premium-worker-dry-run:
     if: >-
       github.ref == 'refs/heads/codex/premium-signal-release-candidate' ||
-      github.ref == 'refs/heads/codex/premium-live-signal-enter-now'
+      github.ref == 'refs/heads/codex/premium-live-signal-enter-now' ||
+      github.ref == 'refs/heads/codex/premium-rise-fall-settlement'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -53,6 +54,10 @@ jobs:
 
       - name: Verify Premium signal regressions
         run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-signals-validation.test.js src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
+
+      - name: Verify Rise/Fall money-management and control
+        if: github.ref == 'refs/heads/codex/premium-rise-fall-settlement'
+        run: npx --no-install jest --ci --runInBand --coverage=false api/__tests__/premium-rise-fall-control.test.js src/pages/digit-trading-lab/__tests__/rise-fall-server-money.spec.ts
 
       - name: Build Premium assets
         run: npm run build
