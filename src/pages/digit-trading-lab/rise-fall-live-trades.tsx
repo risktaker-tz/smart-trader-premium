@@ -239,9 +239,9 @@ export function RiseFallWatch({ rows, receipt, receiptRow, loadError }: LayerVie
     );
 }
 
-export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit }: LayerView & Pick<
+export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, wrapCard }: LayerView & Pick<
     ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit'
->) {
+> & { wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode }) {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState<Record<string, boolean>>({});
     const [quotes, setQuotes] = useState<Record<string, Quote>>({});
@@ -275,7 +275,7 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
     }
 
     if (!ready && !receipt && !loadError) return null;
-    return (
+    const card = (
         <CollapsibleCard title='Live Trades' ariaLabel='Live Trades' subtitle='Manage active layers and Deriv resale offers'
             persistenceKey='digit_trading_lab_rise_fall_live_trades'>
             <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); void refresh(); }}>Refresh</button>
@@ -321,4 +321,5 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
             })}
         </CollapsibleCard>
     );
+    return wrapCard ? <>{wrapCard(card, 'premium_live_trades')}</> : card;
 }

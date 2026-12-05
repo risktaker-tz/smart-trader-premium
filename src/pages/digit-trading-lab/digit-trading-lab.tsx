@@ -16265,20 +16265,28 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
                             />
                         </SortableCard>
 
-                        {premiumRiseFall && <RiseFallLiveTrades {...riseFallLive} {...riseFallLayers} />}
+                        {premiumRiseFall && (
+                            <RiseFallLiveTrades
+                                {...riseFallLive}
+                                {...riseFallLayers}
+                                wrapCard={contractType === 'rise_fall' ? toolCardWrapper : undefined}
+                            />
+                        )}
                         {isLabTabActive && showRiseFallWatch && drawerHost && createPortal(
                             <RiseFallWatch {...riseFallLayers} loadError={riseFallLive.loadError} />,
                             drawerHost
                         )}
                         {premiumRiseFall && contractType === 'rise_fall' && riseFallServerEnabled && (
-                            <CollapsibleCard title='Force Sync' subtitle='Server-side Rise/Fall'
-                                persistenceKey='digit_trading_lab_rise_fall_force_sync'>
-                                <label className='dtl__rise-fall-layer-actions'>
-                                    <input type='checkbox' checked={riseFallForceSync}
-                                        onChange={event => setRiseFallForceSync(event.target.checked)} />
-                                    Align the first server-side trade to the timeframe boundary
-                                </label>
-                            </CollapsibleCard>
+                            <SortableCard id='premium_force_sync' title='Force Sync'>
+                                <CollapsibleCard title='Force Sync' subtitle='Server-side Rise/Fall'
+                                    persistenceKey='digit_trading_lab_rise_fall_force_sync'>
+                                    <label className='dtl__rise-fall-layer-actions'>
+                                        <input type='checkbox' checked={riseFallForceSync}
+                                            onChange={event => setRiseFallForceSync(event.target.checked)} />
+                                        Align the first server-side trade to the timeframe boundary
+                                    </label>
+                                </CollapsibleCard>
+                            </SortableCard>
                         )}
 
                         {contractType === 'over_under' && (

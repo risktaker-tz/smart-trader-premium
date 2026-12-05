@@ -310,17 +310,21 @@ export const CARD_REGISTRY: Record<string, { defaults: string[]; titles: Record<
     },
     rise_fall: {
         defaults: [
+            'premium_force_sync',
             'trading',
             'analysis',
             'chart',
             'trend_identifier',
             'histogram',
             'start_stop',
+            'premium_live_trades',
             'hedging',
             'step_hedging',
             'trade_settings',
         ],
         titles: {
+            premium_force_sync: 'Force Sync',
+            premium_live_trades: 'Live Trades',
             trading: 'Rise/Fall Trading',
             analysis: 'Rise/Fall Analysis',
             chart: 'Rise/Fall Chart',
@@ -532,7 +536,14 @@ export const sanitizeCardOrder = (saved: unknown, defaults: string[]): string[] 
     defaults.forEach(id => {
         if (!seen.has(id)) result.push(id);
     });
-    return result;
+    // Insert the new Premium cards next to their controls on first load.
+    // Once saved, their positions work like any other movable card.
+    const forceSyncOrder = !seen.has('premium_force_sync')
+        ? computeCardMove(result, 'premium_force_sync', 'trading', 'before')
+        : result;
+    return !seen.has('premium_live_trades')
+        ? computeCardMove(forceSyncOrder, 'premium_live_trades', 'start_stop', 'after')
+        : forceSyncOrder;
 };
 
 /** Move `dragId` before/after `targetId` in one permutation. Returns the
