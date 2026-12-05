@@ -37,6 +37,10 @@
  */
 // This broker simulation exercises non-sharing purchases, never HTTP copy APIs.
 jest.mock('@/services/copy-purchase-router', () => ({ createCopyPurchaseRouter: () => null }));
+jest.mock('@/external/bot-skeleton/services/api/deriv-api-config', () => ({
+    ...jest.requireActual('@/external/bot-skeleton/services/api/deriv-api-config'),
+    getDerivAppIds: () => ['sim-app'],
+}));
 jest.mock('@/external/bot-skeleton/services/api/api-base', () => {
     const state: any = { api: null, onInit: null };
     const api_base: any = {
@@ -103,7 +107,30 @@ afterAll(async () => {
     await sim.stop();
 });
 
-const makeCompat = () => new compatClientCtor({ token: 'sim-token', accountId: 'VRTC1' });
+const makeCompat = async () => {
+    const accountId = 'VRTC1';
+    const token = 'sim-token';
+    const compat = new compatClientCtor({ token, accountId });
+    // Let the initial public connection open before switching it to the
+    // simulated OTP socket, matching the real client's authorization sequence.
+    await compat.ensureOpen();
+    compat.fetchJson = async (url: string, request: { method?: string } = {}) => {
+        const path = new URL(url).pathname;
+        if (request.method === 'GET' && path === '/trading/v1/options/accounts') {
+            return { data: [{ loginid: accountId, currency: 'USD', is_virtual: true }] };
+        }
+        if (request.method === 'POST' && path === `/trading/v1/options/accounts/${accountId}/otp`) {
+            return { data: { url: sim.getUrl() } };
+        }
+        throw new Error('Unexpected simulator authorization request');
+    };
+    const { error } = await compat.authorize(token);
+    if (error) {
+        compat.disconnect();
+        throw new Error(`Simulator authorization failed: ${error.code}`);
+    }
+    return compat;
+};
 
 /** Fresh engine module (resets module-wide revival rate limiting) + fresh transport. */
 const setupSim = async (scenario: AnyRecord = {}) => {
@@ -122,9 +149,9 @@ const setupSim = async (scenario: AnyRecord = {}) => {
         } catch {
             /* already gone */
         }
-        state.api = makeCompat();
+        state.api = await makeCompat();
     };
-    state.api = makeCompat();
+    state.api = await makeCompat();
     return engine;
 };
 
@@ -183,7 +210,7 @@ const runRiseFallHedgeCycle = async (engine: AnyRecord, config: AnyRecord, durat
         } catch {
             /* already gone */
         }
-        state.api = makeCompat();
+        state.api = await makeCompat();
     };
 
     const legTypes: Array<'CALL' | 'PUT'> = ['CALL', 'PUT'];
