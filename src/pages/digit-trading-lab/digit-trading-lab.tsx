@@ -1,8 +1,7 @@
 import {
-    pendingRiseFallStart, RiseFallLiveTrades, RiseFallStartFeedback, RiseFallWatch, useRiseFallLiveTrades,
+    pendingRiseFallStart, RiseFallLiveTrades, RiseFallStartFeedback, useRiseFallLiveTrades,
 } from './rise-fall-live-trades';
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { createPortal } from 'react-dom';
 import classNames from 'classnames';
 import { reaction } from 'mobx';
 import { botNotification } from '@/components/bot-notification/bot-notification';
@@ -1086,9 +1085,7 @@ const extractRawDigit = (quote: number | string, dp: number): number | null => {
 };
 
 // --------------- Inner Component (inside Provider) ---------------
-type LabDrawerProps = { drawerHost?: HTMLDivElement | null; isLabTabActive?: boolean };
-
-const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) => {
+const DigitTradingLabInner = () => {
     const {
         quotes,
         digits: streamDigits,
@@ -1101,20 +1098,14 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
     const premiumRiseFall = typeof window !== 'undefined' && /^\/premium(?:\/|$)/.test(window.location.pathname);
     const riseFallLive = useRiseFallLiveTrades(premiumRiseFall);
     const { availability: riseFallAvailability, submit: submitRiseFallStart } = riseFallLive;
-    const [showRiseFallWatch, setShowRiseFallWatch] = useState(false);
-    const watchOpened = useRef(false);
-    const openRiseFallWatch = useCallback(() => {
-        if (!isLabTabActive) return;
-        watchOpened.current = true;
-        setShowRiseFallWatch(true);
-        run_panel.toggleDrawer(true);
-    }, [isLabTabActive, run_panel]);
-    useEffect(() => {
-        if (!isLabTabActive) {
-            watchOpened.current = false;
-            setShowRiseFallWatch(false);
-        }
-    }, [isLabTabActive]);
+    const riseFallLiveTradesCard = useRef<HTMLDivElement | null>(null);
+    const openRiseFallLiveTrades = useCallback(() => {
+        const card = riseFallLiveTradesCard.current;
+        const toggle = card?.querySelector<HTMLButtonElement>('.dtl__collapsible-card-toggle');
+        if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click();
+        card?.scrollIntoView?.({ block: 'nearest' });
+        toggle?.focus({ preventScroll: true });
+    }, []);
     const riseFallReceipt = riseFallLive.receipt?.loginid === client.loginid ? riseFallLive.receipt : null;
     const riseFallLayers = {
         rows: riseFallLive.rows.filter(row => row.loginid === client.loginid),
@@ -13248,7 +13239,6 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
                     (config.prediction === 'rise' || config.prediction === 'fall') && client.loginid
                     ? { generation, loginid: client.loginid, isVirtual: Boolean(client.is_virtual), forceSync: riseFallForceSync }
                     : null;
-                if (riseFallArmRef.current && !watchOpened.current) openRiseFallWatch();
             }
             // Record which surface started this run — Bubble Lab settlements
             // route their (optional, default-OFF) premium cue through this
@@ -13523,7 +13513,7 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
             scheduleFastTrade(ct, generation);
         },
         [client.balance, client.loginid, client.is_virtual, premiumRiseFall, riseFallServerEnabled,
-            openRiseFallWatch, riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
+            riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
     );
 
     startTradingRef.current = startTrading;
@@ -16265,16 +16255,14 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
                             />
                         </SortableCard>
 
-                        {premiumRiseFall && (
+                        {premiumRiseFall && contractType === 'rise_fall' && (
                             <RiseFallLiveTrades
                                 {...riseFallLive}
                                 {...riseFallLayers}
-                                wrapCard={contractType === 'rise_fall' ? toolCardWrapper : undefined}
+                                wrapCard={(node, slot) => toolCardWrapper(
+                                    <div ref={riseFallLiveTradesCard}>{node}</div>, slot
+                                )}
                             />
-                        )}
-                        {isLabTabActive && showRiseFallWatch && drawerHost && createPortal(
-                            <RiseFallWatch {...riseFallLayers} loadError={riseFallLive.loadError} />,
-                            drawerHost
                         )}
                         {premiumRiseFall && contractType === 'rise_fall' && (
                             <SortableCard id='premium_force_sync' title='Force Sync'>
@@ -18015,7 +18003,7 @@ const DigitTradingLabInner = ({ drawerHost, isLabTabActive }: LabDrawerProps) =>
                                     ]}
                                     startFeedback={(riseFallServerEnabled || riseFallReceipt || riseFallLayers.rows.length > 0) && (
                                         <RiseFallStartFeedback {...riseFallLayers} loadError={riseFallLive.loadError}
-                                            onOpenWatch={openRiseFallWatch} />
+                                            onOpenWatch={openRiseFallLiveTrades} />
                                     )}
                                     panelLabel='Rise/Fall'
                                     panelColor='#3b82f6'
@@ -28920,9 +28908,9 @@ const TradingPanel: React.FC<TradingPanelProps> = ({
 
 // --------------- Main Export ---------------
 // --------------- Main Export ---------------
-const DigitTradingLab = (props: LabDrawerProps) => (
+const DigitTradingLab = () => (
     <DigitAnalysisProvider>
-        <DigitTradingLabInner {...props} />
+        <DigitTradingLabInner />
         {/* One shared full-view Trading View for every Live Chart card's
         "Open Trading View" action — a portal below the app header, which
         carries the escape route while the view is open. */}

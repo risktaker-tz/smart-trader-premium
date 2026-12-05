@@ -156,9 +156,7 @@ const AppWrapper = observer(() => {
     const [labKeepAliveAnchor, setLabKeepAliveAnchor] = useState<HTMLElement | null>(null);
     const [isLabKeepAliveMounted, setIsLabKeepAliveMounted] = useState(false);
     const [labKeepAliveHost, setLabKeepAliveHost] = useState<HTMLDivElement | null>(null);
-    const [labDrawerHost, setLabDrawerHost] = useState<HTMLDivElement | null>(null);
     const isLabTabActive = active_tab === DBOT_TABS.DIGIT_TRADING_LAB;
-    const labDrawerRef = isLabTabActive ? setLabDrawerHost : undefined;
     useEffect(() => {
         if (isLabTabActive) setIsLabKeepAliveMounted(true);
     }, [isLabTabActive]);
@@ -635,7 +633,7 @@ const AppWrapper = observer(() => {
                                         <ChunkLoader message={localize('Please wait, loading trading lab...')} />
                                     }
                                 >
-                                    <DigitTradingLab drawerHost={isLabTabActive ? labDrawerHost : null} isLabTabActive={isLabTabActive} />
+                                    <DigitTradingLab />
                                 </Suspense>,
                                 labKeepAliveTarget
                             )}
@@ -654,7 +652,7 @@ const AppWrapper = observer(() => {
                 {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && (
                     <div className='main__run-strategy-wrapper'>
                         {is_drawer_open && <RunStrategy />}
-                        <RunPanel labDrawerRef={labDrawerRef} />
+                        <RunPanel />
                     </div>
                 )}
                 <ChartModal />
@@ -665,7 +663,7 @@ const AppWrapper = observer(() => {
                     !is_smart_trader_focused &&
                     !is_home_focused &&
                     !is_dashboard_focused &&
-                    !is_payments_focused && <RunPanel labDrawerRef={labDrawerRef} />}
+                    !is_payments_focused && <RunPanel />}
             </MobileWrapper>
             <Dialog
                 cancel_button_text={cancel_button_text || localize('Cancel')}

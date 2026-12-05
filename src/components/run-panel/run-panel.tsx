@@ -61,7 +61,6 @@ type Activity = {
 
 type TDrawerContent = {
     activity?: Activity;
-    labDrawerRef?: React.Ref<HTMLDivElement>;
     active_index: number;
     is_drawer_open: boolean;
     active_tour: string;
@@ -157,7 +156,7 @@ const DrawerHeader = ({ is_clear_stat_disabled, is_mobile, is_drawer_open, onCle
         />
     );
 
-const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTabIndex, activity, labDrawerRef, ...props }: TDrawerContent) => {
+const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTabIndex, activity, ...props }: TDrawerContent) => {
     const { isDesktop } = useDevice();
     // Use the useBlockScroll hook to prevent body scrolling when drawer is open on mobile
 
@@ -175,7 +174,6 @@ const DrawerContent = ({ active_index, is_drawer_open, active_tour, setActiveTab
 
     return (
         <>
-            {labDrawerRef && <div ref={labDrawerRef} />}
             <Tabs active_index={active_index} onTabItemClick={setActiveTabIndex} top>
                 <div id='db-run-panel-tab__summary' label={<Localize i18n_default_text='Summary' />}>
                     {activity ? activity.summary : <Summary is_drawer_open={is_drawer_open} />}
@@ -279,10 +277,7 @@ const StatisticsInfoModal = ({
     );
 };
 
-const RunPanel = observer(({ activity, labDrawerRef }: {
-    activity?: Activity;
-    labDrawerRef?: React.Ref<HTMLDivElement>;
-}) => {
+const RunPanel = observer(({ activity }: { activity?: Activity }) => {
     const { run_panel, dashboard, transactions } = useStore();
     const { client } = useStore();
     const { isDesktop } = useDevice();
@@ -322,7 +317,6 @@ const RunPanel = observer(({ activity, labDrawerRef }: {
         <DrawerContent
             active_index={active_index}
             activity={activity}
-            labDrawerRef={labDrawerRef}
             currency={currency}
             is_drawer_open={is_drawer_open}
             is_mobile={!isDesktop}
