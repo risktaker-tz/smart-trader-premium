@@ -291,6 +291,7 @@ const buyContract = async (creds, input, socketPromise) =>
             payout: toNumber(b.payout),
             purchase_time: b.purchase_time ? Number(b.purchase_time) * 1000 : null,
             start_time: b.start_time ? Number(b.start_time) * 1000 : null,
+            expiry_time: b.date_expiry ? Number(b.date_expiry) * 1000 : null,
             longcode: b.longcode,
             balance_after: toNumber(b.balance_after),
             transaction_id: b.transaction_id,

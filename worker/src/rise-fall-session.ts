@@ -40,6 +40,7 @@ type Session = {
     trade_count: number;
     session_end: string | null;
     base_stake: number;
+    duration_seconds: number;
     strategy_config: Configuration;
 };
 type Position = {
@@ -47,6 +48,7 @@ type Position = {
     intent_id: string;
     broker_contract_id: string;
     expiry_time: string | null;
+    purchase_time: string | null;
     stake: number;
 };
 
@@ -119,12 +121,12 @@ export class RiseFallSession extends DurableObject {
     }
 
     private async load(id: string): Promise<Session | null> {
-        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,strategy_config,session_end')
+        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,strategy_config,session_end')
             .eq('id', id).eq('strategy_key', STRATEGY).maybeSingle());
     }
 
     private async openPosition(session: Session): Promise<Position | null> {
-        return checked(await serviceClient().from('broker_contracts').select('id,intent_id,broker_contract_id,expiry_time,stake')
+        return checked(await serviceClient().from('broker_contracts').select('id,intent_id,broker_contract_id,expiry_time,purchase_time,stake')
             .eq('session_id', session.id).eq('loginid', session.loginid).eq('status', 'open').maybeSingle());
     }
 
@@ -152,13 +154,11 @@ export class RiseFallSession extends DurableObject {
         const client = serviceClient();
         const purchase = ack.purchase;
         const brokerId = String(purchase.contract_id);
-        const status = await deriv.getContractStatus(await this.credentials(session), brokerId);
-        if (String(status.contract_id) !== brokerId) throw new Error('Deriv returned a mismatched contract.');
-        const expiry = status.expiry_time ?? ack.quotedExpiry;
+        const expiry = purchase.expiry_time ?? ack.quotedExpiry;
         checked(await client.from('broker_contracts').upsert({
             user_id: session.user_id, session_id: session.id, intent_id: ack.intentId, loginid: session.loginid,
             broker_contract_id: brokerId, symbol: session.symbol, contract_type: session.contract_type,
-            stake: purchase.buy_price ?? status.stake, payout: purchase.payout,
+            stake: purchase.buy_price, payout: purchase.payout,
             purchase_time: purchase.purchase_time ? iso(purchase.purchase_time) : null,
             expiry_time: expiry ? iso(expiry) : null,
         }, { onConflict: 'loginid,broker_contract_id', ignoreDuplicates: true }));
@@ -171,7 +171,9 @@ export class RiseFallSession extends DurableObject {
             status: 'confirmed', broker_contract_id: brokerId, resolved_at: iso(Date.now()),
         }).eq('id', ack.intentId).eq('session_id', session.id));
         await this.storage.delete('ack');
-        await this.storage.setAlarm(Math.max(Date.now(), expiry ?? Date.now() + RECOVERY_DELAY));
+        // Schedule from broker data when available. A short wake handles
+        // purchase replies that omit expiry without delaying registration.
+        await this.storage.setAlarm(Math.max(Date.now(), expiry ?? Date.now() + 1_000));
     }
 
     private async advance(initial: Session) {
@@ -188,7 +190,13 @@ export class RiseFallSession extends DurableObject {
             const status = await deriv.getContractStatus(await this.credentials(session), open.broker_contract_id);
             if (String(status.contract_id) !== open.broker_contract_id) throw new Error('Deriv returned a mismatched contract.');
             if (!terminal(status) || status.profit == null || !Number.isFinite(status.profit)) {
-                await this.storage.setAlarm(Math.max(Date.now() + 5_000, status.expiry_time ?? (Date.parse(open.expiry_time ?? '') || 0)));
+                if (!open.expiry_time && status.expiry_time) {
+                    checked(await client.from('broker_contracts').update({ expiry_time: iso(status.expiry_time) })
+                        .eq('id', open.id).eq('status', 'open'));
+                }
+                const expected = (Date.parse(open.purchase_time ?? '') || 0) + session.duration_seconds * 1_000;
+                const due = status.expiry_time ?? (Date.parse(open.expiry_time ?? '') || expected);
+                await this.storage.setAlarm(Math.max(Date.now() + 5_000, due || Date.now() + RECOVERY_DELAY));
                 return;
             }
             checked(await client.rpc('fn_settle_premium_rise_fall', {
@@ -264,6 +272,8 @@ export class RiseFallSession extends DurableObject {
                 await this.storage.deleteAlarm();
                 return;
             }
+            checked(await client.from('bot_sessions').update({ current_stake: stake })
+                .eq('id', session.id).eq('generation', session.generation));
             // Stop also works while a quote or buy call is being prepared.
             const final = await this.load(session.id);
             if (!final || final.generation !== session.generation || !RUNNING.includes(final.status)) {
@@ -272,8 +282,6 @@ export class RiseFallSession extends DurableObject {
                 await this.storage.deleteAlarm();
                 return;
             }
-            checked(await client.from('bot_sessions').update({ current_stake: stake })
-                .eq('id', session.id).eq('generation', session.generation));
             let purchase: BrokerPurchase;
             try {
                 purchase = await deriv.buyContract(creds, { proposal_id: quote.id, max_price: stake }, socket);

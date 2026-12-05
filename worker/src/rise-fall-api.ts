@@ -3,6 +3,8 @@ import { readRiseFallPurchaseControl } from '../../api/_premium_handlers/_rise_f
 import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/trading-lab-money-management';
 
 const STRATEGY = 'rise_fall_settlement';
+const ACTIVE = ['ready', 'scheduled', 'running', 'waiting_contract', 'stop_requested'];
+const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -22,8 +24,9 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
     if (request.method === 'GET') {
         const [control, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
-            supabase.from('bot_sessions').select('id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason')
-                .eq('user_id', user.id).eq('strategy_key', STRATEGY).order('created_at', { ascending: false }),
+            supabase.from('bot_sessions').select(SESSION_FIELDS)
+                .eq('user_id', user.id).eq('strategy_key', STRATEGY).in('status', ACTIVE)
+                .order('created_at', { ascending: false }),
             supabase.from('broker_contracts').select('id,session_id,broker_contract_id,stake,expiry_time,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).eq('status', 'open'),
             supabase.from('trade_intents').select('session_id,bot_sessions!inner(strategy_key)')
@@ -36,8 +39,15 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             id: row.id, broker_contract_id: row.broker_contract_id, stake: row.stake, expiry_time: row.expiry_time,
         }]));
         const unresolved = new Set((unresolvedResult.data ?? []).map(row => row.session_id));
-        const active = (sessionsResult.data ?? []).filter(row => positions.has(row.id) || unresolved.has(row.id) ||
-            ['ready', 'scheduled', 'running', 'waiting_contract', 'stop_requested'].includes(row.status));
+        const active = sessionsResult.data ?? [];
+        const listed = new Set(active.map(row => row.id));
+        const detached = [...new Set([...positions.keys(), ...unresolved])].filter(id => id && !listed.has(id));
+        if (detached.length) {
+            const extra = await supabase.from('bot_sessions').select(SESSION_FIELDS)
+                .eq('user_id', user.id).eq('strategy_key', STRATEGY).in('id', detached);
+            if (extra.error) return response({ error: 'Open contracts could not be loaded.' }, 503);
+            active.push(...(extra.data ?? []));
+        }
         return response({
             enabled: control.enabled,
             sessions: active.map(row => ({ ...row, open_contract: positions.get(row.id) ?? null, unresolved: unresolved.has(row.id) })),
