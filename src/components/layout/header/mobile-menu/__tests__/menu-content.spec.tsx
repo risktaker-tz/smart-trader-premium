@@ -26,6 +26,7 @@ describe('MenuContent Component', () => {
     );
 
     beforeEach(() => {
+        (usePremiumAccess as jest.Mock).mockReturnValue({ state: 'signed_out' });
         Object.defineProperty(window, 'matchMedia', {
             value: jest.fn(),
             writable: true,
@@ -41,11 +42,11 @@ describe('MenuContent Component', () => {
     });
 
     it('offers Install App only in the signed-in Premium member menu', () => {
-        (usePremiumAccess as jest.Mock).mockReturnValueOnce({ state: 'approved' });
+        (usePremiumAccess as jest.Mock).mockReturnValue({ state: 'approved' });
         const { unmount } = render(<MenuContent />, { wrapper });
         expect(screen.getByRole('button', { name: 'Install App' })).toBeInTheDocument();
         unmount();
-        (usePremiumAccess as jest.Mock).mockReturnValueOnce({ state: 'signed_out' });
+        (usePremiumAccess as jest.Mock).mockReturnValue({ state: 'signed_out' });
         render(<MenuContent />, { wrapper });
         expect(screen.queryByRole('button', { name: 'Install App' })).not.toBeInTheDocument();
     });
