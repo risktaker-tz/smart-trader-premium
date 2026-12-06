@@ -62,7 +62,7 @@ test('feed filters against closing time and excludes administrative columns', as
 
 test('publishes only supported market durations in either direction under the verified admin identity', async () => {
     const query = makeQuery({ username: 'verified-owner' });
-    const client = { from: jest.fn(table => table === 'app_settings' ? makeQuery({ value: '900' }) : query),
+    const client = { from: jest.fn(table => { if (table === 'app_settings') throw new Error('Signal Lab has its own minimum'); return query; }),
         rpc: jest.fn(async () => ({ data: { id: 'signal', created_by: 'private' } })) };
     auth.serviceClient.mockReturnValue(client);
     auth.isAdminSession.mockResolvedValue(true);
@@ -84,16 +84,20 @@ test('publishes only supported market durations in either direction under the ve
     }));
     const unsupported = { ...args, duration_value: 30, ...suggestSignalLabSchedule({ duration: 30, unit: 'm', nowMs: Date.now() }) };
     expect((await run('POST', { action: 'publish', args: unsupported })).status).toBe(400);
-    const tooShort = { ...args, duration_value: 5, ...suggestSignalLabSchedule({ duration: 5, unit: 'm', nowMs: Date.now() }) };
-    const belowMinimum = await run('POST', { action: 'publish', args: tooShort });
+    const fiveMinutes = { ...args, duration_value: 5, ...suggestSignalLabSchedule({ duration: 5, unit: 'm', nowMs: Date.now() }) };
+    expect((await run('POST', { action: 'publish', args: fiveMinutes })).status).toBe(201);
+    expect(client.rpc).toHaveBeenLastCalledWith('fn_publish_premium_signal_lab', expect.objectContaining({
+        p_payload: expect.objectContaining({ duration_seconds: 300, duration_value: 5 }),
+    }));
+    const belowMinimum = await run('POST', { action: 'publish', args: { ...args, duration_value: 4 } });
     expect(belowMinimum.status).toBe(400);
-    expect(belowMinimum.body.error).toMatch(/autonomous minimum/);
-    expect(client.rpc).toHaveBeenCalledTimes(1);
+    expect(belowMinimum.body.error).toMatch(/at least 5 minutes/);
+    expect(client.rpc).toHaveBeenCalledTimes(2);
     getSignalLabContracts.mockRejectedValueOnce(Object.assign(new Error('provider cooldown'), { statusCode: 429, retryAfterSeconds: 45 }));
     const limited = await run('POST', { action: 'publish', args });
     expect(limited.body).toMatchObject({ error: /draft is still open/, retry_after_seconds: 45 });
     expect(limited.status).toBe(429);
-    expect(client.rpc).toHaveBeenCalledTimes(1);
+    expect(client.rpc).toHaveBeenCalledTimes(2);
 });
 
 test('temporary catalog unavailability still opens an editable admin draft', async () => {

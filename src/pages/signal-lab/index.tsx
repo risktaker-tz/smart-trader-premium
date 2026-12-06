@@ -7,6 +7,12 @@ import './signal-lab.scss';
 type Direction = 'CALL' | 'PUT';
 type Settings = Record<string, string | number | boolean | null>;
 type Mode = 'synchronized' | 'force_sync';
+const durationUnits = { s: 'Seconds', m: 'Minutes', h: 'Hours', d: 'Days' } as const;
+type DurationUnit = keyof typeof durationUnits;
+const secondsPerUnit: Record<DurationUnit, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+const MIN_DURATION_SECONDS = 300;
+const MAX_DURATION_SECONDS = 31536000;
+const isDurationUnit = (value: string): value is DurationUnit => Object.prototype.hasOwnProperty.call(durationUnits, value);
 type Signal = {
     id: string; revision: number; market_symbol: string; contract_family: string; direction: Direction;
     duration_value: number; duration_unit: string; entry_at: string; closes_at: string; suggested_settings: Settings;
@@ -196,18 +202,23 @@ function WorkspaceGallery({ active, onWorkspace }: { active: boolean; onWorkspac
     );
 }
 
-export default function SignalLab({ active = true, onOpenWorkspace }: { active?: boolean; onOpenWorkspace?: (workspace: SignalLabWorkspace) => void } = {}) {
+export default function SignalLab({ active = true, onOpenWorkspace, headerAccountLoginId }: {
+    active?: boolean;
+    onOpenWorkspace?: (workspace: SignalLabWorkspace) => void;
+    headerAccountLoginId?: string;
+} = {}) {
     const [signals, setSignals] = useState<Signal[]>();
     const [more, setMore] = useState(false);
     const [page, setPage] = useState(0);
     const [runs, setRuns] = useState<Runs>({ groups: [], layers: [], has_more: false });
     const [runsPage, setRunsPage] = useState(0);
-    const [connections, setConnections] = useState<Connection[]>([]);
+    const [connections, setConnections] = useState<Connection[]>();
     const [selected, setSelected] = useState<Signal>();
     const [direction, setDirection] = useState<Direction>('CALL');
     const [mode, setMode] = useState<Mode>('synchronized');
     const [settings, setSettings] = useState<Settings>({});
-    const [account, setAccount] = useState('');
+    const [durationValue, setDurationValue] = useState('');
+    const [durationUnit, setDurationUnit] = useState<DurationUnit | ''>('');
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
@@ -215,12 +226,37 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
     const heading = useRef<HTMLHeadingElement>(null);
     const setupHeading = useRef<HTMLHeadingElement>(null);
     const directionName = useId();
-    const forceSyncDescription = useId();
+    const durationError = useId();
     const sending = useRef(false);
     const requestIds = useRef<Record<string, Pending>>({});
     const [pendingId, setPendingId] = useState<string>();
-    const pending = selected?.id === pendingId;
+    const pendingKey = selected ? 'premium-signal-lab-start:' + selected.id : '';
+    const pendingStart = selected && selected.id === pendingId
+        ? requestIds.current[pendingKey] ?? readPending(pendingKey) : undefined;
     const group = runs.groups.find(item => item.signal_id === selected?.id);
+    // The global account switcher is the only account selector. Never infer
+    // an account from a signal, an existing run, or the first saved link.
+    const matching = headerAccountLoginId ? connections?.filter(conn => conn.loginid === headerAccountLoginId) : undefined;
+    const connection = matching?.length === 1 ? matching[0] : undefined;
+    const groupMismatch = Boolean(connection && group && connection.id !== group.connection_id);
+    const matchesPendingAccount = (attempt: Pending, activeConnection: Connection) =>
+        attempt.payload.connection_id === activeConnection.id &&
+        (attempt.payload.account_loginid == null || attempt.payload.account_loginid === activeConnection.loginid);
+    const retryMatchesHeader = Boolean(connection && pendingStart && matchesPendingAccount(pendingStart, connection));
+    const durationNumber = Number(durationValue);
+    const durationSeconds = durationUnit ? durationNumber * secondsPerUnit[durationUnit] : NaN;
+    const durationProblem = !durationUnit || !Number.isSafeInteger(durationNumber) || durationNumber <= 0
+        ? 'Enter a whole purchase duration and choose its unit.'
+        : durationSeconds < MIN_DURATION_SECONDS ? 'Purchase duration must be at least 5 minutes.'
+        : durationSeconds > MAX_DURATION_SECONDS ? 'Purchase duration cannot exceed 365 days.' : '';
+    const accountProblem = !headerAccountLoginId ? 'Select a Deriv account in the header.'
+        : errors.connections ? 'Unable to verify the selected account. Refresh to try again.'
+        : !connections ? 'Checking the selected Deriv account…'
+        : matching && matching.length > 1 ? 'More than one linked connection matches this account. Resolve the duplicate links before starting.'
+        : !connection ? 'The selected Deriv account is not linked to Premium. Link that account or switch accounts in the header.'
+        : groupMismatch ? 'This signal has a run on another account. Select that account in the header to add a layer.'
+        : '';
+
 
     const message = useCallback((key: string, value: string) => setErrors(current => ({ ...current, [key]: value })), []);
 
@@ -244,7 +280,10 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
 
     const loadConnections = useCallback(async () => {
         const result = await premiumRequest<{ connections: Connection[] }>('/connections');
-        if (!result.ok || !result.data) return message('connections', result.error ?? 'Could not load linked accounts.');
+        if (!result.ok || !result.data) {
+            setConnections(undefined);
+            return message('connections', result.error ?? 'Could not load linked accounts.');
+        }
         setConnections(result.data.connections.filter(conn => conn.status === 'active'));
         message('connections', '');
     }, [message]);
@@ -257,7 +296,8 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
         return () => { void supabase.removeChannel(channel); };
     }, [loadFeed, page]);
 
-    useEffect(() => { void loadFeed(); void loadRuns(); void loadConnections(); }, [loadFeed, loadRuns, loadConnections]);
+    useEffect(() => { void loadFeed(); void loadRuns(); }, [loadFeed, loadRuns]);
+    useEffect(() => { if (headerAccountLoginId) void loadConnections(); }, [headerAccountLoginId, loadConnections]);
     useEffect(() => {
         if (!signals?.length) return;
         const next = Math.min(...signals.map(signal => Date.parse(signal.closes_at)).filter(ms => ms > Date.now()));
@@ -295,6 +335,8 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
         setPendingId((requestIds.current[key] ?? readPending(key)) ? signal.id : undefined);
         setDirection(signal.direction);
         setMode('synchronized');
+        setDurationValue(String(signal.duration_value));
+        setDurationUnit(isDurationUnit(signal.duration_unit) ? signal.duration_unit : '');
         setSettings({ ...signal.suggested_settings });
         setNotice('');
         message('action', '');
@@ -328,23 +370,28 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
     };
 
     const start = async () => {
-        if (!selected || sending.current || (!pending && ((!account && !group) || Date.now() >= Date.parse(selected.closes_at)))) return;
+        if (!selected || sending.current || !connection) return;
+        const key = 'premium-signal-lab-start:' + selected.id;
+        // When the first request was unconfirmed, retry exactly that envelope.
+        // Changing the header account or parameters cannot retarget a retry.
+        const old = requestIds.current[key] ?? readPending(key);
+        if (old) {
+            if (!matchesPendingAccount(old, connection)) return;
+        } else if (groupMismatch || group?.stop_reason || durationProblem ||
+            !durationUnit || Date.now() >= Date.parse(selected.closes_at)) return;
+
         sending.current = true;
         setBusy(true);
         message('action', '');
         setNotice('');
         try {
             const payload = {
-                action: 'start', signal_id: selected.id, revision: selected.revision, connection_id: group?.connection_id ?? account,
-                direction, mode, add_layer: Boolean(group), settings: {
+                action: 'start', signal_id: selected.id, revision: selected.revision, connection_id: connection.id, account_loginid: connection.loginid,
+                direction, mode, add_layer: Boolean(group), duration_value: durationNumber, duration_unit: durationUnit, settings: {
                     ...settings,
                     ...(group ? { tradeLimit: group.trade_limit, takeProfit: group.take_profit ?? 0, stopLoss: group.stop_loss ?? 0 } : {}),
                 },
             };
-            const key = 'premium-signal-lab-start:' + selected.id;
-            // If transport failed, retry the exact previous envelope even
-            // after a refresh discovers its group. Never convert a retry into Add Layer.
-            const old = requestIds.current[key] ?? readPending(key);
             const stored = old ?? { id: newId(), payload };
             requestIds.current[key] = stored;
             setPendingId(selected.id);
@@ -364,20 +411,20 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                 return;
             }
             clearPending();
-            setNotice(group ? 'Layer started. It will wait for its eligible entry.' : 'Run started. It will wait for its eligible entry.');
+            setNotice(stored.payload.add_layer ? 'Layer started. It will wait for its eligible entry.' : 'Run started. It will wait for its eligible entry.');
             await loadRuns(0, selected.id);
         } finally { sending.current = false; setBusy(false); }
     };
 
     const retrySaved = async (layer: Layer) => {
-        if (sending.current) return;
+        if (sending.current || !connection || layer.session.loginid !== connection.loginid) return;
         sending.current = true;
         setBusy(true);
         message('action', '');
         setNotice('');
         try {
             const result = await premiumRequest('/signal-lab-runs', {
-                method: 'POST', body: { action: 'arm_saved', id: layer.session_id },
+                method: 'POST', body: { action: 'arm_saved', id: layer.session_id, connection_id: connection.id, account_loginid: connection.loginid },
             });
             if (!result.ok) {
                 message('action', result.error ?? 'The saved entry was not confirmed.');
@@ -475,7 +522,24 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                         <fieldset className='premium-card signal-lab__setup-card' disabled={busy || closed}>
                             <legend>Market &amp; Contract</legend>
                             <p><strong>{selected.market_symbol}</strong> · {label(selected.contract_family)}</p>
-                            <p>Purchase duration: <strong>{timeframe(selected.duration_value, selected.duration_unit)}</strong> · Suggested direction: {side(selected.direction)}</p>
+                            <p>Suggested duration: <strong>{timeframe(selected.duration_value, selected.duration_unit)}</strong> · Suggested direction: {side(selected.direction)}</p>
+                            <div className='premium-grid-2 signal-lab__duration'>
+                                <label className='premium-field'>Purchase duration
+                                    <input type='number' value={durationValue} step={1}
+                                        min={durationUnit ? Math.ceil(MIN_DURATION_SECONDS / secondsPerUnit[durationUnit]) : 1}
+                                        max={durationUnit ? Math.floor(MAX_DURATION_SECONDS / secondsPerUnit[durationUnit]) : undefined}
+                                        onChange={event => setDurationValue(event.target.value)}
+                                        aria-invalid={Boolean(durationProblem)} aria-describedby={durationProblem ? durationError : undefined} />
+                                </label>
+                                <label className='premium-field'>Purchase duration unit
+                                    <select value={durationUnit}
+                                        onChange={event => setDurationUnit(isDurationUnit(event.target.value) ? event.target.value : '')}>
+                                        {!durationUnit && <option value=''>Choose unit</option>}
+                                        {Object.entries(durationUnits).map(([value, name]) => <option key={value} value={value}>{name}</option>)}
+                                    </select>
+                                </label>
+                            </div>
+                            {durationProblem && <p className='signal-lab__constraint' id={durationError} role='status'>{durationProblem}</p>}
                             <p>First entry: {time(selected.entry_at)} · Enrollment closes: {time(selected.closes_at)}</p>
                             <fieldset className='signal-lab__direction'>
                                 <legend>Your direction</legend>
@@ -491,14 +555,20 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                         </fieldset>
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__force' disabled={busy || closed}>
                             <legend>Force Sync</legend>
-                            <label className='signal-lab__force-toggle'>
-                                <input type='checkbox' role='switch' checked={mode === 'force_sync'} aria-describedby={forceSyncDescription}
-                                    onChange={event => setMode(event.target.checked ? 'force_sync' : 'synchronized')} />
-                                Match expiry to the timeframe boundary
-                            </label>
-                            <p id={forceSyncDescription}>
-                                Force Sync follows the signal’s entry rules. The selected timeframe stays at {timeframe(selected.duration_value, selected.duration_unit)} for the next trade.
-                            </p>
+                            <div className='signal-lab__force-controls'>
+                                <label className='signal-lab__force-toggle'>
+                                    <input type='checkbox' role='switch' aria-label='Force Sync' checked={mode === 'force_sync'}
+                                        onChange={event => setMode(event.target.checked ? 'force_sync' : 'synchronized')} />
+                                    <span aria-hidden='true' className='signal-lab__switch-track' />
+                                    <span aria-hidden='true' className='signal-lab__switch-state'>{mode === 'force_sync' ? 'On' : 'Off'}</span>
+                                </label>
+                                <details key={selected.id} className='signal-lab__force-help'>
+                                    <summary aria-label='About Force Sync'><span aria-hidden='true'>?</span></summary>
+                                    <p><strong>Off:</strong> Wait for the next scheduled entry allowed by the signal. <strong>On:</strong> Apply Force Sync during an eligible window.
+                                        It does not open a trade by itself or shorten a duration you edit.
+                                        {durationProblem ? '' : ' Selected duration: ' + timeframe(durationNumber, durationUnit) + '.'}</p>
+                                </details>
+                            </div>
                         </fieldset>
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__settings' disabled={busy || closed}>
                             <legend>Trade Settings</legend>
@@ -536,22 +606,18 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                         </fieldset>
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__start' disabled={busy || closed}>
                             <legend>Start / Stop</legend>
-                            <p>{mode === 'synchronized' ? 'Start waits for the applicable synchronized entry.' : 'Force Sync will not enter before the signal opens.'}</p>
-                            <label className='premium-field'>Linked Deriv account
-                                <select disabled={Boolean(group)} value={group?.connection_id ?? account} onChange={e => setAccount(e.target.value)}>
-                                    <option value=''>Select account</option>
-                                    {connections.map(connection => <option key={connection.id} value={connection.id}>
-                                        {connection.is_virtual ? 'Demo' : 'Real'} · {connection.loginid} · {connection.currency}
-                                    </option>)}
-                                </select>
-                            </label>
+                            {connection && <p>Header account: <strong>{connection.is_virtual ? 'Demo' : 'Real'} · {connection.loginid}</strong></p>}
+                            {accountProblem && <p className='signal-lab__constraint' role='status'>{accountProblem}</p>}
                             {group?.stop_reason && <p>{messageByReason[group.stop_reason] ?? 'Shared limits reached.'}</p>}
                             <button type='button' className='premium-btn premium-btn--primary signal-lab__start-action' onClick={() => void start()}
-                                disabled={Boolean(pending) || Boolean(group?.stop_reason) || (!group && !account)}>{group ? 'Add layer' : 'Start signal'}</button>
+                                disabled={Boolean(pendingStart) || Boolean(group?.stop_reason) || Boolean(accountProblem) || Boolean(durationProblem)}>{group ? 'Add layer' : 'Start signal'}</button>
                         </fieldset>
                     </div>
-                    {pending && <button type='button' className='premium-btn premium-btn--ghost'
-                        onClick={() => void start()} disabled={busy}>Retry unconfirmed start</button>}
+                    {pendingStart && <>
+                        {!retryMatchesHeader && <p className='signal-lab__constraint' role='status'>Select the original Deriv account in the header to retry this unconfirmed start.</p>}
+                        <button type='button' className='premium-btn premium-btn--ghost'
+                            onClick={() => void start()} disabled={busy || !retryMatchesHeader}>Retry unconfirmed start</button>
+                    </>}
                     {closed && <p>Enrollment has closed. Runs you already started remain in Live Trades.</p>}
                 </section>
             )}
@@ -570,8 +636,14 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                         </div>
                         {!isTerminal(layer.session.status) && <div className='signal-lab__layer-actions'>
                             {!layer.open_contract && layer.arm_confirmed === false &&
-                                <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
-                                    onClick={() => void retrySaved(layer)}>Retry saved entry</button>}
+                                <>
+                                    <button type='button' className='premium-btn premium-btn--ghost'
+                                        disabled={busy || !connection || layer.session.loginid !== connection.loginid}
+                                        onClick={() => void retrySaved(layer)}>Retry saved entry</button>
+                                    {(!connection || layer.session.loginid !== connection.loginid) && <p className='signal-lab__constraint'>
+                                        Select {layer.session.loginid || 'this layer’s original account'} in the header to retry.
+                                    </p>}
+                                </>}
                             <button type='button' className='premium-btn premium-btn--ghost signal-lab__stop-action'
                                 disabled={busy} onClick={() => void stop(layer.session_id)}>Stop layer</button>
                         </div>}

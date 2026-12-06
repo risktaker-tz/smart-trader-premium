@@ -4,7 +4,6 @@ const { createHash } = require('node:crypto');
 const {
     consumeRateLimit, getBearerToken, getUserFromRequest, isAdminSession, prepareCors, readJsonBody, sendJson, serviceClient,
 } = require('./_prem');
-const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
 const { getSignalLabMarkets, getSignalLabContracts } = require('./_signal_lab_market_catalog');
 const { DRAFT_DEFAULTS, normalizeSignalLabSettings } = require('./_signal_lab_settings');
 const { suggestSignalLabSchedule, validateSignalLabSchedule } = require('./_signal_lab_schedule');
@@ -41,7 +40,7 @@ const supportedFamilies = (markets, marketSymbol, contractCatalog) => {
     return codes.every(ranges => ranges.length) ? [{ family, codes }] : [];
 };
 
-const buildDraft = async (input, current, client) => {
+const buildDraft = async (input, current) => {
     if (!input || !MARKET.test(input.market_symbol ?? '') || !['rise_fall', 'rise_fall_boom_crash'].includes(input.contract_family) ||
         !['CALL', 'PUT'].includes(input.direction)) throw bad('Select a valid market, contract and direction.');
 
@@ -55,10 +54,6 @@ const buildDraft = async (input, current, client) => {
         duration: input.duration_value, unit: input.duration_unit,
         entry_at: input.entry_at, closes_at: input.closes_at, nowMs: 0,
     });
-    const minimum = await client.from('app_settings').select('value').eq('key', 'premium_min_autonomous_seconds').maybeSingle();
-    if (minimum.error) throw minimum.error;
-    const minimumSeconds = resolveMinAutonomousSeconds(minimum.data?.value);
-    if (timing.duration_seconds < minimumSeconds) throw bad('Purchase duration is below the Premium autonomous minimum (' + minimumSeconds + ' seconds).');
     const suggested = normalizeSignalLabSettings(input.suggested_settings);
     const { markets, retry_after_seconds } = await getSignalLabMarkets({ selection: input.market_symbol });
     if (!markets.length) throw Object.assign(new Error('Market verification is pending.'), { statusCode: 429, retryAfterSeconds: retry_after_seconds });
@@ -153,7 +148,7 @@ module.exports = async (req, res) => {
             }
             prior = result.data;
         } else if (!UUID.test(args.request_id ?? '')) throw bad('Invalid publish request ID.');
-        const draft = await buildDraft(args, prior, client);
+        const draft = await buildDraft(args, prior);
         const { data, error } = await client.rpc(editing ? 'fn_edit_premium_signal_lab' : 'fn_publish_premium_signal_lab', {
             p_admin_id: adminId,
             p_payload: draft,

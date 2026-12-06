@@ -34,18 +34,17 @@ test('never starts a trade while opening a card; lets user flip the direction an
         return { ok: true, data: { groups: [], layers: [], has_more: false } };
     });
 
-    render(<SignalLab />);
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
     fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
     expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
     fireEvent.click(screen.getByRole('radio', { name: 'Fall' }));
-    fireEvent.change(screen.getByLabelText('Linked Deriv account'), { target: { value: 'demo-account' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start signal' }));
     await screen.findByText('Not confirmed yet');
     fireEvent.click(screen.getByRole('button', { name: 'Retry unconfirmed start' }));
     await screen.findByText('Run started. It will wait for its eligible entry.');
     await waitFor(() => expect(starts).toBe(2));
     const writes = request.mock.calls.filter(([, opts]) => opts?.method === 'POST');
-    expect(writes[0][1].body).toMatchObject({ direction: 'PUT', mode: 'synchronized', add_layer: false });
+    expect(writes[0][1].body).toMatchObject({ direction: 'PUT', mode: 'synchronized', add_layer: false, duration_value: 15, duration_unit: 'm', connection_id: connection.id, account_loginid: connection.loginid });
     expect(writes[1][1].body).toEqual(writes[0][1].body);
 });
 
@@ -57,18 +56,23 @@ test('offers recovery from Live Trades after reloading an expired signal without
         if (options?.method === 'POST') { armed = true; return { ok: true, data: { id: 'saved-layer' } }; }
         return { ok: true, data: { groups: [], has_more: false, layers: [{
             session_id: 'saved-layer', group_id: 'group', arm_confirmed: armed,
-            session: { symbol: 'R_50', contract_type: 'CALL', status: 'ready', is_virtual: true, trade_count: 0,
+            session: { loginid: connection.loginid, symbol: 'R_50', contract_type: 'CALL', status: 'ready', is_virtual: true, trade_count: 0,
                 scheduled_entry: '2099-01-01T02:00:00Z' }, open_contract: null,
         }] } };
     });
-    render(<SignalLab />);
+    const view = render(<SignalLab headerAccountLoginId='CR909' />);
     await screen.findByText('No active signals right now');
     expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry saved entry' }));
+    const retry = await screen.findByRole('button', { name: 'Retry saved entry' }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Stop layer' }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { view.rerender(<SignalLab headerAccountLoginId={connection.loginid} />); });
+    expect(retry.disabled).toBe(false);
+    fireEvent.click(retry);
     await screen.findByText('Confirmed the saved layer. Its original entry rules still apply.');
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saved entry' })).toBeNull());
     expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
-        { action: 'arm_saved', id: 'saved-layer' },
+        { action: 'arm_saved', id: 'saved-layer', connection_id: connection.id, account_loginid: connection.loginid },
     ]);
 });
 
@@ -191,31 +195,34 @@ test('Force Sync is independent, keeps the selected signal duration, and never s
             path === '/connections' ? { connections: [connection] } :
                 opts?.method === 'POST' ? { id: 'started-layer' } : { groups: [], layers: [], has_more: false },
     }));
-    render(<SignalLab />);
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
     fireEvent.click(await screen.findByRole('button', { name: /R_100 · Rise/ }));
     const forceCard = screen.getByRole('group', { name: 'Force Sync' });
-    const toggle = screen.getByRole('switch', { name: /Match expiry/ }) as HTMLInputElement;
+    const toggle = screen.getByRole('switch', { name: 'Force Sync' }) as HTMLInputElement;
     expect(forceCard.contains(toggle)).toBe(true);
-    expect(forceCard.textContent).toContain('timeframe stays at 1 hour');
+    const details = forceCard.querySelector('details')!;
+    expect(details.open).toBe(false);
+    fireEvent.click(screen.getByLabelText('About Force Sync'));
+    expect(details.open).toBe(true);
+    expect(forceCard.textContent).toContain('Selected duration: 1 hour.');
     expect(toggle.checked).toBe(false);
     expect((screen.getByRole('radio', { name: 'Rise' }) as HTMLInputElement).checked).toBe(true);
     fireEvent.click(toggle);
     fireEvent.click(screen.getByRole('radio', { name: 'Fall' }));
     expect(toggle.checked).toBe(true);
-    expect(forceCard.textContent).toContain('timeframe stays at 1 hour');
+    expect(forceCard.textContent).toContain('Selected duration: 1 hour.');
     expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
-    fireEvent.change(screen.getByLabelText('Linked Deriv account'), { target: { value: 'demo-account' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start signal' }));
     await screen.findByText('Run started. It will wait for its eligible entry.');
     const writes = request.mock.calls.filter(([, opts]) => opts?.method === 'POST');
     expect(writes).toHaveLength(1);
-    expect(writes[0][1].body).toMatchObject({ signal_id: 'hourly-signal', revision: 5, mode: 'force_sync', direction: 'PUT' });
+    expect(writes[0][1].body).toMatchObject({ signal_id: 'hourly-signal', revision: 5, mode: 'force_sync', direction: 'PUT', duration_value: 1, duration_unit: 'h', account_loginid: connection.loginid });
     expect(writes[0][1].body.settings).not.toHaveProperty('duration');
     expect(writes[0][1].body.settings).not.toHaveProperty('unit');
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /R_50 · Rise/ })); });
-    expect((screen.getByRole('switch', { name: /Match expiry/ }) as HTMLInputElement).checked).toBe(false);
-    expect(screen.getByRole('group', { name: 'Force Sync' }).textContent).toContain('timeframe stays at 15 minutes');
+    expect((screen.getByRole('switch', { name: 'Force Sync' }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole('group', { name: 'Force Sync' }).textContent).toContain('Selected duration: 15 minutes.');
 });
 
 test('Stop targets only the chosen live layer and does not stop its neighbour', async () => {
@@ -274,4 +281,81 @@ test('opening and reopening a posted signal aligns its setup inside the Signal L
         rectSpy.mockRestore();
         focusSpy.mockRestore();
     }
+});
+
+
+test('uses only the exact header account and sends a valid, edited full purchase duration', async () => {
+    const real = { ...connection, id: 'real-connection', loginid: 'CR909', is_virtual: false };
+    request.mockImplementation(async (path, opts) => ({
+        ok: true,
+        data: path === '/signal-lab' ? { signals: [signal], has_more: false } :
+            path === '/connections' ? { connections: [connection, real] } :
+                opts?.method === 'POST' ? { id: 'started-layer' } : { groups: [], layers: [], has_more: false },
+    }));
+
+    const view = render(<SignalLab />);
+    const posted = await screen.findByRole('button', { name: /R_50 · Rise/ });
+    await act(async () => { fireEvent.click(posted); });
+    const start = screen.getByRole('button', { name: 'Start signal' }) as HTMLButtonElement;
+    const duration = screen.getByLabelText('Purchase duration') as HTMLInputElement;
+    const unit = screen.getByLabelText('Purchase duration unit') as HTMLSelectElement;
+    expect(duration.value).toBe('15');
+    expect(unit.value).toBe('m');
+    expect(screen.queryByLabelText('Linked Deriv account')).toBeNull();
+    expect(start.disabled).toBe(true);
+    await act(async () => { view.rerender(<SignalLab headerAccountLoginId='CR90' />); });
+    expect(screen.getByText(/not linked to Premium/)).toBeTruthy();
+    expect(start.disabled).toBe(true);
+    await act(async () => { view.rerender(<SignalLab headerAccountLoginId={real.loginid} />); });
+    expect(start.disabled).toBe(false);
+    expect(screen.getByText('Real · CR909')).toBeTruthy();
+    fireEvent.change(duration, { target: { value: '4' } });
+    expect(start.disabled).toBe(true);
+    expect(screen.getByText('Purchase duration must be at least 5 minutes.')).toBeTruthy();
+    fireEvent.change(unit, { target: { value: 's' } });
+    fireEvent.change(duration, { target: { value: '299' } });
+    expect(start.disabled).toBe(true);
+    fireEvent.change(duration, { target: { value: '300.5' } });
+    expect(start.disabled).toBe(true);
+    expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+    fireEvent.change(duration, { target: { value: '300' } });
+    expect(start.disabled).toBe(false);
+    fireEvent.click(start);
+    await screen.findByText('Run started. It will wait for its eligible entry.');
+    expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
+        expect.objectContaining({ connection_id: real.id, account_loginid: real.loginid, duration_value: 300, duration_unit: 's', mode: 'synchronized' }),
+    ]);
+});
+
+test('a refreshed account cannot retarget an unconfirmed Start or its existing run', async () => {
+    const real = { ...connection, id: 'real-connection', loginid: 'CR909', is_virtual: false };
+    let writes = 0;
+    request.mockImplementation(async (path, opts) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection, real] } };
+        if (opts?.method === 'POST') {
+            writes += 1;
+            return writes === 1 ? { ok: false, status: 503, error: 'Unconfirmed' } : { ok: true, data: { id: 'started-layer' } };
+        }
+        return { ok: true, data: {
+            groups: [{ id: 'group', signal_id: signal.id, connection_id: connection.id }],
+            layers: [], has_more: false,
+        } };
+    });
+    const view = render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    const posted = await screen.findByRole('button', { name: /R_50 · Rise/ });
+    await act(async () => { fireEvent.click(posted); });
+    fireEvent.click(screen.getByRole('button', { name: 'Add layer' }));
+    await screen.findByText('Unconfirmed');
+    await act(async () => { view.rerender(<SignalLab headerAccountLoginId={real.loginid} />); });
+    expect((screen.getByRole('button', { name: 'Retry unconfirmed start' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Add layer' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(/has a run on another account/)).toBeTruthy();
+    expect(writes).toBe(1);
+    await act(async () => { view.rerender(<SignalLab headerAccountLoginId={connection.loginid} />); });
+    fireEvent.click(screen.getByRole('button', { name: 'Retry unconfirmed start' }));
+    await screen.findByText('Layer started. It will wait for its eligible entry.');
+    const bodies = request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]).toEqual(bodies[1]);
 });

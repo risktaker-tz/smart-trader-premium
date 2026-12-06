@@ -1,4 +1,6 @@
 import { consumeRateLimit, getUserFromRequest, serviceClient } from '../../api/_premium_handlers/_prem.js';
+import { getSignalLabContracts } from '../../api/_premium_handlers/_signal_lab_market_catalog.js';
+import { durationSeconds, SIGNAL_LAB_MIN_SECONDS } from '../../api/_premium_handlers/_signal_lab_schedule.js';
 import { normalizeSignalLabSettings } from '../../api/_premium_handlers/_signal_lab_settings.js';
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -7,6 +9,7 @@ const ok = (body: unknown, status = 200) => Response.json(body, {
 });
 const fail = (error: string, status: number) => ok({ error }, status);
 const STRATEGY = 'signal_lab_rise_fall';
+const LOGIN_ID = /^[A-Za-z0-9]{6,20}$/;
 const ACTIVE_LAYER = ['ready', 'running', 'waiting_contract'];
 
 async function confirmArm(namespace: DurableObjectNamespace, id: string, userId: string) {
@@ -77,7 +80,7 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         if (!groups.length) return ok({ groups: [], layers: [], has_more: false });
         const groupIds = groups.slice(0, 20).map(row => row.id);
         const layersResult = await client.from('premium_signal_lab_layers')
-            .select('session_id,group_id,signal_revision,request_id,armed_at,bot_sessions!inner(id,loginid,is_virtual,symbol,contract_type,status,scheduled_entry,trade_count,cumulative_pl,stop_reason,last_error,currency)')
+            .select('session_id,group_id,signal_revision,request_id,armed_at,bot_sessions!inner(id,loginid,is_virtual,symbol,contract_type,status,scheduled_entry,trade_count,cumulative_pl,stop_reason,last_error,currency,duration_seconds)')
             .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY)
             .in('group_id', groupIds).order('created_at', { ascending: false }).limit(500);
         if (layersResult.error) return fail('Could not load your Signal Lab layers.', 503);
@@ -114,14 +117,27 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         if (data !== true) return fail('Active Premium trading permission is required.', 403);
     }
     if (input.action === 'arm_saved') {
-        if (!uuid('id')) return fail('Invalid layer.', 400);
+        if (!uuid('id') || (input.connection_id !== undefined && !uuid('connection_id')) ||
+            (input.account_loginid !== undefined && (typeof input.account_loginid !== 'string' || !LOGIN_ID.test(input.account_loginid)))) {
+            return fail('Invalid layer or selected account.', 400);
+        }
         if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return fail('Active Premium membership required.', 403);
         const { data: layer, error } = await client.from('premium_signal_lab_layers')
-            .select('session_id,armed_at,bot_sessions!inner(status)').eq('session_id', input.id)
+            .select('session_id,armed_at,bot_sessions!inner(status,loginid,deriv_connection_id)').eq('session_id', input.id)
             .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).maybeSingle();
         if (error) return fail('Could not verify the layer.', 503);
         if (!layer) return fail('Layer not found.', 404);
-        const session = layer.bot_sessions as unknown as { status: string };
+        const session = layer.bot_sessions as unknown as { status: string; loginid: string; deriv_connection_id: string };
+        if ((input.account_loginid !== undefined && input.account_loginid !== session.loginid) ||
+            (input.connection_id !== undefined && input.connection_id !== session.deriv_connection_id)) {
+            return fail('Select the same linked Deriv account used for this layer.', 409);
+        }
+        if (input.account_loginid !== undefined || input.connection_id !== undefined) {
+            const linked = await client.from('deriv_connections').select('id').eq('id', session.deriv_connection_id)
+                .eq('user_id', user.id).eq('loginid', session.loginid).eq('status', 'active').is('revoked_at', null).maybeSingle();
+            if (linked.error) return fail('Could not verify the selected Deriv account.', 503);
+            if (!linked.data) return fail('Link the selected Deriv account in Premium before resuming this layer.', 409);
+        }
         if (!ACTIVE_LAYER.includes(session.status)) return fail('This layer is no longer active.', 409);
         if (layer.armed_at) return ok({ id: layer.session_id, armed: true });
         return await confirmArm(namespace, layer.session_id, user.id)
@@ -134,14 +150,62 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         return fail('Invalid Start request.', 400);
     }
     if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return fail('Active Premium membership required.', 403);
+    const hasDuration = input.duration_value !== undefined || input.duration_unit !== undefined;
+    if (input.account_loginid !== undefined &&
+        (typeof input.account_loginid !== 'string' || !LOGIN_ID.test(input.account_loginid))) {
+        return fail('Select a valid linked Deriv account.', 400);
+    }
+    if (hasDuration) {
+        try {
+            const seconds = durationSeconds(input.duration_value, input.duration_unit);
+            if (seconds < SIGNAL_LAB_MIN_SECONDS) return fail('Signal Lab purchases require at least 5 minutes.', 400);
+        } catch { return fail('Select a valid Signal Lab purchase duration.', 400); }
+    }
     let settings;
     try { settings = normalizeSignalLabSettings(input.settings); } catch {
         return fail('Check your trade settings before starting.', 400);
+    }
+    const account = client.from('deriv_connections').select('id').eq('id', input.connection_id)
+        .eq('user_id', user.id).eq('status', 'active').is('revoked_at', null);
+    if (typeof input.account_loginid === 'string') account.eq('loginid', input.account_loginid);
+    const link = await account.maybeSingle();
+    if (link.error) return fail('Could not verify the selected Deriv account.', 503);
+    if (!link.data) return fail('Link the selected Deriv account in Premium before starting.', 409);
+
+    // A saved Start can retry arming even if the catalog is temporarily unavailable
+    // or the published card revision has since changed; SQL still matches the entire input.
+    const existing = await client.from('premium_signal_lab_layers').select('session_id')
+        .eq('user_id', user.id).eq('request_id', input.request_id).maybeSingle();
+    if (existing.error) return fail('Could not verify Start. Retry the same request.', 503);
+    if (!existing.data) {
+        const signal = await client.from('premium_signal_lab_signals')
+            .select('market_symbol,duration_value,duration_unit,closes_at').eq('id', input.signal_id)
+            .eq('revision', input.revision).maybeSingle();
+        if (signal.error) return fail('The signal could not be verified.', 503);
+        if (!signal.data) return fail('The admin updated the signal. Review it again before starting.', 409);
+        if (!(Date.parse(signal.data.closes_at) > Date.now())) return fail('Signal enrollment is closed.', 409);
+        const value = hasDuration ? input.duration_value as number : signal.data.duration_value;
+        const unit = hasDuration ? input.duration_unit as string : signal.data.duration_unit;
+        try {
+            if (durationSeconds(value, unit) < SIGNAL_LAB_MIN_SECONDS)
+                return fail('Signal Lab purchases require at least 5 minutes.', 400);
+            const { families } = await getSignalLabContracts(signal.data.market_symbol);
+            const ranges = families.find((family: { contract_type: string }) => family.contract_type === input.direction)?.duration_ranges ?? [];
+            if (!ranges.some((range: { duration_unit: string; min: number; max: number }) =>
+                range.duration_unit === unit && range.min <= value && value <= range.max)) {
+                return fail('Deriv does not support this duration for the selected market and direction.', 400);
+            }
+        } catch {
+            return fail('Could not verify this duration with Deriv. Retry before starting.', 503);
+        }
     }
     const { data, error } = await client.rpc('fn_enroll_premium_signal_lab', {
         p_user_id: user.id, p_signal_id: input.signal_id, p_signal_revision: input.revision, p_request_id: input.request_id,
         p_connection_id: input.connection_id, p_direction: input.direction, p_mode: input.mode,
         p_add_layer: input.add_layer, p_settings: settings,
+        p_duration_value: hasDuration ? input.duration_value : null,
+        p_duration_unit: hasDuration ? input.duration_unit : null,
+        p_account_loginid: input.account_loginid ?? null,
     });
     if (error?.code === '42501') return fail('Active Premium membership required.', 403);
     if (error?.code === '40001') return fail('The admin updated the signal. Review it again before starting.', 409);

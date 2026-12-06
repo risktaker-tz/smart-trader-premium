@@ -42,6 +42,11 @@ test('chooses a duration explicitly and publishes only the selected preview', as
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search markets' }), { target: { value: 'gbp' } });
     fireEvent.click(screen.getByRole('button', { name: /GBP\/USD/ }));
     expect(screen.getByRole('button', { name: 'GBP/USD' }).getAttribute('aria-expanded')).toBe('false');
+    expect(duration.min).toBe('5');
+    fireEvent.change(duration, { target: { value: '4' } });
+    expect(call.mock.calls.some(([action, args]) => action === 'suggest_schedule' && args.duration_value === 4)).toBe(false);
+    fireEvent.change(duration, { target: { value: '5' } });
+    await waitFor(() => expect(call).toHaveBeenCalledWith('suggest_schedule', { duration_value: 5, duration_unit: 'm' }, 'signal-lab'));
     fireEvent.change(duration, { target: { value: '30' } });
     await waitFor(() => expect(call).toHaveBeenCalledWith('suggest_schedule', { duration_value: 30, duration_unit: 'm' }, 'signal-lab'));
     const first = await screen.findByRole('button', { name: 'Publish this signal' });

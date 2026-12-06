@@ -3,6 +3,7 @@
 const { boundaryAfterMs, nextBoundaryMs } = require('../_range_core/clock');
 
 const UNIT_SECONDS = Object.freeze({ s: 1, m: 60, h: 3600, d: 86400 });
+const SIGNAL_LAB_MIN_SECONDS = 300;
 const MAX_DURATION_SECONDS = 365 * 86400;
 const SUGGESTED_WINDOWS = 3;
 const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
@@ -18,6 +19,12 @@ function durationSeconds(duration, unit) {
     return seconds;
 }
 
+function signalLabDurationSeconds(duration, unit) {
+    const seconds = durationSeconds(duration, unit);
+    if (seconds < SIGNAL_LAB_MIN_SECONDS) throw new RangeError('Signal Lab purchase duration must be at least 5 minutes.');
+    return seconds;
+}
+
 function parseUtc(value) {
     if (typeof value !== 'string' || !ISO_UTC.test(value)) throw new RangeError('A UTC timestamp is required.');
     const ms = Date.parse(value);
@@ -27,7 +34,7 @@ function parseUtc(value) {
 }
 
 function suggestSignalLabSchedule({ duration, unit, nowMs }) {
-    const seconds = durationSeconds(duration, unit);
+    const seconds = signalLabDurationSeconds(duration, unit);
     if (!Number.isSafeInteger(nowMs) || nowMs < 0) throw new RangeError('A valid current time is required.');
     const starts = boundaryAfterMs(nowMs, seconds);
     return {
@@ -37,7 +44,7 @@ function suggestSignalLabSchedule({ duration, unit, nowMs }) {
 }
 
 function validateSignalLabSchedule({ duration, unit, entry_at, closes_at, nowMs }) {
-    const seconds = durationSeconds(duration, unit);
+    const seconds = signalLabDurationSeconds(duration, unit);
     const starts = parseUtc(entry_at);
     const closes = parseUtc(closes_at);
     if (!Number.isSafeInteger(nowMs) || starts <= nowMs) throw new RangeError('First entry must be in the future.');
@@ -57,4 +64,4 @@ function resolveSignalLabEnrollment({ entry_at, closes_at, duration, unit, nowMs
     return { next_entry_at: new Date(nowMs < starts ? starts : boundaryAfterMs(nowMs, seconds)).toISOString() };
 }
 
-module.exports = { durationSeconds, suggestSignalLabSchedule, validateSignalLabSchedule, resolveSignalLabEnrollment };
+module.exports = { SIGNAL_LAB_MIN_SECONDS, signalLabDurationSeconds, durationSeconds, suggestSignalLabSchedule, validateSignalLabSchedule, resolveSignalLabEnrollment };

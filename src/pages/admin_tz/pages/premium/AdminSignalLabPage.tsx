@@ -5,6 +5,12 @@ type Market = { symbol: string; label: string; market_display_name?: string };
 type Contract = 'rise_fall' | 'rise_fall_boom_crash';
 type Direction = 'CALL' | 'PUT';
 type Unit = 's' | 'm' | 'h' | 'd';
+const durationFactors: Record<Unit, number> = { s: 1, m: 60, h: 3600, d: 86400 };
+const minimumDuration = (unit: Unit) => Math.ceil(300 / durationFactors[unit]);
+const validDuration = (value: string, unit: Unit) => /^\d+$/.test(value) &&
+    Number.isSafeInteger(Number(value)) && Number(value) >= minimumDuration(unit) &&
+    Number(value) * durationFactors[unit] <= 365 * 86400;
+
 type Settings = Record<string, string | number | boolean | null>;
 type Timing = { entry_at: string; closes_at: string };
 type Signal = Timing & {
@@ -134,7 +140,7 @@ export default function AdminSignalLabPage() {
     const suggest = async (value: string, chosenUnit: Unit, preserveOnFailure = false) => {
         const token = ++generation.current;
         if (!preserveOnFailure) setTiming({ entry_at: '', closes_at: '' });
-        if (!/^\d+$/.test(value) || Number(value) < 1) return;
+        if (!validDuration(value, chosenUnit)) return;
         const result = await call<Timing>('suggest_schedule', { duration_value: Number(value), duration_unit: chosenUnit });
         if (token !== generation.current) return;
         if (!result.ok || !result.data) setError(result.error ?? 'Could not suggest timing.');
@@ -165,7 +171,7 @@ export default function AdminSignalLabPage() {
     };
 
     const write = async (preview: Preview) => {
-        if (saving.current || preview.published || !timing.entry_at || !timing.closes_at) return;
+        if (saving.current || preview.published || !validDuration(duration, unit) || !timing.entry_at || !timing.closes_at) return;
         saving.current = true;
         setBusy(true);
         setError('');
@@ -305,7 +311,7 @@ export default function AdminSignalLabPage() {
                     <h3>Duration &amp; schedule</h3>
                     <div className='premium-grid-2'>
                         <label className='premium-field'>Purchase duration
-                            <input value={duration} type='number' min='1' placeholder='Choose duration'
+                            <input value={duration} type='number' min={minimumDuration(unit)} step='1' placeholder='Choose duration'
                                 onChange={e => { const value = e.target.value; setDuration(value); renewDrafts(); void suggest(value, unit); }} />
                         </label>
                         <label className='premium-field'>Duration unit
@@ -321,8 +327,8 @@ export default function AdminSignalLabPage() {
                             <input type='datetime-local' step='1' value={localInput(timing.closes_at)} onChange={e => changeTiming('closes_at', e.target.value)} />
                         </label>
                     </div>
-                    <p className='premium-page__hint'>The suggested entry uses the next timeframe boundary. Enrollment is suggested to close three windows later.</p>
-                    <button type='button' className='premium-btn premium-btn--ghost' disabled={!duration}
+                    <p className='premium-page__hint'>Signal Lab requires at least 5 minutes. The suggested entry uses the next timeframe boundary. Enrollment is suggested to close three windows later.</p>
+                    <button type='button' className='premium-btn premium-btn--ghost' disabled={!validDuration(duration, unit)}
                         onClick={() => { renewDrafts(); void suggest(duration, unit, true); }}>Suggest fresh timing</button>
                     <section aria-labelledby='signal-lab-trade-settings'>
                         <h3 id='signal-lab-trade-settings'>Trade settings</h3>
@@ -373,7 +379,7 @@ export default function AdminSignalLabPage() {
                             <p>{contractName(family)} · {direction === 'CALL' ? 'Rise' : 'Fall'} · {duration || 'No duration selected'} {duration && unit}</p>
                             <p>{timing.entry_at && timing.closes_at ? new Date(timing.entry_at).toLocaleString() + ' → ' + new Date(timing.closes_at).toLocaleString() : 'Set the entry and closing time.'}</p>
                             <button type='button' className='premium-btn premium-btn--primary'
-                                disabled={busy || item.published || !duration || !timing.entry_at || !timing.closes_at}
+                                disabled={busy || item.published || !validDuration(duration, unit) || !timing.entry_at || !timing.closes_at}
                                 onClick={() => void write(item)}>
                                 {editing ? 'Save changes' : item.published ? 'Published' : 'Publish this signal'}
                             </button>

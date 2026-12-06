@@ -22,7 +22,7 @@ TestDate.now = () => now;
 TestDate.parse = Date.parse;
 
 function Model() {
-    const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [], premium_signal_lab_layers: [] };
+    const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [], premium_signal_lab_layers: [], premium_signal_lab_signals: [] };
     let serial = 0;
     function from(table) {
         let filters = [];
@@ -545,19 +545,35 @@ test('an authorized member can recover exactly the saved layer after closing wit
     const layer = env.session(id, true, due);
     const saved = env.db.tables.premium_signal_lab_layers[0];
     Object.assign(saved, { bot_sessions: layer.state, user_id: 'tester', armed_at: null });
+    env.db.tables.deriv_connections[0].id = id2;
+    layer.state.deriv_connection_id = id2;
+    env.db.tables.premium_signal_lab_signals.push({
+        id: id2, revision: 1, market_symbol: 'TEST', duration_value: 30, duration_unit: 'm',
+        closes_at: new Date(closes).toISOString(),
+    });
     const rpc = env.db.rpc.bind(env.db);
     let enrollments = 0, armCalls = 0, member = 'tester';
     env.db.rpc = (name, args) => {
         if (name !== 'fn_enroll_premium_signal_lab') return rpc(name, args);
         enrollments++;
+        expect(args).toMatchObject({ p_account_loginid: 'VR123456', p_duration_value: 300, p_duration_unit: 's' });
+        saved.request_id = args.p_request_id;
         return now >= closes ? { error: { code: '55000' } } : { data: { id } };
     };
     const api = {
         exports: {}, TextDecoder, URL, Date: TestDate,
         Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400 }) },
-        require: path => path.endsWith('_prem.js') ? {
-            consumeRateLimit: () => ({ allowed: true }), getUserFromRequest: async () => ({ id: member }), serviceClient: () => env.db,
-        } : { normalizeSignalLabSettings: () => ({}) },
+        require: path => {
+            if (path.endsWith('_prem.js')) return {
+                consumeRateLimit: () => ({ allowed: true }), getUserFromRequest: async () => ({ id: member }), serviceClient: () => env.db,
+            };
+            if (path.endsWith('_signal_lab_schedule.js')) return require('../_premium_handlers/_signal_lab_schedule');
+            if (path.endsWith('_signal_lab_market_catalog.js')) return {
+                getSignalLabContracts: async () => ({ families: [{ contract_type: 'CALL',
+                    duration_ranges: [{ duration_unit: 's', min: 300, max: 3600 }] }] }),
+            };
+            return { normalizeSignalLabSettings: () => ({}) };
+        },
     };
     vm.runInNewContext(compile('worker/src/signal-lab-runs-api.ts'), api);
     const namespace = { idFromName: value => value, get: key => ({ fetch: async () => {
@@ -576,8 +592,12 @@ test('an authorized member can recover exactly the saved layer after closing wit
             }, releaseLock() {} };
         } },
     }, namespace);
-    expect((await post({ action: 'start', signal_id: id2, connection_id: id2, request_id: id2,
-        revision: 1, direction: 'CALL', mode: 'synchronized', add_layer: false })).status).toBe(503);
+    const envelope = { action: 'start', signal_id: id2, connection_id: id2, request_id: id2,
+        revision: 1, direction: 'CALL', mode: 'synchronized', add_layer: false,
+        account_loginid: 'VR123456', duration_value: 300, duration_unit: 's' };
+    expect((await post({ ...envelope, account_loginid: 'CR123456' })).status).toBe(409);
+    expect((await post({ ...envelope, duration_value: 299 })).status).toBe(400);
+    expect((await post(envelope)).status).toBe(503);
     expect(layer.alarm).toBeNull();
     expect(saved.armed_at).toBeNull();
     now = closes + 1;
@@ -585,8 +605,9 @@ test('an authorized member can recover exactly the saved layer after closing wit
     member = 'another-member';
     expect((await post({ action: 'arm_saved', id })).status).toBe(404);
     member = 'tester';
-    expect((await post({ action: 'arm_saved', id })).status).toBe(202);
-    expect((await post({ action: 'arm_saved', id })).status).toBe(200);
+    expect((await post({ action: 'arm_saved', id, connection_id: id2, account_loginid: 'CR123456' })).status).toBe(409);
+    expect((await post({ action: 'arm_saved', id, connection_id: id2, account_loginid: 'VR123456' })).status).toBe(202);
+    expect((await post({ action: 'arm_saved', id, connection_id: id2, account_loginid: 'VR123456' })).status).toBe(200);
     expect([enrollments, armCalls, layer.alarm]).toEqual([1, 2, due]);
     expect(saved.armed_at).toBeTruthy();
     expect(env.buys).toHaveLength(0);

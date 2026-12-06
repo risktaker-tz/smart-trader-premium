@@ -74,7 +74,7 @@ const EXCLUDED_DBOT_TABS = [
 
 const AppWrapper = observer(() => {
     const { connectionStatus } = useApiBase();
-    const { dashboard, load_modal, run_panel, quick_strategy, summary_card, blockly_store } = useStore();
+    const { client, dashboard, load_modal, run_panel, quick_strategy, summary_card, blockly_store } = useStore();
     const { is_loading } = blockly_store;
     const {
         active_tab,
@@ -613,7 +613,7 @@ const AppWrapper = observer(() => {
                                 id='id-premium-signal-lab'
                             >
                                 <Suspense fallback={<ChunkLoader message={localize('Loading Signal Lab…')} />}>
-                                    <SignalLab active={active_tab === DBOT_TABS.SIGNAL_LAB} onOpenWorkspace={workspace => {
+                                    <SignalLab active={active_tab === DBOT_TABS.SIGNAL_LAB} headerAccountLoginId={client.loginid} onOpenWorkspace={workspace => {
                                         switch (workspace) {
                                             case 'bot-builder': handleTabChange(DBOT_TABS.BOT_BUILDER); break;
                                             case 'trading-lab': handleTabChange(DBOT_TABS.DIGIT_TRADING_LAB); break;

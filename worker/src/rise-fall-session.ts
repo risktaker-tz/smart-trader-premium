@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import * as deriv from '../../api/_premium_handlers/_deriv.js';
+import { SIGNAL_LAB_MIN_SECONDS } from '../../api/_premium_handlers/_signal_lab_schedule.js';
 import { decryptSecret, serviceClient } from '../../api/_premium_handlers/_prem.js';
 import {
     calculateNextStake, createTradingLabSession, processTradeResult,
@@ -14,6 +15,18 @@ const INITIAL_SYNC_DEADLINE = 60_000;
 const ENTRY_RETRY_DELAY = 3_000;
 const SETTLEMENT_RETRY_DELAY = 2_000;
 const MAX_SETTLEMENT_RETRY_DELAY = 15_000;
+const SECOND_MS = 1000;
+const SIGNAL_QUOTE_GUARD_MS = 5000;
+const signalQuoteLongEnough = (expiry: number | null | undefined, nowMs: number) =>
+    typeof expiry === 'number' && Number.isFinite(expiry) &&
+    expiry - nowMs >= SIGNAL_LAB_MIN_SECONDS * SECOND_MS + SIGNAL_QUOTE_GUARD_MS;
+
+export function signalLabForceSyncCanAlign(periodSeconds: number, anchorMs: number, nowMs: number): boolean {
+    // Deriv's shared aligned-expiry path requires a period of at least 30 minutes.
+    if (!Number.isSafeInteger(periodSeconds) || periodSeconds < 1800 || !Number.isFinite(anchorMs)) return false;
+    const periodMs = periodSeconds * SECOND_MS;
+    return signalQuoteLongEnough(Math.floor(anchorMs / periodMs) * periodMs + periodMs, nowMs);
+}
 type ContractStatus = Awaited<ReturnType<typeof deriv.getContractStatus>> |
     NonNullable<Awaited<ReturnType<typeof deriv.getSettledContract>>>;
 const terminal = (status: ContractStatus) =>
@@ -33,6 +46,7 @@ type BrokerPurchase = Awaited<ReturnType<typeof deriv.buyContract>>;
 type Acknowledgement = { intentId: string; purchase: BrokerPurchase; quotedExpiry: number | null };
 type Configuration = TradingLabStakeConfig & {
     duration: number;
+    signal_duration_override?: boolean;
     unit: 's' | 'm' | 'h' | 'd';
     forceSync: boolean;
 };
@@ -421,31 +435,50 @@ export class RiseFallSession extends DurableObject {
                 await this.stop(session, 'invalid_or_unfunded_stake');
                 return;
             }
-            const params = {
+            // Published timing still governs entry. Signal Lab never shortens a
+            // member override or submits an aligned quote below its purchase floor.
+            const forceSyncPeriod = config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]);
+            const forceSyncAnchor = this.signalLab ? Date.parse(session.scheduled_entry!) : Date.parse(session.created_at!);
+            let alignExpiry = config.forceSync && (!this.signalLab || (!config.signal_duration_override &&
+                signalLabForceSyncCanAlign(forceSyncPeriod, forceSyncAnchor, Date.now())));
+            const baseParams = {
                 symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
                 basis: 'stake',
-                ...(config.forceSync ? {
-                    force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]),
-                    ...(syncDeadline !== null ? {
-                        force_sync_start_ms: Date.parse(this.signalLab ? session.scheduled_entry! : session.created_at!),
-                    } : {}),
-                } : { duration: config.duration, duration_unit: config.unit }),
+            };
+            const fixedParams = { ...baseParams, duration: config.duration, duration_unit: config.unit };
+            const alignedParams = {
+                ...baseParams, force_sync_period_seconds: forceSyncPeriod,
+                ...(syncDeadline === null ? {} : { force_sync_start_ms: forceSyncAnchor }),
             };
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;
             try {
-                quote = await deriv.getProposal(creds, params, socket);
+                try {
+                    quote = await deriv.getProposal(creds, alignExpiry ? alignedParams : fixedParams, socket);
+                } catch (error) {
+                    const failure = error as { derivCode?: string; derivField?: string; syncWindowTooShort?: boolean; brokerRateLimited?: boolean };
+                    if (!this.signalLab || !alignExpiry || failure.brokerRateLimited ||
+                        !(failure.derivCode === 'ForceSyncExpiryPassed' || failure.syncWindowTooShort ||
+                            (failure.derivCode === 'ContractBuyValidationError' && failure.derivField === 'duration'))) throw error;
+                    alignExpiry = false;
+                    quote = await deriv.getProposal(creds, fixedParams, socket);
+                }
+                if (this.signalLab && alignExpiry &&
+                    !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
+                    alignExpiry = false;
+                    quote = await deriv.getProposal(creds, fixedParams, socket);
+                }
             } catch (error) {
                 if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode &&
                     !('brokerRateLimited' in error)) {
                     const code = typeof error.derivCode === 'string' && /^[a-z0-9_]{1,80}$/i.test(error.derivCode)
                         ? error.derivCode : undefined;
-                    const windowMissed = config.forceSync && (code === 'ForceSyncExpiryPassed' ||
+                    const windowMissed = alignExpiry && (code === 'ForceSyncExpiryPassed' ||
                         ('syncWindowTooShort' in error && error.syncWindowTooShort === true));
                     console.warn('Rise/Fall proposal rejected before purchase', {
                         code, reason: windowMissed ? 'sync_window' : 'quote_rejected',
                     });
                     await this.stop(session, windowMissed ? 'rise_fall_start_expired'
-                        : config.forceSync ? 'rise_fall_sync_rejected' : 'rise_fall_quote_rejected');
+                        : alignExpiry ? 'rise_fall_sync_rejected' : 'rise_fall_quote_rejected');
                     return;
                 }
                 throw entryFailure(error, 'rise_fall_quote');
@@ -497,6 +530,15 @@ export class RiseFallSession extends DurableObject {
                     .eq('id', intent.id).eq('status', 'in_flight'));
                 await this.stop(session, 'rise_fall_start_expired');
                 await this.storage.deleteAlarm();
+                return;
+            }
+            if (this.signalLab && alignExpiry &&
+                !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
+                checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
+                    .eq('id', intent.id).eq('status', 'in_flight'));
+                // Requote the full term on the next wake without submitting the
+                // now-too-short aligned quote or leaving an unresolved intent.
+                await this.storage.setAlarm(Date.now() + 1000);
                 return;
             }
             let purchase: BrokerPurchase;
