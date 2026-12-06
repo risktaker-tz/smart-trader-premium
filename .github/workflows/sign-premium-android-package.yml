@@ -1,0 +1,81 @@
+name: Sign Premium Android package
+
+on:
+  push:
+    branches: [codex/premium-android-signing]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    environment: premium-android-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Verify unsigned Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="$RUNNER_TEMP/premium-android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/premium-sdk-unpack"
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/platform-35.zip" https://dl.google.com/android/repository/platform-35_r02.zip
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/build-tools-35.zip" https://dl.google.com/android/repository/build-tools_r35_linux.zip
+          printf '%s  %s\n' '0bb560a90a7a2cbd0dd8348224d518b638fe7949' "$RUNNER_TEMP/platform-35.zip" '2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc' "$RUNNER_TEMP/build-tools-35.zip" | sha1sum -c -
+          unzip -q "$RUNNER_TEMP/platform-35.zip" -d "$RUNNER_TEMP/premium-sdk-unpack"
+          unzip -q "$RUNNER_TEMP/build-tools-35.zip" -d "$RUNNER_TEMP/premium-sdk-unpack"
+          mv "$RUNNER_TEMP/premium-sdk-unpack/android-35" "$ANDROID_HOME/platforms/android-35"
+          mv "$RUNNER_TEMP/premium-sdk-unpack/android-15" "$ANDROID_HOME/build-tools/35.0.0"
+          target=android/premium/app/src/main/res/drawable-nodpi
+          mkdir -p "$target"
+          install -m 644 public/custom-logos/gilded-porcelain-512.png "$target/premium_icon.png"
+          gradle -p android/premium --no-daemon assembleRelease
+          apk=android/premium/app/build/outputs/apk/release/app-release-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -tq "$apk"
+          "$tools/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/premium-apk-badging"
+          grep -F "package: name='site.dsmarttraders.premium'" "$RUNNER_TEMP/premium-apk-badging"
+          grep -F "launchable-activity: name='site.dsmarttraders.premium.MainActivity'" "$RUNNER_TEMP/premium-apk-badging"
+          "$tools/aapt2" dump permissions "$apk" | tee "$RUNNER_TEMP/premium-apk-permissions"
+          ! grep -F uses-permission "$RUNNER_TEMP/premium-apk-permissions"
+          ! "$tools/apksigner" verify "$apk"
+          sha256sum "$apk" > "$RUNNER_TEMP/premium-unsigned-apk.sha256"
+      - name: Sign and verify the owner-controlled release
+        shell: bash
+        env:
+          PREMIUM_KEYSTORE_BASE64: ${{ secrets.PREMIUM_KEYSTORE_BASE64 }}
+          PREMIUM_KEYSTORE_PASSWORD: ${{ secrets.PREMIUM_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          set +x
+          test -n "$PREMIUM_KEYSTORE_BASE64" && test -n "$PREMIUM_KEYSTORE_PASSWORD"
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/premium-sign.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$PREMIUM_KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset PREMIUM_KEYSTORE_BASE64
+          unsigned=android/premium/app/build/outputs/apk/release/app-release-unsigned.apk
+          out="$RUNNER_TEMP/Smart_Traders_Premium.apk"
+          tools="$RUNNER_TEMP/premium-android-sdk/build-tools/35.0.0"
+          "$tools/zipalign" -f -p 4 "$unsigned" "$RUNNER_TEMP/premium-aligned.apk"
+          "$tools/apksigner" sign --ks "$key" --ks-type PKCS12 --ks-key-alias premium-release --ks-pass env:PREMIUM_KEYSTORE_PASSWORD --key-pass env:PREMIUM_KEYSTORE_PASSWORD --out "$out" "$RUNNER_TEMP/premium-aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "$out" | tee "$RUNNER_TEMP/Premium_Signer.txt"
+          "$tools/aapt2" dump badging "$out" | grep -F "package: name='site.dsmarttraders.premium'"
+          (cd "$RUNNER_TEMP" && sha256sum Smart_Traders_Premium.apk > Smart_Traders_Premium.apk.sha256)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: premium-android-signed-release
+          retention-days: 3
+          path: |
+            ${{ runner.temp }}/Smart_Traders_Premium.apk
+            ${{ runner.temp }}/Smart_Traders_Premium.apk.sha256
+            ${{ runner.temp }}/Premium_Signer.txt
