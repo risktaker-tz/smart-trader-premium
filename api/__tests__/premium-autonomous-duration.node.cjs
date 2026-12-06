@@ -20,8 +20,8 @@ test('saved positive whole seconds override the default', () => {
 });
 
 test('API config and Worker session entitlement share the duration default; session mode gates are preserved', () => {
-    for (const file of ['api/_premium_handlers/config.js', 'api/_premium_handlers/_prem.js']) {
-        assert.match(fs.readFileSync(file, 'utf8'), /resolveMinAutonomousSeconds\(settings\.premium_min_autonomous_seconds\)/);
+    for (const file of ['api/_premium_handlers/config.js', 'api/_premium_handlers/_prem.js', 'api/_premium_handlers/_range_store.js']) {
+        assert.match(fs.readFileSync(file, 'utf8'), /resolveMinAutonomousSeconds\((settings|map)\.premium_min_autonomous_seconds\)/);
     }
     const sessions = fs.readFileSync('api/_premium_handlers/sessions.js', 'utf8');
     assert.match(sessions, /mode === 'autonomous' && durationSeconds < settings\.minAutonomousSeconds/);

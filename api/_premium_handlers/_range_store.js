@@ -1,3 +1,4 @@
+const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
 /**
  * Range Trader — Supabase-backed RangeStore implementation (migration 0006).
  * The engine programs against the RangeStore interface; this adapter maps it
@@ -242,7 +243,7 @@ class SupabaseRangeStore {
             trading_enabled: trading === true,
             global_new_buys_enabled: map.premium_global_new_buys_enabled !== 'false' && map.premium_global_new_buys_enabled !== false,
             autonomous_enabled: map.premium_autonomous_enabled !== 'false' && map.premium_autonomous_enabled !== false,
-            min_autonomous_seconds: Number(map.premium_min_autonomous_seconds || 900),
+            min_autonomous_seconds: resolveMinAutonomousSeconds(map.premium_min_autonomous_seconds),
             permission_epoch: num(permission?.revocation_epoch) ?? 0,
             deriv_token_valid: Boolean(activeConnections?.length),
         };

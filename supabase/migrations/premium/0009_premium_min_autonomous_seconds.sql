@@ -6,7 +6,6 @@ set value = excluded.value,
     description = excluded.description,
     updated_at = now()
 where app_settings.value = '900'
-  and app_settings.updated_at = '2026-11-28 01:35:56.081364+00'::timestamptz
   and app_settings.description = 'Minimum contract seconds for autonomous eligibility (>=15 min)'
   and not exists (
     select 1
