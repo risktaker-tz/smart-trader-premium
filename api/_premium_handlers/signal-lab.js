@@ -5,7 +5,7 @@ const {
     consumeRateLimit, getBearerToken, getUserFromRequest, isAdminSession, prepareCors, readJsonBody, sendJson, serviceClient,
 } = require('./_prem');
 const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
-const { getSignalCatalog } = require('./_signal_catalog');
+const { getSignalLabMarkets, getSignalLabContracts } = require('./_signal_lab_market_catalog');
 const { DRAFT_DEFAULTS, normalizeSignalLabSettings } = require('./_signal_lab_settings');
 const { suggestSignalLabSchedule, validateSignalLabSchedule } = require('./_signal_lab_schedule');
 
@@ -60,7 +60,10 @@ const buildDraft = async (input, current, client) => {
     const minimumSeconds = resolveMinAutonomousSeconds(minimum.data?.value);
     if (timing.duration_seconds < minimumSeconds) throw bad('Purchase duration is below the Premium autonomous minimum (' + minimumSeconds + ' seconds).');
     const suggested = normalizeSignalLabSettings(input.suggested_settings);
-    const [{ markets }, { families }] = await Promise.all([getSignalCatalog(), getSignalCatalog(input.market_symbol)]);
+    const { markets, retry_after_seconds } = await getSignalLabMarkets({ selection: input.market_symbol });
+    if (!markets.length) throw Object.assign(new Error('Market verification is pending.'), { statusCode: 429, retryAfterSeconds: retry_after_seconds });
+    if (!markets.some(market => market.symbol === input.market_symbol)) throw bad('Select an available Deriv market.');
+    const { families } = await getSignalLabContracts(input.market_symbol);
     const allowed = supportedFamilies(markets, input.market_symbol, families).find(item => item.family === input.contract_family);
     if (!allowed || !allowed.codes.every(ranges => ranges.some(range => range.duration_unit === input.duration_unit &&
         range.min <= input.duration_value && input.duration_value <= range.max))) {
@@ -110,10 +113,11 @@ module.exports = async (req, res) => {
             return sendJson(res, 200, suggestSignalLabSchedule({ duration: args.duration_value, unit: args.duration_unit, nowMs: Date.now() }));
         }
         if (action === 'catalog') {
-            const { markets } = await getSignalCatalog();
-            if (!args.market_symbol) return sendJson(res, 200, { markets, draft_defaults: DRAFT_DEFAULTS });
+            const listing = await getSignalLabMarkets({ background: req.signalCatalogBackground });
+            const { markets } = listing;
+            if (!args.market_symbol) return sendJson(res, 200, { ...listing, draft_defaults: DRAFT_DEFAULTS });
             if (!markets.some(item => item.symbol === args.market_symbol)) throw bad('Market is unavailable.');
-            const { families } = await getSignalCatalog(args.market_symbol);
+            const { families } = await getSignalLabContracts(args.market_symbol);
             return sendJson(res, 200, { supported: supportedFamilies(markets, args.market_symbol, families) });
         }
         if (!['publish', 'edit'].includes(action)) throw bad('Unknown Signal Lab action.');
@@ -141,7 +145,11 @@ module.exports = async (req, res) => {
         return sendJson(res, editing ? 200 : 201, { signal: asPublic(data) });
     } catch (error) {
         if (error instanceof RangeError) return sendJson(res, 400, { error: error.message });
-        if (error?.statusCode === 429) return sendJson(res, 429, { error: 'Deriv is temporarily limiting market checks. Try again shortly.' });
+        if (error?.statusCode === 429) {
+            const retryAfter = Math.max(1, Math.ceil(Number(error.retryAfterSeconds) || 30));
+            res.setHeader?.('Retry-After', String(retryAfter));
+            return sendJson(res, 429, { error: 'Your draft is still open. Market eligibility could not be confirmed yet.', retry_after_seconds: retryAfter });
+        }
         console.error('Premium Signal Lab request failed', error?.code || error?.name);
         return sendJson(res, 503, { error: 'Signal Lab is temporarily unavailable.' });
     }

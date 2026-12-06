@@ -8,10 +8,12 @@ jest.mock('../_premium_handlers/_prem', () => ({
     sendJson: jest.fn((res, status, body) => Object.assign(res, { status, body })),
     serviceClient: jest.fn(),
 }), { virtual: true });
-jest.mock('../_premium_handlers/_signal_catalog', () => ({ getSignalCatalog: jest.fn() }), { virtual: true });
+jest.mock('../_premium_handlers/_signal_lab_market_catalog', () => ({
+    getSignalLabMarkets: jest.fn(), getSignalLabContracts: jest.fn(),
+}));
 
 const auth = require('../_premium_handlers/_prem');
-const { getSignalCatalog } = require('../_premium_handlers/_signal_catalog');
+const { getSignalLabMarkets, getSignalLabContracts } = require('../_premium_handlers/_signal_lab_market_catalog');
 const { DRAFT_DEFAULTS } = require('../_premium_handlers/_signal_lab_settings');
 const handler = require('../_premium_handlers/signal-lab');
 const { suggestSignalLabSchedule } = require('../_premium_handlers/_signal_lab_schedule');
@@ -41,7 +43,8 @@ test('anonymous feed and admin routes never touch data or the broker catalog', a
     expect((await run('POST', { action: 'catalog' })).status).toBe(401);
     expect(client.rpc).not.toHaveBeenCalled();
     expect(client.from).not.toHaveBeenCalled();
-    expect(getSignalCatalog).not.toHaveBeenCalled();
+    expect(getSignalLabMarkets).not.toHaveBeenCalled();
+    expect(getSignalLabContracts).not.toHaveBeenCalled();
 });
 
 test('feed filters against closing time and excludes administrative columns', async () => {
@@ -63,9 +66,10 @@ test('publishes only supported market durations in either direction under the ve
         rpc: jest.fn(async () => ({ data: { id: 'signal', created_by: 'private' } })) };
     auth.serviceClient.mockReturnValue(client);
     auth.isAdminSession.mockResolvedValue(true);
-    getSignalCatalog.mockImplementation(async symbol => symbol ? {
+    getSignalLabContracts.mockResolvedValue({
         families: ['CALL', 'PUT'].map(contract_type => ({ contract_type, duration_ranges: [{ duration_unit: 'm', min: 5, max: contract_type === 'PUT' ? 20 : 60 }] })),
-    } : { markets: [{ symbol: 'frxEURUSD', label: 'EUR/USD' }] });
+    });
+    getSignalLabMarkets.mockResolvedValue({ markets: [{ symbol: 'frxEURUSD', label: 'EUR/USD' }] });
     const args = {
         request_id: '01234567-89ab-4cde-8012-3456789abcde', market_symbol: 'frxEURUSD', contract_family: 'rise_fall',
         direction: 'CALL', duration_value: 15, duration_unit: 'm', suggested_settings: DRAFT_DEFAULTS,
@@ -85,4 +89,18 @@ test('publishes only supported market durations in either direction under the ve
     expect(belowMinimum.status).toBe(400);
     expect(belowMinimum.body.error).toMatch(/autonomous minimum/);
     expect(client.rpc).toHaveBeenCalledTimes(1);
+    getSignalLabContracts.mockRejectedValueOnce(Object.assign(new Error('provider cooldown'), { statusCode: 429, retryAfterSeconds: 45 }));
+    const limited = await run('POST', { action: 'publish', args });
+    expect(limited.body).toMatchObject({ error: /draft is still open/, retry_after_seconds: 45 });
+    expect(limited.status).toBe(429);
+    expect(client.rpc).toHaveBeenCalledTimes(1);
+});
+
+test('temporary catalog unavailability still opens an editable admin draft', async () => {
+    auth.isAdminSession.mockResolvedValue(true);
+    auth.serviceClient.mockReturnValue({ from: () => makeQuery({ username: 'verified-owner' }) });
+    getSignalLabMarkets.mockResolvedValue({ markets: [], market_list_refreshing: true, retry_after_seconds: 30 });
+    const response = await run('POST', { action: 'catalog' });
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ markets: [], market_list_refreshing: true, draft_defaults: DRAFT_DEFAULTS });
 });

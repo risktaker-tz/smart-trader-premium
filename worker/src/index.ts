@@ -44,7 +44,7 @@ const jsonResponse = (payload: unknown, status = 200): Response =>
     });
 
 export default {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(request: Request, env: Env, context?: { waitUntil(work: Promise<unknown>): void }): Promise<Response> {
         const url = new URL(request.url);
         const path = url.pathname.replace(/\/+$/, '') || '/';
         const isPremiumPath = url.pathname === '/premium' || url.pathname.startsWith('/premium/');
@@ -92,7 +92,8 @@ export default {
             try {
                 const { handlePremiumApi } = await import('./api-dispatch');
                 const endpoint = path === '/premium/api/admin' ? 'admin-login' : action;
-                return await handlePremiumApi(request, endpoint, url, { enabled: false, arm: async () => false }, env.LEGACY_MONITOR_ENABLED === 'true');
+                return await handlePremiumApi(request, endpoint, url, { enabled: false, arm: async () => false },
+                    env.LEGACY_MONITOR_ENABLED === 'true', endpoint === 'signal-lab' && context ? work => context.waitUntil(work) : undefined);
             } catch (error) {
                 return jsonResponse({ error: String((error as Error)?.message || error) }, 500);
             }

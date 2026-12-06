@@ -35,7 +35,8 @@
         animation: signal-lab-reveal .42s ease-out;
     }
     &__showcase img { width: 6.4rem; height: 6.4rem; object-fit: contain; transform: rotateY(-14deg) rotateX(8deg); }
-    &__carousel { width: min(100%, 46rem); }
+    &__carousel { width: min(100%, 46rem); touch-action: pan-y pinch-zoom; user-select: none; }
+    &__carousel:focus-visible { outline: 2px solid var(--text-general); outline-offset: .4rem; border-radius: 1.2rem; }
     &__carousel-stage {
         display: grid;
         align-items: center;
@@ -51,7 +52,6 @@
         --turn-out-x: 19%; --turn-out-angle: 28deg;
     }
     &__carousel-stage > * { grid-area: 1 / 1; }
-    &__carousel-controls { display: flex; gap: .7rem; padding-top: .7rem; flex-wrap: wrap; align-items: center; justify-content: center; }
     &__workspace-card {
         width: 100%;
         min-height: 11rem;

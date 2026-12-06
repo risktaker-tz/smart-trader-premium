@@ -22,8 +22,8 @@ beforeEach(() => {
 
 test('chooses a duration explicitly and publishes only the selected preview', async () => {
     render(<AdminSignalLabPage />);
-    const picker = await screen.findByText('Choose markets');
-    expect((picker.parentElement as HTMLDetailsElement).open).toBe(false);
+    const picker = await screen.findByRole('button', { name: 'Choose market' });
+    expect(picker.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(picker);
     const search = screen.getByRole('searchbox', { name: 'Search markets' });
     const duration = screen.getByRole('spinbutton', { name: 'Purchase duration' }) as HTMLInputElement;
@@ -31,36 +31,41 @@ test('chooses a duration explicitly and publishes only the selected preview', as
     fireEvent.change(search, { target: { value: 'no match' } });
     expect(screen.getByText('No markets match your search.')).toBeTruthy();
     fireEvent.change(search, { target: { value: 'EUR' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /EUR\/USD/ }));
-    fireEvent.change(search, { target: { value: 'gbp' } });
-    fireEvent.click(screen.getByRole('checkbox', { name: /GBP\/USD/ }));
-    fireEvent.change(search, { target: { value: 'EUR' } });
-    expect((screen.getByRole('checkbox', { name: /EUR\/USD/ }) as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByText('Markets selected: 2')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /EUR\/USD/ }));
+    const chosen = screen.getByRole('button', { name: 'EUR/USD' });
+    expect(chosen.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    fireEvent.click(chosen);
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search markets' }), { target: { value: 'gbp' } });
+    fireEvent.click(screen.getByRole('button', { name: /GBP\/USD/ }));
+    expect(screen.getByRole('button', { name: 'GBP/USD' }).getAttribute('aria-expanded')).toBe('false');
     fireEvent.change(duration, { target: { value: '30' } });
     await waitFor(() => expect(call).toHaveBeenCalledWith('suggest_schedule', { duration_value: 30, duration_unit: 'm' }, 'signal-lab'));
-    const [first, second] = await screen.findAllByRole('button', { name: 'Publish this signal' });
+    const first = await screen.findByRole('button', { name: 'Publish this signal' });
     await waitFor(() => expect((first as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(first);
     fireEvent.click(first);
-    await screen.findByText('Published one signal for frxEURUSD.');
+    await screen.findByText('Published one signal for frxGBPUSD.');
     const writes = call.mock.calls.filter(([action]) => action === 'publish');
     expect(writes).toHaveLength(1);
     expect(writes[0][1]).toMatchObject({
-        market_symbol: 'frxEURUSD', direction: 'CALL', duration_value: 30, duration_unit: 'm',
+        market_symbol: 'frxGBPUSD', direction: 'CALL', duration_value: 30, duration_unit: 'm',
         suggested_settings: { baseStake: 1, tradeLimit: 4 },
     });
-    expect((second as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'New Signal' }));
+    expect(screen.getByRole('button', { name: 'Choose market' }).getAttribute('aria-expanded')).toBe('false');
+    expect(duration.value).toBe('');
 });
 
 test('keeps timing, stake, recovery and reset controls reachable', async () => {
     render(<AdminSignalLabPage />);
-    await screen.findByText('Choose markets');
+    await screen.findByRole('button', { name: 'Choose market' });
     expect(screen.getByRole('heading', { name: 'Market & contract' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Duration & schedule' })).toBeTruthy();
     expect(screen.getByLabelText(/First synchronized entry/)).toBeTruthy();
     expect(screen.getByLabelText(/Enrollment closes/)).toBeTruthy();
-    fireEvent.click(screen.getByText('Trade settings · stake, limits and money management'));
+    expect(screen.getByRole('heading', { name: 'Trade settings' })).toBeTruthy();
+    expect(screen.getByRole('spinbutton', { name: 'Trade limit' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Stake & limits' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Stake reset' })).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Stake mode'), { target: { value: 'percentage' } });

@@ -14,6 +14,12 @@ const signal = {
     suggested_settings: { stakeMode: 'fixed', baseStake: 1, takeProfit: 1, stopLoss: 10, tradeLimit: 4 },
 };
 const connection = { id: 'demo-account', loginid: 'VRT12345', is_virtual: true, currency: 'USD', status: 'active' };
+const carousel = () => screen.getByRole('region', { name: /Explore Premium workspaces/ });
+const pointer = (type: string, element: HTMLElement, clientX: number, clientY: number) => {
+    const event = new MouseEvent(type, { bubbles: true, button: 0, clientX, clientY });
+    Object.defineProperties(event, { pointerId: { value: 7 }, isPrimary: { value: true } });
+    fireEvent(element, event);
+};
 beforeEach(() => { request.mockReset(); sessionStorage.clear(); });
 
 test('never starts a trade while opening a card; lets user flip the direction and retries exactly once', async () => {
@@ -75,10 +81,9 @@ test('rotates one workspace at a time only in the empty state and opens the chos
     const open = jest.fn();
     render(<SignalLab active onOpenWorkspace={open} />);
     expect((await screen.findByText('Smart Traders Premium')).closest('.signal-lab__logo-scene--entering')).toBeTruthy();
-    const next = screen.getByRole('button', { name: 'Next workspace' });
     for (const [title, workspace] of [['Bot Builder', 'bot-builder'], ['Trading Lab', 'trading-lab'], ['Signal Lab', null],
         ['TradingView', 'tradingview'], ['Guides', 'guides']] as const) {
-        fireEvent.click(next);
+        fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
         const card = screen.getByRole('button', { name: `Open ${title}` });
         if (title === 'Bot Builder') {
             expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--leaving')?.getAttribute('aria-hidden')).toBe('true');
@@ -90,7 +95,7 @@ test('rotates one workspace at a time only in the empty state and opens the chos
     }
     expect(open).toHaveBeenCalledTimes(4);
     expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
-    fireEvent.click(next);
+    fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
     expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
 });
 
@@ -110,8 +115,8 @@ test('reduced motion preserves manual navigation but never auto-rotates', async 
         expect(await screen.findByText('Smart Traders Premium')).toBeTruthy();
         act(() => jest.advanceTimersByTime(11_000));
         expect(screen.getByText('Smart Traders Premium')).toBeTruthy();
-        expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
-        fireEvent.click(screen.getByRole('button', { name: 'Next workspace' }));
+        expect(screen.queryByRole('button', { name: /Pause|Next workspace|Previous workspace/ })).toBeNull();
+        fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
         expect(screen.getByRole('button', { name: 'Open Bot Builder' })).toBeTruthy();
     } finally {
         jest.useRealTimers();
@@ -119,4 +124,33 @@ test('reduced motion preserves manual navigation but never auto-rotates', async 
         if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
         else Reflect.deleteProperty(document, 'visibilityState');
     }
+});
+
+test('horizontal swipe advances or reverses without opening a card, while vertical motion and taps remain distinct', async () => {
+    request.mockImplementation(async path => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [] } };
+        return { ok: true, data: { groups: [], layers: [], has_more: false } };
+    });
+    const open = jest.fn();
+    render(<SignalLab onOpenWorkspace={open} />);
+    await screen.findByText('Smart Traders Premium');
+    const region = carousel();
+    expect(screen.queryByRole('button', { name: /Pause|Next workspace|Previous workspace/ })).toBeNull();
+    expect(screen.queryByLabelText(/Slide 1 of 6/)).toBeNull();
+    pointer('pointerdown', region, 200, 170);
+    pointer('pointerup', region, 170, 280);
+    expect(screen.getByText('Smart Traders Premium')).toBeTruthy();
+    pointer('pointerdown', region, 200, 170);
+    pointer('pointerup', region, 80, 175);
+    const bot = screen.getByRole('button', { name: 'Open Bot Builder' });
+    fireEvent.click(bot, { detail: 1 });
+    expect(open).not.toHaveBeenCalled();
+    pointer('pointerdown', bot, 100, 170);
+    pointer('pointerup', bot, 108, 170);
+    fireEvent.click(bot, { detail: 1 });
+    expect(open).toHaveBeenCalledWith('bot-builder');
+    pointer('pointerdown', region, 80, 170);
+    pointer('pointerup', region, 200, 175);
+    expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
 });

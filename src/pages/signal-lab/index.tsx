@@ -96,9 +96,10 @@ const premiumLogoSlide = () => (
 function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (workspace: SignalLabWorkspace) => void }) {
     const [rotation, setRotation] = useState({ step: 0, departing: -1, direction: 1, revision: 0 });
     const { step, departing, direction, revision } = rotation;
-    const [paused, setPaused] = useState(false);
     const [hovered, setHovered] = useState(false);
     const [focused, setFocused] = useState(false);
+    const gesture = useRef<{ id: number; x: number; y: number } | null>(null);
+    const suppressClick = useRef(false);
     const [reducedMotion, setReducedMotion] = useState(() => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
     const shown = step > 0 ? carouselCards[step - 1] : undefined;
     const leaving = departing > 0 ? carouselCards[departing - 1] : undefined;
@@ -117,12 +118,12 @@ function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (
         return () => query?.removeEventListener?.('change', update);
     }, []);
     useEffect(() => {
-        if (!active || paused || hovered || focused || reducedMotion) return;
+        if (!active || hovered || focused || reducedMotion) return;
         const timer = window.setInterval(() => {
-            if (document.visibilityState === 'visible') move(1);
+            if (!gesture.current && document.visibilityState === 'visible') move(1);
         }, 5500);
         return () => window.clearInterval(timer);
-    }, [active, paused, hovered, focused, reducedMotion, step, move]);
+    }, [active, hovered, focused, reducedMotion, step, move]);
     useEffect(() => {
         if (departing < 0) return;
         const timer = window.setTimeout(() => setRotation(current => current.revision === revision
@@ -134,10 +135,42 @@ function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (
         <div className='signal-lab__empty'>
             <h2>No active signals right now</h2>
             <p>New signals appear as soon as an admin publishes them.</p>
-            <div className='signal-lab__carousel' role='region' aria-label='Explore Premium workspaces'
-                onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+            <div className='signal-lab__carousel' role='region' tabIndex={0}
+                aria-label='Explore Premium workspaces. Swipe or use the left and right arrow keys.'
+                onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true); }}
+                onPointerLeave={event => {
+                    if (event.pointerType === 'mouse') {
+                        setHovered(false);
+                        if (gesture.current?.id === event.pointerId) gesture.current = null;
+                    }
+                }}
                 onFocus={() => setFocused(true)} onBlur={event => {
                     if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+                }} onKeyDown={event => {
+                    if (!['ArrowLeft', 'ArrowRight'].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+                    event.preventDefault();
+                    move(event.key === 'ArrowRight' ? 1 : -1);
+                    if (event.target !== event.currentTarget) event.currentTarget.focus();
+                }} onPointerDown={event => {
+                    if (!event.isPrimary || event.button !== 0) return;
+                    suppressClick.current = false;
+                    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+                }} onPointerCancel={event => {
+                    if (gesture.current?.id === event.pointerId) gesture.current = null;
+                }} onPointerUp={event => {
+                    const start = gesture.current;
+                    if (!start || start.id !== event.pointerId) return;
+                    gesture.current = null;
+                    const x = event.clientX - start.x;
+                    const y = event.clientY - start.y;
+                    if (Math.abs(x) < 40 || Math.abs(x) < Math.abs(y) * 1.35) return;
+                    suppressClick.current = true;
+                    move(x < 0 ? 1 : -1);
+                }} onClickCapture={event => {
+                    if (!suppressClick.current || event.detail === 0) return;
+                    suppressClick.current = false;
+                    event.preventDefault();
+                    event.stopPropagation();
                 }}>
                 <div className='signal-lab__carousel-stage' data-turn={direction < 0 ? 'back' : 'forward'}>
                     {leaving && !reducedMotion && <div key={`leaving-${revision}`} aria-hidden='true'
@@ -154,14 +187,6 @@ function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (
                             {workspaceArt(shown.workspace)}{workspaceText(shown)}
                         </button>
                     )}
-                </div>
-                <div className='signal-lab__carousel-controls'>
-                    <button type='button' className='premium-btn premium-btn--ghost' aria-label='Previous workspace' onClick={() => move(-1)}>‹</button>
-                    <span aria-label={`Slide ${step + 1} of ${slideCount}`}>{step + 1} / {slideCount}</span>
-                    <button type='button' className='premium-btn premium-btn--ghost' aria-label='Next workspace' onClick={() => move(1)}>›</button>
-                    {!reducedMotion && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => setPaused(value => !value)}>
-                        {paused ? 'Resume' : 'Pause'}
-                    </button>}
                 </div>
             </div>
         </div>

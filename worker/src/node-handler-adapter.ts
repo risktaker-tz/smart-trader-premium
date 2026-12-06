@@ -18,7 +18,8 @@ export interface RangeScheduler {
     arm(sessionId: string): Promise<boolean>;
 }
 
-export async function runPremiumHandler(request: Request, action: string, rangeScheduler: RangeScheduler): Promise<Response> {
+export async function runPremiumHandler(request: Request, action: string, rangeScheduler: RangeScheduler,
+    signalCatalogBackground?: (work: Promise<unknown>) => void): Promise<Response> {
     const url = new URL(request.url);
     const requestHeaders = Object.fromEntries(request.headers);
     requestHeaders.host = url.host;
@@ -30,6 +31,7 @@ export async function runPremiumHandler(request: Request, action: string, rangeS
     const legacyRequest = {
         method: request.method,
         rangeScheduler,
+        signalCatalogBackground,
         url: url.pathname + url.search,
         headers: requestHeaders,
         query: { ...Object.fromEntries(url.searchParams), action },

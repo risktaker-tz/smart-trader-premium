@@ -20,12 +20,13 @@ export const handlePremiumApi = async (
     action: string,
     url: URL,
     rangeScheduler: RangeScheduler,
-    monitorEnabled: boolean
+    monitorEnabled: boolean,
+    signalCatalogBackground?: (work: Promise<unknown>) => void
 ): Promise<Response> => {
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return jsonResponse({ error: 'Origin not allowed' }, 403);
 
-    if (PORTED_ACTIONS.has(action)) return runPremiumHandler(request, action, rangeScheduler);
+    if (PORTED_ACTIONS.has(action)) return runPremiumHandler(request, action, rangeScheduler, signalCatalogBackground);
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204 });
 

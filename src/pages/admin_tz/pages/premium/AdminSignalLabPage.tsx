@@ -17,7 +17,7 @@ type Signal = Timing & {
     duration_unit: Unit;
     suggested_settings: Settings;
 };
-type Catalog = { markets: Market[]; draft_defaults: Settings };
+type Catalog = { markets: Market[]; draft_defaults: Settings; market_list_refreshing?: boolean; retry_after_seconds?: number };
 type Feed = { signals: Signal[]; has_more: boolean; server_time: string };
 type Preview = { symbol: string; requestId: string; published?: boolean };
 
@@ -51,6 +51,9 @@ export default function AdminSignalLabPage() {
     const [editing, setEditing] = useState<Signal>();
     const [previews, setPreviews] = useState<Preview[]>([]);
     const [marketQuery, setMarketQuery] = useState('');
+    const [marketOpen, setMarketOpen] = useState(false);
+    const marketButton = useRef<HTMLButtonElement>(null);
+    const [catalogBusy, setCatalogBusy] = useState(false);
     const [duration, setDuration] = useState('');
     const [unit, setUnit] = useState<Unit>('m');
     const [family, setFamily] = useState<Contract>('rise_fall');
@@ -77,14 +80,19 @@ export default function AdminSignalLabPage() {
     }, []);
 
     const load = useCallback(async () => {
-        setError('');
-        const result = await call<Catalog>('catalog');
-        if (!result.ok || !result.data) {
-            setError(result.error ?? 'Could not load the market catalog.');
-            return;
+        setCatalogBusy(true);
+        try {
+            const result = await call<Catalog>('catalog');
+            if (!result.ok || !result.data) {
+                setError(result.error ?? 'Could not load the market catalog.');
+                return;
+            }
+            const data = result.data;
+            setCatalog(current => data.markets.length || !current?.markets.length ? data : { ...data, markets: current.markets });
+            setSettings(current => ({ ...data.draft_defaults, ...current }));
+        } finally {
+            setCatalogBusy(false);
         }
-        setCatalog(result.data);
-        setSettings(result.data.draft_defaults);
     }, []);
 
     useEffect(() => { void refresh(); void load(); }, [refresh, load]);
@@ -94,6 +102,7 @@ export default function AdminSignalLabPage() {
         setEditing(undefined);
         setPreviews([]);
         setMarketQuery('');
+        setMarketOpen(false);
         setDuration('');
         setUnit('m');
         setFamily('rise_fall');
@@ -128,6 +137,7 @@ export default function AdminSignalLabPage() {
         generation.current += 1;
         setEditing(signal);
         setMarketQuery('');
+        setMarketOpen(false);
         setPreviews([{ symbol: signal.market_symbol, requestId: newId() }]);
         setDuration(String(signal.duration_value));
         setUnit(signal.duration_unit);
@@ -193,11 +203,13 @@ export default function AdminSignalLabPage() {
     const visibleMarkets = (catalog?.markets ?? []).filter(market =>
         `${market.label} ${market.symbol} ${market.market_display_name ?? ''}`.toLocaleLowerCase().includes(marketFilter)
     ).sort((left, right) => left.label.localeCompare(right.label, undefined, { numeric: true }));
-    const toggleMarket = (symbol: string, checked: boolean) => {
-        const draft = checked ? { symbol, requestId: newId() } : null;
-        setPreviews(current => draft
-            ? current.some(item => item.symbol === symbol) ? current : [...current, draft]
-            : current.filter(item => item.symbol !== symbol || item.published));
+    const selectedMarketLabel = catalog?.markets.find(m => m.symbol === previews[0]?.symbol)?.label ?? previews[0]?.symbol;
+    const chooseMarket = (symbol: string) => {
+        const draft = { symbol, requestId: newId() };
+        setPreviews(current => current[0]?.symbol === symbol ? current : [draft]);
+        setMarketQuery('');
+        setMarketOpen(false);
+        marketButton.current?.focus();
     };
 
     return (
@@ -208,29 +220,38 @@ export default function AdminSignalLabPage() {
             </header>
             {error && <p className='premium-alert premium-alert--error' role='alert'>{error}</p>}
             {notice && <p className='premium-alert premium-alert--info' role='status'>{notice}</p>}
-            {!catalog ? <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void load()}>Load market catalog</button> : (
                 <fieldset className='premium-card' disabled={busy}>
                     <legend>{editing ? 'Edit published signal · revision ' + editing.revision : 'Create signal'}</legend>
                     <h3>Market &amp; contract</h3>
-                    {editing ? <p><strong>Market:</strong> {catalog.markets.find(m => m.symbol === editing.market_symbol)?.label ?? editing.market_symbol}</p> : (
-                        <details className='premium-card'>
-                            <summary>{previews.length ? `Markets selected: ${previews.length}` : 'Choose markets'}</summary>
+                    {editing || previews[0]?.published ? <p><strong>Market:</strong> {selectedMarketLabel}</p> : (
+                        <div className='premium-card'>
+                            <button ref={marketButton} type='button' className='premium-btn premium-btn--ghost' aria-expanded={marketOpen}
+                                aria-controls='signal-lab-market-options' onClick={() => setMarketOpen(value => !value)}>
+                                {selectedMarketLabel ?? 'Choose market'}
+                            </button>
+                            <div id='signal-lab-market-options' hidden={!marketOpen} onKeyDown={event => {
+                                if (event.key !== 'Escape') return;
+                                event.preventDefault();
+                                setMarketOpen(false);
+                                marketButton.current?.focus();
+                            }}>
                             <label className='premium-field'>Search markets
                                 <input type='search' placeholder='Name or symbol' value={marketQuery}
                                     onChange={event => setMarketQuery(event.target.value)} />
                             </label>
                             <div role='group' aria-label='Available markets' style={{ maxHeight: '16rem', overflowY: 'auto' }}>
-                                {visibleMarkets.length === 0 && <p>No markets match your search.</p>}
-                                {visibleMarkets.map(market => {
-                                    const selected = previews.find(item => item.symbol === market.symbol);
-                                    return <label key={market.symbol} style={{ display: 'flex', gap: '.6rem', alignItems: 'center', paddingBlock: '.4rem' }}>
-                                        <input type='checkbox' checked={Boolean(selected)} disabled={Boolean(selected?.published)}
-                                            onChange={event => toggleMarket(market.symbol, event.target.checked)} />
-                                        <span>{market.label} · {market.market_display_name ?? market.symbol}{selected?.published ? ' · Published' : ''}</span>
-                                    </label>;
-                                })}
+                                {visibleMarkets.length === 0 && (catalog?.markets.length ? <p>No markets match your search.</p> : (
+                                    <p role='status'>{catalogBusy ? 'Loading markets…' : 'Market list is refreshing. You can set up the rest of the signal now.'}</p>
+                                ))}
+                                {visibleMarkets.map(market => <div key={market.symbol}>
+                                    <button type='button' className='premium-btn premium-btn--ghost' aria-pressed={previews[0]?.symbol === market.symbol}
+                                        onClick={() => chooseMarket(market.symbol)}>{market.label} · {market.market_display_name ?? market.symbol}</button>
+                                </div>)}
                             </div>
-                        </details>
+                            {!catalog?.markets.length && !catalogBusy && <button type='button' className='premium-btn premium-btn--ghost'
+                                onClick={() => void load()}>Refresh markets</button>}
+                            </div>
+                        </div>
                     )}
                     <div className='premium-grid-2'>
                         <label className='premium-field'>Contract
@@ -267,8 +288,8 @@ export default function AdminSignalLabPage() {
                     <p className='premium-page__hint'>The suggested entry uses the next timeframe boundary. Enrollment is suggested to close three windows later.</p>
                     <button type='button' className='premium-btn premium-btn--ghost' disabled={!duration}
                         onClick={() => { renewDrafts(); void suggest(duration, unit, true); }}>Suggest fresh timing</button>
-                    <details>
-                        <summary>Trade settings · stake, limits and money management</summary>
+                    <section aria-labelledby='signal-lab-trade-settings'>
+                        <h3 id='signal-lab-trade-settings'>Trade settings</h3>
                         <h4>Stake &amp; limits</h4>
                         <div className='premium-grid-2'>
                             {selectField('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
@@ -307,12 +328,12 @@ export default function AdminSignalLabPage() {
                             </>}
                         </div>
                         <p className='premium-page__hint'>Tick speed: Normal</p>
-                    </details>
-                    <h3>{editing ? 'Edit preview' : 'Individual previews'}</h3>
-                    {previews.length === 0 && <p>Select at least one market to create a preview.</p>}
+                    </section>
+                    <h3>{editing ? 'Edit preview' : 'Signal preview'}</h3>
+                    {previews.length === 0 && <p>Choose a market to create a preview.</p>}
                     {previews.map(item => (
                         <div key={item.symbol} className='premium-card'>
-                            <h4>{catalog.markets.find(market => market.symbol === item.symbol)?.label ?? item.symbol}</h4>
+                            <h4>{selectedMarketLabel ?? item.symbol}</h4>
                             <p>{contractName(family)} · {direction === 'CALL' ? 'Rise' : 'Fall'} · {duration || 'No duration selected'} {duration && unit}</p>
                             <p>{timing.entry_at && timing.closes_at ? new Date(timing.entry_at).toLocaleString() + ' → ' + new Date(timing.closes_at).toLocaleString() : 'Set the entry and closing time.'}</p>
                             <button type='button' className='premium-btn premium-btn--primary'
@@ -323,7 +344,6 @@ export default function AdminSignalLabPage() {
                         </div>
                     ))}
                 </fieldset>
-            )}
             <div className='premium-card'>
                 <h3>Published signals</h3>
                 <button type='button' className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => void refresh(page)}>Refresh</button>
