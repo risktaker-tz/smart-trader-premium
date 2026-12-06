@@ -1,4 +1,18 @@
 .signal-lab {
+    // Shared Premium components default to the light marketing palette. Map
+    // those variables to the member's active app palette here, never globally.
+    --signal-surface-fallback: #fff;
+    --signal-control-fallback: #f5f6fa;
+    --signal-ink-fallback: #151717;
+    --signal-primary-bg: #b4233d;
+    --signal-primary-ink: #fff;
+    --prem-surface: var(--general-main-2, var(--signal-surface-fallback));
+    --prem-surface-2: var(--general-section-1, var(--signal-control-fallback));
+    --prem-ink: var(--text-general, var(--signal-ink-fallback));
+    --prem-muted: var(--prem-ink);
+    --prem-line: var(--border-normal, #838990);
+
+    color-scheme: light;
     // The tab shell clips overflow, so this page owns vertical scrolling.
     box-sizing: border-box;
     block-size: 100%;
@@ -8,13 +22,70 @@
     max-width: 112rem;
     margin: 0 auto;
     padding: clamp(1.2rem, 3vw, 3rem);
-    color: var(--text-general);
+    color: var(--prem-ink);
 
     font-size: 1.55rem;
     line-height: 1.5;
 
-    .premium-page__hint { font-size: 1.5rem; }
-    .premium-page__header h1 { font-size: clamp(2.7rem, 5vw, 3.6rem); }
+    @supports (color: color-mix(in srgb, black, white)) {
+        --prem-line: color-mix(in srgb, var(--prem-ink) 48%, var(--prem-surface));
+    }
+
+    .premium-page__hint { color: var(--prem-muted); font-size: 1.5rem; }
+    .premium-page__header h1 { color: var(--prem-ink); font-size: clamp(2.7rem, 5vw, 3.6rem); }
+
+    .premium-card {
+        background: var(--prem-surface);
+        color: var(--prem-ink);
+        border-color: var(--premium-gold-edge, var(--prem-line));
+    }
+    .premium-field { color: var(--prem-ink); }
+    .premium-field :is(input:not([type='checkbox']), select, textarea) {
+        box-sizing: border-box;
+        width: 100%;
+        border: 1px solid var(--prem-line);
+        border-radius: 8px;
+        padding: .8rem 1rem;
+        background: var(--prem-surface-2);
+        color: var(--prem-ink);
+    }
+    .premium-field select option { background: var(--prem-surface-2); color: var(--prem-ink); }
+    .premium-field input[type='checkbox'] { accent-color: var(--signal-primary-bg); }
+    .premium-field :is(input, select, textarea)::placeholder { color: var(--prem-muted); opacity: 1; }
+    .premium-field :is(input, select, textarea):disabled { color: var(--prem-ink); opacity: .8; }
+
+    .premium-btn, .signal-lab__live > button { font-size: 1.45rem; }
+    .premium-btn--ghost, .signal-lab__live > button {
+        background: var(--prem-surface);
+        color: var(--prem-ink);
+        border: 1px solid var(--prem-line);
+        border-radius: 8px;
+    }
+    .signal-lab__live > button {
+        justify-self: start;
+        padding: .8rem 1.2rem;
+        font-weight: 600;
+        cursor: pointer;
+    }
+    .premium-btn--primary { background: var(--signal-primary-bg); color: var(--signal-primary-ink); }
+    .premium-btn:disabled { opacity: .8; }
+    :is(.premium-btn, .signal-lab__live > button, .premium-field :is(input, select, textarea)):focus-visible {
+        outline: 2px solid var(--prem-ink);
+        outline-offset: 3px;
+    }
+
+    .premium-alert {
+        background: var(--prem-surface-2);
+        background: color-mix(in srgb, var(--prem-surface) 90%, var(--signal-alert-tint));
+        color: var(--prem-ink);
+        border-color: var(--prem-line);
+        border-inline-start-width: 3px;
+        border-inline-start-color: var(--signal-alert-tint);
+        font-size: 1.45rem;
+    }
+    .premium-alert--error { --signal-alert-tint: #bd4256; }
+    .premium-alert--info { --signal-alert-tint: #23815b; }
+
     h2 { margin: 0; font-size: clamp(2rem, 4vw, 2.5rem); line-height: 1.25; }
     h3 { margin: 0; font-size: 1.8rem; }
     p { margin: 0; }
@@ -40,18 +111,18 @@
         display: flex;
         gap: .75rem;
         flex-direction: column;
-        color: var(--text-general);
+        color: var(--prem-ink);
     }
     &__card { width: 100%; height: 100%; text-align: start; cursor: pointer; font-size: 1.45rem; line-height: 1.45; }
     &__card > strong, &__layer strong { font-size: 1.8rem; line-height: 1.25; overflow-wrap: anywhere; }
-    &__card[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--text-general); }
+    &__card[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--premium-gold-edge, var(--prem-ink)); }
     &__card:disabled { cursor: wait; }
     &__card:focus-visible, &__start-action:focus-visible, &__stop-action:focus-visible {
         outline: 2px solid var(--text-general);
         outline-offset: 3px;
     }
     &__actions, &__layer-actions { display: flex; flex-wrap: wrap; gap: .8rem; }
-    &__layer { border-block-start: 1px solid var(--general-section-1); padding-block: 1.1rem; }
+    &__layer { border-block-start: 1px solid var(--premium-gold-edge, var(--prem-line)); padding-block: 1.1rem; }
     &__layer p { margin-block-start: .35rem; }
     &__start-action, &__stop-action { min-height: 4.4rem; font-size: 1.55rem; font-weight: 700; }
     &__start-action { margin-block-start: 1rem; }
@@ -236,6 +307,16 @@
     &__workspace-icon--trading-lab {
         --sprite-scale: 309%; --sprite-x: 11.9%; --sprite-y: 47%;
     }
+}
+
+.theme--dark .signal-lab,
+.signal-lab.theme--dark {
+    --signal-surface-fallback: #15191e;
+    --signal-control-fallback: #21272d;
+    --signal-ink-fallback: #f1f2f4;
+    --signal-primary-bg: #fa8f9f;
+    --signal-primary-ink: #241217;
+    color-scheme: dark;
 }
 
 @keyframes signal-lab-reveal {
