@@ -238,3 +238,40 @@ test('Stop targets only the chosen live layer and does not stop its neighbour', 
         { action: 'stop', id: 'second' },
     ]);
 });
+
+test('opening and reopening a posted signal aligns its setup inside the Signal Lab pane, not the shell', async () => {
+    request.mockImplementation(async path => ({
+        ok: true,
+        data: path === '/signal-lab' ? { signals: [signal], has_more: false } :
+            path === '/connections' ? { connections: [connection] } :
+                { groups: [], layers: [], has_more: false },
+    }));
+    const rect = (top: number) => ({ top }) as DOMRect;
+    const rectSpy = jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+        if (this.classList.contains('signal-lab')) return rect(40);
+        if (this.textContent === 'Configure R_50') return rect(460);
+        return rect(0);
+    });
+    const focusSpy = jest.spyOn(HTMLElement.prototype, 'focus');
+
+    try {
+        render(<SignalLab />);
+        const pane = screen.getByRole('region', { name: 'Signal Lab' });
+        const posted = await screen.findByRole('button', { name: /R_50 · Rise/ });
+        await act(async () => { fireEvent.click(posted); });
+        expect(pane.tabIndex).toBe(0);
+        expect(pane.scrollTop).toBe(408);
+        expect(focusSpy).toHaveBeenLastCalledWith({ preventScroll: true });
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Configure R_50' }));
+        pane.scrollTop = 0;
+        fireEvent.click(posted);
+        expect(pane.scrollTop).toBe(408);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Back to signals' })); });
+        expect(pane.scrollTop).toBe(0);
+        expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Signal Lab' }));
+        expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+    } finally {
+        rectSpy.mockRestore();
+        focusSpy.mockRestore();
+    }
+});

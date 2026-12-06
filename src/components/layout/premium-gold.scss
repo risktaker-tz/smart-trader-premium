@@ -36,17 +36,37 @@
         }
     }
 
-    :is(.app-header, .dc-tabs__list--main__tabs) {
-        outline: 1px solid var(--premium-gold-edge);
-        outline-offset: -1px;
-    }
+    // Only the seven main workspace tabs get a frame. The header and
+    // menu trigger stay unboxed; narrower screens keep the same swipe rail.
+    .dc-tabs--main__tabs {
+        --premium-gold-tab-width: 13.2rem;
 
-    .dc-tabs__item--main__tabs {
-        border-inline-end-color: var(--premium-gold-edge);
+        .dc-tabs__list--main__tabs > .dc-themed-scrollbars-wrapper {
+            gap: .25rem;
+            overflow-x: auto;
+        }
+
+        .dc-tabs__item--main__tabs {
+            box-sizing: border-box;
+            flex: 1 0 var(--premium-gold-tab-width);
+            inline-size: var(--premium-gold-tab-width);
+            min-inline-size: var(--premium-gold-tab-width);
+            padding-inline: .65rem;
+            border: 0;
+            border-radius: .4rem;
+            box-shadow: inset 0 0 0 1px var(--premium-gold-edge);
+
+            > svg {
+                flex: none;
+                inline-size: 2rem;
+                block-size: 2rem;
+                margin-inline-end: .55rem;
+            }
+        }
     }
 
     .mobile-menu__toggle {
-        border-inline-end-color: var(--premium-gold-edge);
+        border-inline-end: 0;
 
         button svg,
         button svg path:not([fill='none']) {

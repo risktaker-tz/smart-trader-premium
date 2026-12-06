@@ -211,6 +211,7 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
+    const scrollPane = useRef<HTMLElement>(null);
     const heading = useRef<HTMLHeadingElement>(null);
     const setupHeading = useRef<HTMLHeadingElement>(null);
     const directionName = useId();
@@ -299,16 +300,31 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
         message('action', '');
         void loadRuns(0, signal.id);
     };
+    const focusSetup = useCallback(() => {
+        const pane = scrollPane.current;
+        const target = setupHeading.current;
+        if (!pane || !target) return;
+        // Move the native Signal Lab pane only; focusing without preventScroll
+        // can also move the shell's overflow-hidden tab viewport.
+        target.focus({ preventScroll: true });
+        pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+    }, []);
+
     useEffect(() => {
-        if (selected?.id) setupHeading.current?.focus();
-    }, [selected?.id]);
+        if (selected?.id) focusSetup();
+    }, [focusSetup, selected?.id]);
+
+    const returnToHeading = () => {
+        if (scrollPane.current) scrollPane.current.scrollTop = 0;
+        heading.current?.focus({ preventScroll: true });
+    };
 
     const goBack = () => {
         setSelected(undefined);
         setNotice('');
         message('action', '');
         void loadRuns();
-        heading.current?.focus();
+        returnToHeading();
     };
 
     const start = async () => {
@@ -411,7 +427,7 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
     const cards = signals?.filter(signal => Date.parse(signal.closes_at) > Date.now());
 
     return (
-        <section className='premium-page signal-lab' aria-label='Signal Lab'>
+        <section ref={scrollPane} tabIndex={0} className='premium-page signal-lab' aria-label='Signal Lab'>
             <header className='premium-page__header'>
                 <div><h1 ref={heading} tabIndex={-1}>Signal Lab</h1><p className='premium-page__hint'>Review an admin signal and decide whether to start your own run.</p></div>
                 <div className='signal-lab__actions'>
@@ -423,7 +439,7 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
             {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
             {notice && <p role='status' className='premium-alert premium-alert--info'>{notice}</p>}
             <WorkspaceGallery active={active} onWorkspace={workspace => {
-                if (workspace === 'signal-lab') heading.current?.focus();
+                if (workspace === 'signal-lab') returnToHeading();
                 else onOpenWorkspace?.(workspace);
             }} />
             <section className='signal-lab__published' aria-label='Published signals'>
@@ -439,7 +455,7 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                             className='premium-card signal-lab__card' disabled={busy}
                             onClick={() => {
                                 if (selected?.id !== signal.id) open(signal);
-                                else setupHeading.current?.focus();
+                                else focusSetup();
                             }}>
                             <strong>{signal.market_symbol} · {side(signal.direction)}</strong>
                             <span>{label(signal.contract_family)} · {timeframe(signal.duration_value, signal.duration_unit)}</span>

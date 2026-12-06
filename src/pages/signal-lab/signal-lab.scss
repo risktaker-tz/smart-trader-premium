@@ -1,4 +1,10 @@
 .signal-lab {
+    // The tab shell clips overflow, so this page owns vertical scrolling.
+    box-sizing: border-box;
+    block-size: 100%;
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     max-width: 112rem;
     margin: 0 auto;
     padding: clamp(1.2rem, 3vw, 3rem);
