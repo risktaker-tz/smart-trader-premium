@@ -241,6 +241,13 @@ export class RiseFallSession extends DurableObject {
             .eq('id', id).eq('strategy_key', this.signalLab ? 'signal_lab_rise_fall' : STRATEGY).maybeSingle()) as Session | null;
     }
 
+    private async signalLabStopReason(id: string): Promise<string | null> {
+        const group = checked(await serviceClient().from('premium_signal_lab_layers')
+            .select('premium_signal_lab_groups!inner(stop_reason)').eq('session_id', id).maybeSingle());
+        const state = group?.premium_signal_lab_groups as unknown as { stop_reason: string | null } | null;
+        return state ? state.stop_reason : 'signal_lab_group_missing';
+    }
+
     private async openPosition(session: Session): Promise<Position | null> {
         return checked(await serviceClient().from('broker_contracts').select('id,intent_id,broker_contract_id,expiry_time,purchase_time,stake')
             .eq('session_id', session.id).eq('loginid', session.loginid).eq('status', 'open').maybeSingle());
@@ -384,11 +391,9 @@ export class RiseFallSession extends DurableObject {
                 await this.stop(session, 'signal_lab_timing_missing');
                 return;
             }
-            const group = checked(await client.from('premium_signal_lab_layers')
-                .select('premium_signal_lab_groups!inner(stop_reason)').eq('session_id', session.id).maybeSingle());
-            const state = group?.premium_signal_lab_groups as unknown as { stop_reason: string | null } | null;
-            if (!state || state.stop_reason) {
-                await this.stop(session, state?.stop_reason ?? 'signal_lab_group_missing');
+            const groupStop = await this.signalLabStopReason(session.id);
+            if (groupStop) {
+                await this.stop(session, groupStop);
                 return;
             }
             if (Date.now() < due) {
@@ -480,6 +485,17 @@ export class RiseFallSession extends DurableObject {
                 await this.stop(final, 'rise_fall_start_expired');
                 await this.storage.deleteAlarm();
                 return;
+            }
+            if (this.signalLab) {
+                const stopped = await this.signalLabStopReason(session.id);
+                const missed = syncDeadline !== null && Date.now() >= syncDeadline;
+                if (stopped || missed) {
+                    checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
+                        .eq('id', intent.id).eq('status', 'in_flight'));
+                    await this.stop(final, stopped ?? 'rise_fall_start_expired');
+                    await this.storage.deleteAlarm();
+                    return;
+                }
             }
             let purchase: BrokerPurchase;
             try {

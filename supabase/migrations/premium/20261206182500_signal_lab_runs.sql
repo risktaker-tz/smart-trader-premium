@@ -53,6 +53,8 @@ DECLARE
     v_entry TIMESTAMPTZ;
     v_epoch BIGINT;
     v_control_revision TIMESTAMPTZ;
+    v_min_seconds NUMERIC := 900;
+    v_min_setting TEXT;
     v_enrollment JSONB;
 BEGIN
     IF p_user_id IS NULL OR p_signal_id IS NULL OR p_request_id IS NULL OR p_connection_id IS NULL
@@ -78,6 +80,17 @@ BEGIN
     SELECT * INTO v_signal FROM public.premium_signal_lab_signals WHERE id = p_signal_id FOR SHARE;
     IF NOT FOUND OR v_signal.revision <> p_signal_revision THEN
         RAISE EXCEPTION 'Signal changed before Start' USING ERRCODE = '40001';
+    END IF;
+
+    SELECT btrim(value) INTO v_min_setting
+    FROM public.app_settings WHERE key = 'premium_min_autonomous_seconds';
+    IF v_min_setting ~ '^[0-9]{1,16}$' THEN
+        IF v_min_setting::NUMERIC BETWEEN 1 AND 9007199254740991 THEN
+            v_min_seconds := v_min_setting::NUMERIC;
+        END IF;
+    END IF;
+    IF v_signal.duration_seconds < v_min_seconds THEN
+        RAISE EXCEPTION 'Signal duration is below the Premium autonomous minimum' USING ERRCODE = '22023';
     END IF;
 
     IF public.fn_has_active_subscription(p_user_id) IS DISTINCT FROM TRUE THEN

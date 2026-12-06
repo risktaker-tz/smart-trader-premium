@@ -59,7 +59,8 @@ test('feed filters against closing time and excludes administrative columns', as
 
 test('publishes only supported market durations in either direction under the verified admin identity', async () => {
     const query = makeQuery({ username: 'verified-owner' });
-    const client = { from: jest.fn(() => query), rpc: jest.fn(async () => ({ data: { id: 'signal', created_by: 'private' } })) };
+    const client = { from: jest.fn(table => table === 'app_settings' ? makeQuery({ value: '900' }) : query),
+        rpc: jest.fn(async () => ({ data: { id: 'signal', created_by: 'private' } })) };
     auth.serviceClient.mockReturnValue(client);
     auth.isAdminSession.mockResolvedValue(true);
     getSignalCatalog.mockImplementation(async symbol => symbol ? {
@@ -79,5 +80,9 @@ test('publishes only supported market durations in either direction under the ve
     }));
     const unsupported = { ...args, duration_value: 30, ...suggestSignalLabSchedule({ duration: 30, unit: 'm', nowMs: Date.now() }) };
     expect((await run('POST', { action: 'publish', args: unsupported })).status).toBe(400);
+    const tooShort = { ...args, duration_value: 5, ...suggestSignalLabSchedule({ duration: 5, unit: 'm', nowMs: Date.now() }) };
+    const belowMinimum = await run('POST', { action: 'publish', args: tooShort });
+    expect(belowMinimum.status).toBe(400);
+    expect(belowMinimum.body.error).toMatch(/autonomous minimum/);
     expect(client.rpc).toHaveBeenCalledTimes(1);
 });

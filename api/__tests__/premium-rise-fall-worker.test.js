@@ -495,3 +495,21 @@ test('Signal Lab never submits after missing the configured entry or reaching a 
     expect(env.buys).toHaveLength(0);
     expect(fenced.state.stop_reason).toBe('take_profit');
 });
+
+test('Signal Lab cancels an unsubmitted claim if another layer reaches the shared stop', async () => {
+    const env = setup();
+    const layer = env.session('race-stop', true, now);
+    const rpc = env.db.rpc;
+    env.db.rpc = async (name, args) => {
+        const result = await rpc(name, args);
+        if (name === 'fn_claim_premium_signal_lab_purchase') {
+            env.db.tables.premium_signal_lab_layers[0].premium_signal_lab_groups.stop_reason = 'take_profit';
+        }
+        return result;
+    };
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(env.db.tables.trade_intents[0].status).toBe('cancelled');
+    expect(layer.state.stop_reason).toBe('take_profit');
+});
