@@ -3,7 +3,7 @@
   "short_name": "ST Premium",
   "id": "/premium/",
   "description": "The Smart Traders Premium member workspace and guides.",
-  "start_url": "/premium/",
+  "start_url": "/premium/?source=premium-launcher",
   "scope": "/premium/",
   "display": "standalone",
   "background_color": "#0b0e18",

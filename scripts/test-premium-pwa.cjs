@@ -19,7 +19,7 @@ const entry = ctx.exports.default;
 
 test('keeps a distinct existing Premium install ID and local assets', () => {
     for (const [key, value] of Object.entries({
-        name: 'Smart Traders Premium', id: '/premium/', start_url: '/premium/', scope: '/premium/', display: 'standalone',
+        name: 'Smart Traders Premium', id: '/premium/', start_url: '/premium/?source=premium-launcher', scope: '/premium/', display: 'standalone',
     })) assert.equal(manifest[key], value);
     assert.ok(manifest.icons.every(icon => icon.src.startsWith('/premium/')));
     assert.ok(['192x192', '512x512'].every(size => manifest.icons.some(icon => icon.sizes === size)));
