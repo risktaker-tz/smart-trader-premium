@@ -99,7 +99,7 @@ module.exports = async (req, res) => {
                 return sendJson(res, 503, { error: 'Autonomous trading is currently disabled' });
             }
 
-            // --- Mode boundary: >= 15 minutes for autonomous, supervised otherwise ---
+            // Autonomous sessions follow the editable minimum; supervised sessions are unchanged.
             if (mode === 'autonomous' && durationSeconds < settings.minAutonomousSeconds) {
                 return sendJson(res, 400, {
                     error: `Autonomous mode requires contract duration of at least ${settings.minAutonomousSeconds / 60} minutes`,

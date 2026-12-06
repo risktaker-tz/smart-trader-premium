@@ -5,6 +5,7 @@
  * by the SQL functions themselves; role checks are enforced here (owner-admin
  * only in this release).
  */
+const { parseMinAutonomousSeconds } = require('./_autonomous_duration');
 const { RISE_FALL_SERVER_SETTING, RISE_FALL_SERVER_DEFAULT } = require('./_rise_fall_control');
 const { publishStrategy } = require('./_strategy_posts');
 const { validateChannelPayload } = require('./_contact_validation');
@@ -335,6 +336,9 @@ module.exports = async (req, res) => {
                     return sendJson(res, 400, { error: 'Only premium_* settings can be changed here' });
                 }
                 const value = String(args.value);
+                if (key === 'premium_min_autonomous_seconds' && parseMinAutonomousSeconds(value) === null) {
+                    return sendJson(res, 400, { error: 'Minimum autonomous contract seconds must be a positive whole number' });
+                }
                 if (key === RISE_FALL_SERVER_SETTING && !['true', 'false'].includes(value)) {
                     return sendJson(res, 400, { error: 'Rise/Fall server trading must be true or false' });
                 }

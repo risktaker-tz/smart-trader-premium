@@ -12,6 +12,7 @@
  */
 const { createClient } = require('@supabase/supabase-js');
 const crypto = require('crypto');
+const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
 const {
     consumeRateLimit,
     getBearerToken,
@@ -111,7 +112,7 @@ const getEntitlement = async supabase => {
     return {
         globalNewBuysEnabled: settings.premium_global_new_buys_enabled === 'true',
         autonomousEnabled: settings.premium_autonomous_enabled !== 'false',
-        minAutonomousSeconds: Number(settings.premium_min_autonomous_seconds || 900),
+        minAutonomousSeconds: resolveMinAutonomousSeconds(settings.premium_min_autonomous_seconds),
         maxRecoveryRounds: Number(settings.premium_max_recovery_rounds || 8),
         maxTradesPerSession: Number(settings.premium_max_trades_per_session || 500),
     };

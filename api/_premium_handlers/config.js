@@ -1,3 +1,4 @@
+const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
 const { getStrategyPosts, readStrategySettings } = require('./_strategy_posts');
 const { serviceClient, getAppSettings, consumeRateLimit, prepareCors, sendJson } = require('./_prem');
 
@@ -26,7 +27,7 @@ module.exports = async (req, res) => {
             app_name: settings.app_name || 'Smart Traders Premium',
             theme_selector_enabled: settings.theme_selector_enabled !== 'false',
             community_modal_enabled: settings.community_modal_enabled !== 'false',
-            min_autonomous_seconds: Number(settings.premium_min_autonomous_seconds || 900),
+            min_autonomous_seconds: resolveMinAutonomousSeconds(settings.premium_min_autonomous_seconds),
             server_time: new Date().toISOString(),
         });
     } catch (error) {
