@@ -4,6 +4,8 @@ import { useStore } from '@/hooks/useStore';
 import { LegacyChevronRight1pxIcon } from '@deriv/quill-icons/Legacy';
 import { MenuItem, Text, useDevice } from '@deriv-com/ui';
 import useMobileMenuConfig from './use-mobile-menu-config';
+import { usePremiumAccess } from '@/components/premium/premium-context';
+import PremiumInstallAction from './premium-install-action';
 
 type TMenuContentProps = {
     onOpenSubmenu?: (submenu: string) => void;
@@ -15,6 +17,7 @@ type TMenuContentProps = {
 const MenuContent = observer(({ onOpenSubmenu, onCloseDrawer, onOpenCommunityModal, onLogout }: TMenuContentProps) => {
     const { isDesktop } = useDevice();
     const { client } = useStore();
+    const { state } = usePremiumAccess();
     const textSize = isDesktop ? 'sm' : 'md';
     const { config, footerConfig } = useMobileMenuConfig(client, onLogout, onCloseDrawer, onOpenCommunityModal);
 
@@ -107,6 +110,11 @@ const MenuContent = observer(({ onOpenSubmenu, onCloseDrawer, onOpenCommunityMod
                         </div>
                     );
                 })}
+                {state === 'approved' && (
+                    <div className='mobile-menu__content__items--padding'>
+                        <PremiumInstallAction />
+                    </div>
+                )}
             </div>
             {footerConfig.length > 0 && (
                 <div className='mobile-menu__content__logout'>

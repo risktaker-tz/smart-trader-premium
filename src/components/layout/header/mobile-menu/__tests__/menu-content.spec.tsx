@@ -4,6 +4,9 @@ import { mock_ws } from '@/utils/mock';
 import { useDevice } from '@deriv-com/ui';
 import { render, screen } from '@testing-library/react';
 import MenuContent from '../menu-content';
+import { usePremiumAccess } from '@/components/premium/premium-context';
+
+jest.mock('@/components/premium/premium-context', () => ({ usePremiumAccess: jest.fn(() => ({ state: 'signed_out' })) }));
 
 jest.mock('@deriv-com/ui', () => ({
     ...jest.requireActual('@deriv-com/ui'),
@@ -35,6 +38,16 @@ describe('MenuContent Component', () => {
         // The theme entry was renamed from "Dark theme" to "Color modes & themes"
         // when the theme selector became a user-facing control.
         expect(screen.getByText(/Color modes & themes/)).toBeInTheDocument();
+    });
+
+    it('offers Install App only in the signed-in Premium member menu', () => {
+        (usePremiumAccess as jest.Mock).mockReturnValueOnce({ state: 'approved' });
+        const { unmount } = render(<MenuContent />, { wrapper });
+        expect(screen.getByRole('button', { name: 'Install App' })).toBeInTheDocument();
+        unmount();
+        (usePremiumAccess as jest.Mock).mockReturnValueOnce({ state: 'signed_out' });
+        render(<MenuContent />, { wrapper });
+        expect(screen.queryByRole('button', { name: 'Install App' })).not.toBeInTheDocument();
     });
 
     it('adjusts text size for mobile devices', () => {

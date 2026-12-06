@@ -72,14 +72,14 @@ export default function PremiumInstallAction() {
 
     if (installedPremium) return null;
     return (
-        <div style={{ marginTop: '1rem' }}>
-            <button type='button' className='mkt-btn mkt-btn--ghost' onClick={() => void install()}
+        <div className='premium-install-menu'>
+            <button type='button' className='premium-install-menu__button' onClick={() => void install()}
                 aria-controls={hasPrompt ? undefined : helpId} aria-expanded={hasPrompt ? undefined : showHelp}>
-                Install Smart Traders Premium
+                Install App
             </button>
-            {showHelp && <div id={helpId}>
+            {showHelp && <div id={helpId} className='premium-install-menu__help'>
                 <p role='status'>{steps[platform]} The main Smart Traders app stays installed.</p>
-                {platform === 'android' && <a className='mkt-btn mkt-btn--ghost' href={chromeUrl}>Open Premium in Chrome</a>}
+                {platform === 'android' && <a href={chromeUrl}>Open Premium in Chrome</a>}
             </div>}
         </div>
     );
