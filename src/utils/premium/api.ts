@@ -40,11 +40,12 @@ export const premiumRequest = async <T = any>(
 // avoid mixing action spaces with the legacy admin RPC whitelist.
 export const premiumAdminAction = async <T = any>(
     action: string,
-    args: Record<string, unknown> = {}
+    args: Record<string, unknown> = {},
+    endpoint: 'admin' | 'posts' = 'admin'
 ): Promise<{ ok: boolean; data: T | null; error?: string }> => {
     try {
         const token = sessionStorage.getItem('admin_session_token');
-        const response = await fetch(`${API_BASE}/admin`, {
+        const response = await fetch(`${API_BASE}/${endpoint}`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
             body: JSON.stringify({ action, args }),
