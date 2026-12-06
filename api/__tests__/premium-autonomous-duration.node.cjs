@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const { DEFAULT_MIN_AUTONOMOUS_SECONDS, parseMinAutonomousSeconds, resolveMinAutonomousSeconds } =
     require('../_premium_handlers/_autonomous_duration');
 
-test('the missing-setting default is five minutes', () => {
-    assert.equal(DEFAULT_MIN_AUTONOMOUS_SECONDS, 300);
+test('the missing-setting default is fifteen minutes', () => {
+    assert.equal(DEFAULT_MIN_AUTONOMOUS_SECONDS, 900);
     for (const value of [undefined, null, '', 'junk', '0', '-1', '2.5', 'Infinity']) {
         assert.equal(parseMinAutonomousSeconds(value), null);
-        assert.equal(resolveMinAutonomousSeconds(value), 300);
+        assert.equal(resolveMinAutonomousSeconds(value), 900);
     }
 });
 
@@ -25,7 +25,7 @@ test('API config and Worker session entitlement share the duration default; sess
     }
     const sessions = fs.readFileSync('api/_premium_handlers/sessions.js', 'utf8');
     assert.match(sessions, /mode === 'autonomous' && durationSeconds < settings\.minAutonomousSeconds/);
-    assert.ok(299 < resolveMinAutonomousSeconds());
-    assert.equal(300 < resolveMinAutonomousSeconds(), false);
+    assert.ok(899 < resolveMinAutonomousSeconds());
+    assert.equal(900 < resolveMinAutonomousSeconds(), false);
     assert.ok(300 < resolveMinAutonomousSeconds('600'));
 });

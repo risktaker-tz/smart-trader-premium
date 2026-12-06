@@ -1,4 +1,4 @@
-const DEFAULT_MIN_AUTONOMOUS_SECONDS = 300;
+const DEFAULT_MIN_AUTONOMOUS_SECONDS = 900;
 
 const parseMinAutonomousSeconds = value => {
     const raw = String(value ?? '').trim();
