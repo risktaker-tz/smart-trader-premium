@@ -11,6 +11,7 @@ describe('premium navigation tabs', () => {
             DBOT_TABS.BOT_BUILDER,
             DBOT_TABS.CHART,
             DBOT_TABS.DIGIT_TRADING_LAB,
+            DBOT_TABS.SIGNAL_LAB,
             DBOT_TABS.TRADING_VIEW,
         ]);
         expect(RENDERED_TAB_ORDER).toEqual([...PREMIUM_ALLOWED_TABS]);
@@ -63,3 +64,4 @@ describe('premium navigation tabs', () => {
         }
     });
 });
+

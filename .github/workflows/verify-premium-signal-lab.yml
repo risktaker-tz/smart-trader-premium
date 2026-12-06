@@ -57,6 +57,7 @@ jobs:
           src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
           src/pages/range-trader/__tests__/activity-display.spec.ts
           src/pages/home/__tests__/home.spec.tsx
+          src/pages/main/__tests__/navigation-tabs.spec.ts
           src/pages/signals/__tests__/signals-feed.spec.tsx
           src/pages/guides/__tests__/guides-page.spec.tsx
       - name: Build the production candidate

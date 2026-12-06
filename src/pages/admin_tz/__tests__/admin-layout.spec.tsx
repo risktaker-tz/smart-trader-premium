@@ -97,6 +97,7 @@ const EXPECTED_TAB_ORDER = [
     'Audit & Security',
     'Contact Channels',
     'Premium Posts',
+    'Signal Lab',
     'Statistics',
     'Bots Management',
     'Trading Lab Histogram Configuration',
@@ -212,3 +213,4 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
         expect(within(content).queryByText('Histogram Configuration')).toBeNull();
     });
 });
+

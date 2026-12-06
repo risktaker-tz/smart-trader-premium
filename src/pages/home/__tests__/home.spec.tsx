@@ -52,7 +52,11 @@ describe('<Home /> shortcuts', () => {
         await userEvent.click(screen.getByRole('button', { name: /Trading Lab/i }));
         expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.DIGIT_TRADING_LAB);
 
+        await userEvent.click(screen.getByRole('button', { name: /Signal Lab/i }));
+        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.SIGNAL_LAB);
+
         await userEvent.click(screen.getByRole('button', { name: /Guides/i }));
         expect(screen.getByText('/guides')).toBeInTheDocument();
     });
 });
+
