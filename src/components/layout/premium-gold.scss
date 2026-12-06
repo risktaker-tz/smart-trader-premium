@@ -1,0 +1,73 @@
+// Premium member chrome only. Preserve component fills, status chips,
+// interaction colors, page geometry and user-selected theme palettes.
+.premium-gold-shell {
+    --premium-gold-edge: #9e741e;
+    --premium-gold-menu: #93691f;
+
+    :is(
+        .smart-home__card,
+        .smart-home__notification-card,
+        .premium-status-card,
+        .premium-card,
+        .dtl__collapsible-card,
+        .dtl__histogram-card,
+        .dtl__barrier-card,
+        .signal-lab__card,
+        .signal-lab__layer,
+        .signal-lab__no-signals,
+        .premium-guides .premium-posts article,
+        .learning-materials__track
+    ) {
+        border-color: var(--premium-gold-edge);
+    }
+
+    .premium-status-card {
+        position: relative;
+
+        &::before {
+            content: '';
+            position: absolute;
+            inset-block-start: -1px;
+            inset-inline: 20%;
+            block-size: 2px;
+            border-radius: 2px;
+            background: linear-gradient(90deg, transparent, var(--premium-gold-menu), transparent);
+            pointer-events: none;
+        }
+    }
+
+    :is(.app-header, .dc-tabs__list--main__tabs) {
+        outline: 1px solid var(--premium-gold-edge);
+        outline-offset: -1px;
+    }
+
+    .dc-tabs__item--main__tabs {
+        border-inline-end-color: var(--premium-gold-edge);
+    }
+
+    .mobile-menu__toggle {
+        border-inline-end-color: var(--premium-gold-edge);
+
+        button svg,
+        button svg path:not([fill='none']) {
+            fill: var(--premium-gold-menu);
+        }
+
+        button svg [stroke]:not([stroke='none']) {
+            stroke: var(--premium-gold-menu);
+        }
+    }
+}
+
+.theme--dark .premium-gold-shell,
+.premium-gold-shell.theme--dark {
+    --premium-gold-edge: #c9a454;
+    --premium-gold-menu: #e7c780;
+}
+
+@media (forced-colors: active) {
+    .premium-gold-shell {
+        --premium-gold-edge: CanvasText;
+        --premium-gold-menu: ButtonText;
+    }
+}

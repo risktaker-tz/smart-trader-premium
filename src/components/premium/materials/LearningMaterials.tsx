@@ -48,13 +48,15 @@ function GalleryTrack({ topic, kind, theme, reduced }: {
     const track = useRef<HTMLDivElement>(null);
     const swipe = useRef<number | null>(null);
     const suppressClick = useRef(false);
+    const keyboardMove = useRef(false);
+    const [hasSlideFocus, setHasSlideFocus] = useState(false);
     const paused = pause ?? reduced;
     const move = (delta: number) => setIndex(current => (current + delta + labels.length) % labels.length);
     useEffect(() => {
-        if (paused || kind === 'reader' || labels.length < 2) return;
+        if (paused || hasSlideFocus || kind === 'reader' || labels.length < 2) return;
         const timer = window.setTimeout(() => setIndex(current => (current + 1) % labels.length), ROTATION_MS);
         return () => window.clearTimeout(timer);
-    }, [index, kind, labels.length, paused]);
+    }, [hasSlideFocus, index, kind, labels.length, paused]);
     useEffect(() => {
         setVisited(current => {
             const next = new Set([index, (index + 1) % labels.length].filter(value => !current.has(value)));
@@ -63,12 +65,22 @@ function GalleryTrack({ topic, kind, theme, reduced }: {
         const element = track.current;
         const target = element?.children[index] as HTMLElement | undefined;
         if (element && target) {
+            if (keyboardMove.current) {
+                keyboardMove.current = false;
+                target.focus({ preventScroll: true });
+            }
             const left = element.scrollLeft + target.getBoundingClientRect().left - element.getBoundingClientRect().left - element.clientLeft;
             element.scrollTo({ left, behavior: reduced ? 'instant' : 'smooth' });
         }
     }, [index, labels.length, reduced, theme]);
     if (!labels.length) return null;
-    return <section className='learning-materials__gallery' aria-label={kind === 'card' ? 'Gallery Track' : 'Reading edition'}>
+    return <section className='learning-materials__gallery' aria-label={kind === 'card' ? 'Gallery Track' : 'Reading edition'}
+        onFocus={event => {
+            if (event.target.matches(':focus-visible')) setHasSlideFocus(true);
+        }}
+        onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget)) setHasSlideFocus(false);
+        }}>
         <div className='learning-materials__track' ref={track} data-theme={theme}>
             {labels.map((label, i) => <button type='button' key={i} tabIndex={i === index ? 0 : -1} aria-hidden={i !== index}
                 aria-label={kind === 'card' ? `${label}. ${paused ? 'Resume' : 'Pause'} gallery` : label}
@@ -83,19 +95,22 @@ function GalleryTrack({ topic, kind, theme, reduced }: {
                     if (Math.abs(travel) >= 42) { suppressClick.current = true; move(travel < 0 ? 1 : -1); }
                 }}
                 onKeyDown={event => {
-                    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-                        event.preventDefault(); move(event.key === 'ArrowLeft' ? -1 : 1);
-                    }
+                    if (labels.length < 2 || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+                    event.preventDefault();
+                    const next = event.key === 'Home' ? 0 : event.key === 'End' ? labels.length - 1 :
+                        (index + (event.key === 'ArrowLeft' ? -1 : 1) + labels.length) % labels.length;
+                    if (next === index) return;
+                    keyboardMove.current = true;
+                    setIndex(next);
+                    setHasSlideFocus(true);
                 }}>
                 {visited.has(i) ?
                     <ProtectedArtwork key={`${theme}:${kind}:${i}`} topic={topic.slug} kind={kind} theme={theme} index={i} label={label} /> : null}
             </button>)}
         </div>
-        <div className='learning-materials__controls'>
-            <button type='button' onClick={() => move(-1)} aria-label='Previous card'>‹</button>
-            <span aria-live={paused || kind === 'reader' ? 'polite' : 'off'}>{index + 1} / {labels.length} · {labels[index]}</span>
-            <button type='button' onClick={() => move(1)} aria-label='Next card'>›</button>
-        </div>
+        <span className='learning-materials__announcement' aria-live={paused || hasSlideFocus || kind === 'reader' ? 'polite' : 'off'}>
+            {index + 1} of {labels.length}: {labels[index]}
+        </span>
     </section>;
 }
 
@@ -131,7 +146,7 @@ export default function LearningMaterials() {
             {topic.readerPages.length > 0 && <button type='button' onClick={() => setReader(value => !value)}>
                 {reader ? 'Back to gallery' : 'Open reading edition'}
             </button>}
-            {!(reader && topic.readerPages.length) && <p className='learning-materials__hint'>Tap the artwork to pause or resume.</p>}
+            {!(reader && topic.readerPages.length) && <p className='learning-materials__hint'>Swipe to browse. Tap to pause or resume.</p>}
             <GalleryTrack key={`${topic.slug}:${reader}:${preference.theme}`} topic={topic} kind={reader && topic.readerPages.length ? 'reader' : 'card'} {...preference} />
         </>}
     </main>;

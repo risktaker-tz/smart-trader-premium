@@ -17,6 +17,7 @@ import BubbleLabOverlay from '@/components/bubble-lab/BubbleLabOverlay';
 import { PremiumProvider } from '@/components/premium/premium-context';
 import PremiumGate from '@/components/premium/premium-gate';
 import './layout.scss';
+import './premium-gold.scss';
 
 const Layout = observer(() => {
     const { isDesktop } = useDevice();
@@ -29,6 +30,9 @@ const Layout = observer(() => {
     const pathname = window.location.pathname;
     const isCallbackPage = pathname === '/callback' || pathname === `${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`;
     const isAdminPage = pathname.startsWith('/admin_tz') || pathname.startsWith('/adminTZ');
+    // Only the mounted Premium application gets the gold finish, not the
+    // public marketing pages, the root Smart Traders app or administration.
+    const isPremiumAppPath = /^\/premium\/(?:home|guides|materials|tutorials)(?:\/|$)/.test(pathname);
 
     const isLoggedInCookie = Cookies.get('logged_state') === 'true';
     const isEndpointPage = pathname.includes('endpoint');
@@ -187,7 +191,7 @@ const Layout = observer(() => {
 
     return (
         <PremiumProvider>
-            <div className={clsx('layout', 'mobile-viewport-fix', { responsive: isDesktop })}>
+            <div className={clsx('layout', 'mobile-viewport-fix', { responsive: isDesktop, 'premium-gold-shell': isPremiumAppPath })}>
                 {!isCallbackPage && !isAdminPage && <AppHeader isAuthenticating={isAuthenticating || !isInitialAuthCheckComplete} />}
                 <Body>
                     {/* Premium membership gate: unverified / pending / suspended
