@@ -162,7 +162,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         <section className='smart-home' aria-label={localize('Smart Traders Premium home')}>
             <div className='smart-home__topbar'>
                 <div className='smart-home__brand-line'>
-                    <img className='smart-home__brand-mark' src={SMART_TRADERS_MARK_SRC} alt='' />
+                    <img className='smart-home__brand-mark premium-in-app-brand' src={SMART_TRADERS_MARK_SRC} alt='' />
                     <span className='smart-home__brand-name'>SMART TRADERS PREMIUM</span>
                 </div>
                 <div className='smart-home__account-line'>

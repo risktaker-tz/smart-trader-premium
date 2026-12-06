@@ -236,11 +236,30 @@
     line-height: 1.55;
 }
 
+/* The clipped mark uses the same published Gilded Porcelain artwork.
+   Nearest light/dark scope wins (a Home override does not change the header).
+   Keep the install/manifest icon and public marketing art unchanged. */
+.theme--dark {
+    --premium-in-app-brand-clip: inset(13.6% 13.1% 13.1% 12.5% round 12%);
+    --premium-in-app-brand-scale: scale(1.26);
+}
+
+.theme--light {
+    --premium-in-app-brand-clip: none;
+    --premium-in-app-brand-scale: none;
+}
+
+.premium-in-app-brand {
+    clip-path: var(--premium-in-app-brand-clip, none);
+    transform: var(--premium-in-app-brand-scale, none);
+}
+
 /* Home subscription status card */
 .premium-status-card {
-    border: 1px solid var(--prem-line);
+    border: 1px solid var(--smart-home-card-border, var(--border-normal, var(--prem-line)));
     border-radius: 12px;
-    background: var(--prem-surface);
+    background: var(--smart-home-status-card-bg, var(--general-main-3, var(--prem-surface)));
+    color: var(--smart-home-text, var(--text-general, var(--prem-ink)));
     padding: 14px 16px;
     display: flex;
     flex-wrap: wrap;
@@ -279,9 +298,14 @@
     color: var(--prem-warn);
 }
 
+.premium-status-card .premium-status-card__chip {
+    // Retain status color as a tint; text uses the selected theme for contrast.
+    color: inherit;
+}
+
 .premium-status-card__meta {
     font-size: 0.8rem;
-    color: var(--prem-muted);
+    color: var(--smart-home-muted, var(--text-less-prominent, var(--prem-muted)));
 }
 
 /* Tables (Active Trades / Journal / Admin) */

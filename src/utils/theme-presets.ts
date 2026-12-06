@@ -450,6 +450,7 @@ export const deriveSmartHomeThemeVariables = (preset: TThemePreset): Record<stri
     '--smart-home-logo-shadow': hexToRgba(preset.accent, 0.22),
     '--smart-home-eyebrow': preset.accent,
     '--smart-home-card-bg': hexToRgba(preset.bg, 0.78),
+    '--smart-home-status-card-bg': preset.panel,
     '--smart-home-card-border': hexToRgba(preset.text, 0.09),
     '--smart-home-card-shadow': hexToRgba(preset.accent2, 0.11),
     '--smart-home-card-caption': hexToRgba(preset.text, 0.62),

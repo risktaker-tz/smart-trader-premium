@@ -7,7 +7,7 @@ export const AppLogo = () => {
             <img 
                 src={SMART_TRADERS_MARK_SRC}
                 alt='Smart Traders Premium'
-                className='app-header__logo-image'
+                className='app-header__logo-image premium-in-app-brand'
             />
         </div>
     );
