@@ -1,0 +1,48 @@
+name: Verify Premium Android package
+
+on:
+  push:
+    branches: [codex/premium-android-package-verify]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Verify unsigned Android package
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          target=android/premium/app/src/main/res/drawable-nodpi
+          mkdir -p "$target"
+          install -m 644 public/custom-logos/champagne-rim-512.png "$target/premium_icon.png"
+          gradle -p android/premium --no-daemon assembleRelease
+          apk=android/premium/app/build/outputs/apk/release/app-release-unsigned.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          unzip -tq "$apk"
+          "$tools/aapt2" dump badging "$apk" | tee "$RUNNER_TEMP/premium-apk-badging"
+          grep -F "package: name='site.dsmarttraders.premium'" "$RUNNER_TEMP/premium-apk-badging"
+          grep -F "launchable-activity: name='site.dsmarttraders.premium.MainActivity'" "$RUNNER_TEMP/premium-apk-badging"
+          "$tools/aapt2" dump permissions "$apk" | tee "$RUNNER_TEMP/premium-apk-permissions"
+          ! grep -F uses-permission "$RUNNER_TEMP/premium-apk-permissions"
+          ! "$tools/apksigner" verify "$apk"
+          sha256sum "$apk" > "$RUNNER_TEMP/premium-unsigned-apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: premium-android-unsigned-verification-only
+          retention-days: 3
+          path: |
+            android/premium/app/build/outputs/apk/release/app-release-unsigned.apk
+            ${{ runner.temp }}/premium-unsigned-apk.sha256
