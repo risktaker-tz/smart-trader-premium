@@ -29,7 +29,7 @@ export interface Env {
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z-]+)$/;
 const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
-const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|manifest\.json|preboot\.js|admin-manifest\.json|release\.json)$)/;
+const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|offline\.html|manifest\.json|preboot\.js|admin-manifest\.json|release\.json)$)/;
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -50,6 +50,12 @@ export default {
         if (!isPremiumPath) {
             if (isPublicHost) return fetch(request);
             if (path !== '/healthz') return jsonResponse({ error: 'Not found' }, 404);
+        }
+
+        // /premium (without the slash) is outside the manifest and SW scope.
+        if (url.pathname === '/premium' && (request.method === 'GET' || request.method === 'HEAD')) {
+            url.pathname = '/premium/';
+            return Response.redirect(url.href, 307);
         }
 
         if (path === '/premium/healthz' || path === '/healthz') {
@@ -97,7 +103,7 @@ export default {
         const isAsset = ASSET_PATH.test(relativePath);
         assetUrl.pathname = isAsset ? relativePath : '/index.html';
         const response = await env.ASSETS.fetch(new Request(assetUrl, request));
-        if (isAsset && response.headers.get('Content-Type')?.includes('text/html')) {
+        if (isAsset && relativePath !== '/offline.html' && response.headers.get('Content-Type')?.includes('text/html')) {
             return jsonResponse({ error: 'Asset not found' }, 404);
         }
         return response;

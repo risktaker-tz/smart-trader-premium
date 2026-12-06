@@ -19,32 +19,18 @@ performVersionCheck();
 // Register Service Worker for PWA
 if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register(`${process.env.PREMIUM_BASE_PATH || '/premium'}/service-worker.js`).catch(() => {
+        const scope = `${(process.env.PREMIUM_BASE_PATH || '/premium').replace(/\/$/, '')}/`;
+        navigator.serviceWorker.register(`${scope}service-worker.js`, { scope }).catch(() => {
             // Service Worker registration failed silently
         });
     });
 }
 
-// Global PWA install prompt handler
-// Store the deferred prompt globally so it can be accessed by components
+// The Premium preboot script captures the browser event before this bundle loads.
 declare global {
     interface Window {
         deferredPrompt?: any;
     }
-}
-
-if (typeof window !== 'undefined') {
-    window.addEventListener('beforeinstallprompt', (e: Event) => {
-        e.preventDefault();
-        window.deferredPrompt = e;
-        // Also store in sessionStorage as backup
-        sessionStorage.setItem('deferredPrompt', 'true');
-    });
-
-    window.addEventListener('appinstalled', () => {
-        window.deferredPrompt = null;
-        sessionStorage.removeItem('deferredPrompt');
-    });
 }
 
 const APP_SETTINGS_TIMEOUT_MS = 2500;

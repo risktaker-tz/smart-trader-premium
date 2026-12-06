@@ -1,3 +1,16 @@
+// Capture the browser’s install prompt before the app bundle starts.
+(function () {
+    window.addEventListener('beforeinstallprompt', function (event) {
+        event.preventDefault();
+        window.deferredPrompt = event;
+        window.dispatchEvent(new Event('premium:install-change'));
+    });
+    window.addEventListener('appinstalled', function () {
+        window.deferredPrompt = null;
+        window.dispatchEvent(new Event('premium:install-change'));
+    });
+})();
+
 (function () {
     var createMemoryStorage = function () {
         var values = {};

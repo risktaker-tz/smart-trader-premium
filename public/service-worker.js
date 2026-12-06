@@ -1,13 +1,9 @@
-// Service Worker for The smart Traders PWA
+// Service Worker for Smart Traders Premium
 const CACHE_PREFIX = 'dsmart-traders-premium-';
-const CACHE_NAME = `${CACHE_PREFIX}v1`;
+const CACHE_NAME = `${CACHE_PREFIX}v2`;
 const SCOPE = new URL(self.registration.scope);
 const urlsToCache = [
-  '/manifest.json',
-  '/admin-manifest.json',
-  '/admin-install.html',
-  '/admin-install.js',
-  '/front-channel.js',
+  '/offline.html',
   '/custom-logos/192X192-TST.png',
   '/custom-logos/512X512-TST.png',
   '/custom-logos/header-logo-original.png',
@@ -49,9 +45,13 @@ const notifyClients = async (payload) => {
 self.addEventListener('fetch', (event) => {
   const requestUrl = new URL(event.request.url);
 
-  if (requestUrl.origin !== SCOPE.origin || !requestUrl.pathname.startsWith(SCOPE.pathname)) {
+  if (event.request.method !== 'GET' || requestUrl.origin !== SCOPE.origin || !requestUrl.pathname.startsWith(SCOPE.pathname)) {
     return;
   }
+
+  // Never serve a previous manifest or cache authenticated trading API responses.
+  const path = requestUrl.pathname.slice(SCOPE.pathname.length);
+  if (path === 'manifest.json' || path === 'admin-manifest.json' || path.startsWith('api/')) return;
 
   // Navigation requests (HTML) - always use network so deployed app shell stays fresh.
   if (event.request.mode === 'navigate') {

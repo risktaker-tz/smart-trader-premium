@@ -2,6 +2,7 @@ import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
+import PremiumInstallAction from './PremiumInstallAction';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
@@ -127,6 +128,7 @@ const MarketingHome = () => {
                                 Explore Services
                             </a>
                         </div>
+                        <PremiumInstallAction />
                     </div>
                     <div className='mkt-hero__art'>
                         <div className='mkt-hero__panel-head'>

@@ -1,8 +1,8 @@
 {
-  "name": "The smart Traders",
-  "short_name": "The smart Traders",
+  "name": "Smart Traders Premium",
+  "short_name": "ST Premium",
   "id": "/premium/",
-  "description": "Automate Your Trades | The smart Traders - Access ready made trading bots with advanced trading strategies and tools to increase your trading success.",
+  "description": "The Smart Traders Premium member workspace and guides.",
   "start_url": "/premium/",
   "scope": "/premium/",
   "display": "standalone",
@@ -11,19 +11,19 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "./custom-logos/512X512-TST.png",
+      "src": "/premium/custom-logos/512X512-TST.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     },
     {
-      "src": "./custom-logos/512X512-TST.png",
+      "src": "/premium/custom-logos/512X512-TST.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./custom-logos/192X192-TST.png",
+      "src": "/premium/custom-logos/192X192-TST.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
