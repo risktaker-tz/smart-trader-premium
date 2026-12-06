@@ -1,12 +1,13 @@
 // Service Worker for Smart Traders Premium
 const CACHE_PREFIX = 'dsmart-traders-premium-';
-const CACHE_NAME = `${CACHE_PREFIX}v2`;
+const CACHE_NAME = `${CACHE_PREFIX}v3`;
 const SCOPE = new URL(self.registration.scope);
 const urlsToCache = [
   '/offline.html',
-  '/custom-logos/192X192-TST.png',
-  '/custom-logos/512X512-TST.png',
-  '/custom-logos/header-logo-original.png',
+  '/custom-logos/champagne-rim-180.png',
+  '/custom-logos/champagne-rim-192.png',
+  '/custom-logos/champagne-rim-512.png',
+  '/custom-logos/champagne-rim-512-maskable.png',
 ].map(path => new URL(path.slice(1), SCOPE).href);
 
 // Install event - cache resources

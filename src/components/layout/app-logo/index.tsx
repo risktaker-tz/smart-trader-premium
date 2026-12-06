@@ -6,7 +6,7 @@ export const AppLogo = () => {
         <div className='app-header__logo'>
             <img 
                 src={SMART_TRADERS_MARK_SRC}
-                alt='The smart Traders logo'
+                alt='Smart Traders Premium'
                 className='app-header__logo-image'
             />
         </div>

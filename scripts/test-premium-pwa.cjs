@@ -56,3 +56,19 @@ test('serves Premium’s manifest, service worker, and fallback as assets, not S
         assert.equal(assetPath, path);
     }
 });
+
+test('Premium links use the versioned Champagne Rim artwork with valid PNG dimensions', () => {
+    for (const icon of manifest.icons) {
+        assert.match(icon.src, /^\/premium\/custom-logos\/champagne-rim-\d+(?:-maskable)?\.png$/);
+        const png = fs.readFileSync(icon.src.replace('/premium/', 'public/'));
+        assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+        assert.equal(png.readUInt32BE(16) + 'x' + png.readUInt32BE(20), icon.sizes);
+        assert.ok(worker.includes(icon.src.replace('/premium/', '/')));
+    }
+    const brand = fs.readFileSync('src/utils/premium/brand.ts', 'utf8');
+    assert.ok(brand.includes('champagne-rim-192.png'));
+    assert.ok(shell.includes('champagne-rim-180.png'));
+    const apple = fs.readFileSync('public/custom-logos/champagne-rim-180.png');
+    assert.equal(apple.readUInt32BE(16), 180);
+    assert.equal(apple.readUInt32BE(20), 180);
+});
