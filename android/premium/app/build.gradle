@@ -2,6 +2,7 @@ plugins { id 'com.android.application' version '8.7.3' }
 android {
     namespace 'site.dsmarttraders.premium'
     compileSdk 35
+    buildToolsVersion '35.0.0'
     defaultConfig {
         applicationId 'site.dsmarttraders.premium'
         minSdk 26
