@@ -35,6 +35,74 @@
         animation: signal-lab-reveal .42s ease-out;
     }
     &__showcase img { width: 6.4rem; height: 6.4rem; object-fit: contain; transform: rotateY(-14deg) rotateX(8deg); }
+    &__carousel { width: min(100%, 46rem); }
+    &__carousel-stage {
+        display: grid;
+        align-items: center;
+        min-height: 13.6rem;
+        perspective: 74rem;
+        overflow: clip;
+        overflow-clip-margin: .4rem;
+        --turn-in-x: 19%; --turn-in-angle: 29deg;
+        --turn-out-x: -19%; --turn-out-angle: -28deg;
+    }
+    &__carousel-stage[data-turn='back'] {
+        --turn-in-x: -19%; --turn-in-angle: -29deg;
+        --turn-out-x: 19%; --turn-out-angle: 28deg;
+    }
+    &__carousel-stage > * { grid-area: 1 / 1; }
+    &__carousel-controls { display: flex; gap: .7rem; padding-top: .7rem; flex-wrap: wrap; align-items: center; justify-content: center; }
+    &__workspace-card {
+        width: 100%;
+        min-height: 11rem;
+        position: relative;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: clamp(6rem, 22%, 10rem) minmax(0, 1fr) auto;
+        align-items: center;
+        gap: clamp(.6rem, 2vw, 1.4rem);
+        padding: 1rem clamp(1rem, 3vw, 1.7rem);
+        border: 1px solid #d8b67f;
+        border-radius: 1.2rem;
+        background: radial-gradient(ellipse at 8% 4%, #302c2d, #19191e 54%, #101015);
+        color: #f9efdf;
+        cursor: pointer;
+        text-align: start;
+        box-shadow: inset 0 0 0 1px #ecc98c2a, 0 .8rem 2rem #0004;
+        isolation: isolate;
+    }
+    &__workspace-card:focus-visible { outline: 2px solid var(--text-general); outline-offset: .35rem; }
+    &__workspace-card:hover { border-color: #ffe4b6; }
+    &__workspace-card--entering, &__logo-scene--entering { animation: signal-lab-gallery-in .58s cubic-bezier(.22, .77, .24, 1) both; z-index: 1; }
+    &__workspace-card--leaving, &__logo-scene--leaving { animation: signal-lab-gallery-out .53s cubic-bezier(.35, .08, .55, 1) both; pointer-events: none; }
+    &__logo-scene .signal-lab__showcase { animation: none; }
+    &__workspace-card--entering::after {
+        content: '';
+        position: absolute;
+        inset: -60% -35%;
+        z-index: 1;
+        pointer-events: none;
+        background: linear-gradient(112deg, transparent 40%, #ffe1a319 48%, #ffebc12a 50%, #ffe1a319 52%, transparent 60%);
+        animation: signal-lab-gallery-sheen 1.04s cubic-bezier(.3, .15, .45, 1) .12s both;
+    }
+    &__workspace-copy { display: grid; gap: .25rem; font-size: clamp(1.15rem, 3vw, 1.4rem); line-height: 1.35; position: relative; z-index: 2; }
+    &__workspace-copy strong { font-size: clamp(1.65rem, 5vw, 2.25rem); }
+    &__workspace-arrow { font-size: 2.6rem; line-height: 1; color: #eaca98; position: relative; z-index: 2; }
+    &__workspace-icon {
+        inline-size: 100%;
+        aspect-ratio: 1;
+        background-repeat: no-repeat;
+        background-size: var(--sprite-scale, 640%) auto;
+        background-position: var(--sprite-x) var(--sprite-y);
+        mask-image: radial-gradient(ellipse at center, #000 65%, transparent 99%);
+    }
+    &__workspace-icon--bot-builder { --sprite-x: 3.4%; --sprite-y: 30.2%; }
+    &__workspace-icon--signal-lab { --sprite-x: 80%; --sprite-y: 30.4%; }
+    &__workspace-icon--tradingview { --sprite-x: 15.4%; --sprite-y: 72%; }
+    &__workspace-icon--guides { --sprite-x: 61.8%; --sprite-y: 71.8%; }
+    &__workspace-icon--trading-lab {
+        --sprite-scale: 309%; --sprite-x: 11.9%; --sprite-y: 47%;
+    }
 }
 
 @keyframes signal-lab-reveal {
@@ -42,6 +110,25 @@
     to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes signal-lab-gallery-in {
+    from { opacity: 0; transform: translateX(var(--turn-in-x)) rotateY(var(--turn-in-angle)) scale(.91); }
+    22% { opacity: 0; }
+    to { opacity: 1; transform: translateX(0) rotateY(0) scale(1); }
+}
+
+@keyframes signal-lab-gallery-out {
+    from { opacity: 1; transform: translateX(0) rotateY(0) scale(1); }
+    67% { opacity: 0; }
+    to { opacity: 0; transform: translateX(var(--turn-out-x)) rotateY(var(--turn-out-angle)) scale(.91); }
+}
+
+@keyframes signal-lab-gallery-sheen {
+    from { transform: translateX(-72%); opacity: 0; }
+    32% { opacity: 1; }
+    to { transform: translateX(72%); opacity: 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
-    .signal-lab__showcase { animation: none; }
+    .signal-lab__showcase, .signal-lab__workspace-card--entering, .signal-lab__logo-scene--entering { animation: none; }
+    .signal-lab__workspace-card--leaving, .signal-lab__logo-scene--leaving, .signal-lab__workspace-card--entering::after { display: none; }
 }

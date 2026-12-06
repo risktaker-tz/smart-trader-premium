@@ -50,6 +50,7 @@ export default function AdminSignalLabPage() {
     const [serverTime, setServerTime] = useState(0);
     const [editing, setEditing] = useState<Signal>();
     const [previews, setPreviews] = useState<Preview[]>([]);
+    const [marketQuery, setMarketQuery] = useState('');
     const [duration, setDuration] = useState('');
     const [unit, setUnit] = useState<Unit>('m');
     const [family, setFamily] = useState<Contract>('rise_fall');
@@ -92,6 +93,7 @@ export default function AdminSignalLabPage() {
         generation.current += 1;
         setEditing(undefined);
         setPreviews([]);
+        setMarketQuery('');
         setDuration('');
         setUnit('m');
         setFamily('rise_fall');
@@ -125,6 +127,7 @@ export default function AdminSignalLabPage() {
     const beginEdit = (signal: Signal) => {
         generation.current += 1;
         setEditing(signal);
+        setMarketQuery('');
         setPreviews([{ symbol: signal.market_symbol, requestId: newId() }]);
         setDuration(String(signal.duration_value));
         setUnit(signal.duration_unit);
@@ -186,6 +189,16 @@ export default function AdminSignalLabPage() {
             </select>
         </label>
     );
+    const marketFilter = marketQuery.trim().toLocaleLowerCase();
+    const visibleMarkets = (catalog?.markets ?? []).filter(market =>
+        `${market.label} ${market.symbol} ${market.market_display_name ?? ''}`.toLocaleLowerCase().includes(marketFilter)
+    ).sort((left, right) => left.label.localeCompare(right.label, undefined, { numeric: true }));
+    const toggleMarket = (symbol: string, checked: boolean) => {
+        const draft = checked ? { symbol, requestId: newId() } : null;
+        setPreviews(current => draft
+            ? current.some(item => item.symbol === symbol) ? current : [...current, draft]
+            : current.filter(item => item.symbol !== symbol || item.published));
+    };
 
     return (
         <section className='premium-page'>
@@ -198,17 +211,27 @@ export default function AdminSignalLabPage() {
             {!catalog ? <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void load()}>Load market catalog</button> : (
                 <fieldset className='premium-card' disabled={busy}>
                     <legend>{editing ? 'Edit published signal · revision ' + editing.revision : 'Create signal'}</legend>
-                    <label className='premium-field'>Markets
-                        <select multiple size={6} disabled={Boolean(editing)} value={previews.map(item => item.symbol)}
-                            onChange={event => {
-                                const chosen = Array.from(event.currentTarget.selectedOptions, option => option.value);
-                                setPreviews(current => chosen.map(symbol => current.find(item => item.symbol === symbol) ?? { symbol, requestId: newId() }));
-                            }}>
-                            {catalog.markets.map(market => <option key={market.symbol} value={market.symbol}>
-                                {market.label} · {market.market_display_name ?? market.symbol}
-                            </option>)}
-                        </select>
-                    </label>
+                    <h3>Market &amp; contract</h3>
+                    {editing ? <p><strong>Market:</strong> {catalog.markets.find(m => m.symbol === editing.market_symbol)?.label ?? editing.market_symbol}</p> : (
+                        <details className='premium-card'>
+                            <summary>{previews.length ? `Markets selected: ${previews.length}` : 'Choose markets'}</summary>
+                            <label className='premium-field'>Search markets
+                                <input type='search' placeholder='Name or symbol' value={marketQuery}
+                                    onChange={event => setMarketQuery(event.target.value)} />
+                            </label>
+                            <div role='group' aria-label='Available markets' style={{ maxHeight: '16rem', overflowY: 'auto' }}>
+                                {visibleMarkets.length === 0 && <p>No markets match your search.</p>}
+                                {visibleMarkets.map(market => {
+                                    const selected = previews.find(item => item.symbol === market.symbol);
+                                    return <label key={market.symbol} style={{ display: 'flex', gap: '.6rem', alignItems: 'center', paddingBlock: '.4rem' }}>
+                                        <input type='checkbox' checked={Boolean(selected)} disabled={Boolean(selected?.published)}
+                                            onChange={event => toggleMarket(market.symbol, event.target.checked)} />
+                                        <span>{market.label} · {market.market_display_name ?? market.symbol}{selected?.published ? ' · Published' : ''}</span>
+                                    </label>;
+                                })}
+                            </div>
+                        </details>
+                    )}
                     <div className='premium-grid-2'>
                         <label className='premium-field'>Contract
                             <select disabled={Boolean(editing)} value={family} onChange={e => { setFamily(e.target.value as Contract); renewDrafts(); }}>
@@ -221,6 +244,9 @@ export default function AdminSignalLabPage() {
                                 <option value='CALL'>Rise</option><option value='PUT'>Fall</option>
                             </select>
                         </label>
+                    </div>
+                    <h3>Duration &amp; schedule</h3>
+                    <div className='premium-grid-2'>
                         <label className='premium-field'>Purchase duration
                             <input value={duration} type='number' min='1' placeholder='Choose duration'
                                 onChange={e => { const value = e.target.value; setDuration(value); renewDrafts(); void suggest(value, unit); }} />
@@ -242,12 +268,16 @@ export default function AdminSignalLabPage() {
                     <button type='button' className='premium-btn premium-btn--ghost' disabled={!duration}
                         onClick={() => { renewDrafts(); void suggest(duration, unit, true); }}>Suggest fresh timing</button>
                     <details>
-                        <summary>Trade settings</summary>
+                        <summary>Trade settings · stake, limits and money management</summary>
+                        <h4>Stake &amp; limits</h4>
                         <div className='premium-grid-2'>
                             {selectField('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
                             {settings.stakeMode === 'percentage' ? numberField('percentageStake', 'Balance percentage', '0.01') : numberField('baseStake', 'Basic stake', '0.01')}
                             {numberField('takeProfit', 'Take profit', '0.01')}{numberField('stopLoss', 'Stop loss', '0.01')}
                             {numberField('tradeLimit', 'Trade limit')}
+                        </div>
+                        <h4>Money management</h4>
+                        <div className='premium-grid-2'>
                             {selectField('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
                                 ['percentage', 'Account %'], ['stake_list', 'Stake list'], ['compound_win', 'Compound Win + Stake'],
                                 ['compound_loss', 'Compound Loss + Stake'], ['cwr', 'Compound with Recovery']])}
@@ -255,11 +285,6 @@ export default function AdminSignalLabPage() {
                             {selectField('activationTrigger', 'Apply on', [['', 'Always'], ['loss', 'Loss'], ['win', 'Win'], ['recovery_win', 'Recovery win'],
                                 ['drawdown', 'Drawdown'], ['total_trades', 'Total trades'], ['profit_target', 'Profit target']])}
                             {numberField('activationCount', 'Apply after')}
-                            <label className='premium-field'>Reset to base stake
-                                <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => updateSetting('resetStakeEnabled', e.target.checked)} />
-                            </label>
-                            {selectField('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
-                            {numberField('resetStakeCount', 'Reset after')}
                             {settings.mmType === 'stake_list' && <label className='premium-field'>Stake list
                                 <input value={String(settings.stakeList ?? '')} onChange={e => updateSetting('stakeList', e.target.value)} />
                             </label>}
@@ -268,12 +293,20 @@ export default function AdminSignalLabPage() {
                                     ['percentage_balance', 'Account %']])}
                                 {numberField('cwrRecoveryMultiplier', 'Recovery amount', '0.01')}
                             </>}
+                        </div>
+                        <h4>Stake reset</h4>
+                        <div className='premium-grid-2'>
+                            <label className='premium-field'>Reset to base stake
+                                <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => updateSetting('resetStakeEnabled', e.target.checked)} />
+                            </label>
+                            {selectField('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
+                            {numberField('resetStakeCount', 'Reset after')}
                             {settings.resetStakeTrigger === 'profit_gte' && <>
                                 {selectField('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
                                 {settings.resetStakeProfitMode === 'custom' && numberField('resetStakeProfitThreshold', 'Reset threshold', '0.01')}
                             </>}
-                            <p>Tick speed: Normal</p>
                         </div>
+                        <p className='premium-page__hint'>Tick speed: Normal</p>
                     </details>
                     <h3>{editing ? 'Edit preview' : 'Individual previews'}</h3>
                     {previews.length === 0 && <p>Select at least one market to create a preview.</p>}

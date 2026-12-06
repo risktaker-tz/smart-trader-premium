@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { premiumRequest } from '@/utils/premium/api';
 import SignalLab from '..';
 
@@ -64,4 +64,59 @@ test('offers recovery from Live Trades after reloading an expired signal without
     expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
         { action: 'arm_saved', id: 'saved-layer' },
     ]);
+});
+
+test('rotates one workspace at a time only in the empty state and opens the chosen workspace', async () => {
+    request.mockImplementation(async path => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [] } };
+        return { ok: true, data: { groups: [], layers: [], has_more: false } };
+    });
+    const open = jest.fn();
+    render(<SignalLab active onOpenWorkspace={open} />);
+    expect((await screen.findByText('Smart Traders Premium')).closest('.signal-lab__logo-scene--entering')).toBeTruthy();
+    const next = screen.getByRole('button', { name: 'Next workspace' });
+    for (const [title, workspace] of [['Bot Builder', 'bot-builder'], ['Trading Lab', 'trading-lab'], ['Signal Lab', null],
+        ['TradingView', 'tradingview'], ['Guides', 'guides']] as const) {
+        fireEvent.click(next);
+        const card = screen.getByRole('button', { name: `Open ${title}` });
+        if (title === 'Bot Builder') {
+            expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--leaving')?.getAttribute('aria-hidden')).toBe('true');
+        }
+        expect(screen.getAllByRole('button', { name: /^Open / })).toHaveLength(1);
+        fireEvent.click(card);
+        if (workspace) expect(open).toHaveBeenLastCalledWith(workspace);
+        else expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Signal Lab' }));
+    }
+    expect(open).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+    fireEvent.click(next);
+    expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
+});
+
+test('reduced motion preserves manual navigation but never auto-rotates', async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = jest.fn().mockReturnValue({ matches: true, addEventListener: jest.fn(), removeEventListener: jest.fn() });
+    jest.useFakeTimers();
+    const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    try {
+        request.mockImplementation(async path => {
+            if (path === '/signal-lab') return { ok: true, data: { signals: [], has_more: false } };
+            if (path === '/connections') return { ok: true, data: { connections: [] } };
+            return { ok: true, data: { groups: [], layers: [], has_more: false } };
+        });
+        render(<SignalLab active />);
+        expect(await screen.findByText('Smart Traders Premium')).toBeTruthy();
+        act(() => jest.advanceTimersByTime(11_000));
+        expect(screen.getByText('Smart Traders Premium')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+        fireEvent.click(screen.getByRole('button', { name: 'Next workspace' }));
+        expect(screen.getByRole('button', { name: 'Open Bot Builder' })).toBeTruthy();
+    } finally {
+        jest.useRealTimers();
+        window.matchMedia = previous;
+        if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+        else Reflect.deleteProperty(document, 'visibilityState');
+    }
 });

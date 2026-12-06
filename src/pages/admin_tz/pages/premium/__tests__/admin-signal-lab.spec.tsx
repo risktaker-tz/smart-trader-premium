@@ -22,11 +22,21 @@ beforeEach(() => {
 
 test('chooses a duration explicitly and publishes only the selected preview', async () => {
     render(<AdminSignalLabPage />);
-    const markets = await screen.findByRole('listbox', { name: 'Markets' }) as HTMLSelectElement;
+    const picker = await screen.findByText('Choose markets');
+    expect((picker.parentElement as HTMLDetailsElement).open).toBe(false);
+    fireEvent.click(picker);
+    const search = screen.getByRole('searchbox', { name: 'Search markets' });
     const duration = screen.getByRole('spinbutton', { name: 'Purchase duration' }) as HTMLInputElement;
     expect(duration.value).toBe('');
-    Array.from(markets.options).forEach(option => { option.selected = true; });
-    fireEvent.change(markets);
+    fireEvent.change(search, { target: { value: 'no match' } });
+    expect(screen.getByText('No markets match your search.')).toBeTruthy();
+    fireEvent.change(search, { target: { value: 'EUR' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /EUR\/USD/ }));
+    fireEvent.change(search, { target: { value: 'gbp' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /GBP\/USD/ }));
+    fireEvent.change(search, { target: { value: 'EUR' } });
+    expect((screen.getByRole('checkbox', { name: /EUR\/USD/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText('Markets selected: 2')).toBeTruthy();
     fireEvent.change(duration, { target: { value: '30' } });
     await waitFor(() => expect(call).toHaveBeenCalledWith('suggest_schedule', { duration_value: 30, duration_unit: 'm' }, 'signal-lab'));
     const [first, second] = await screen.findAllByRole('button', { name: 'Publish this signal' });
@@ -41,4 +51,23 @@ test('chooses a duration explicitly and publishes only the selected preview', as
         suggested_settings: { baseStake: 1, tradeLimit: 4 },
     });
     expect((second as HTMLButtonElement).disabled).toBe(false);
+});
+
+test('keeps timing, stake, recovery and reset controls reachable', async () => {
+    render(<AdminSignalLabPage />);
+    await screen.findByText('Choose markets');
+    expect(screen.getByRole('heading', { name: 'Market & contract' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Duration & schedule' })).toBeTruthy();
+    expect(screen.getByLabelText(/First synchronized entry/)).toBeTruthy();
+    expect(screen.getByLabelText(/Enrollment closes/)).toBeTruthy();
+    fireEvent.click(screen.getByText('Trade settings · stake, limits and money management'));
+    expect(screen.getByRole('heading', { name: 'Stake & limits' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Stake reset' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Stake mode'), { target: { value: 'percentage' } });
+    expect(screen.getByRole('spinbutton', { name: 'Balance percentage' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Money management'), { target: { value: 'cwr' } });
+    expect(screen.getByRole('combobox', { name: 'Recovery method' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Reset trigger'), { target: { value: 'profit_gte' } });
+    fireEvent.change(screen.getByLabelText('Threshold basis'), { target: { value: 'custom' } });
+    expect(screen.getByRole('spinbutton', { name: 'Reset threshold' })).toBeTruthy();
 });

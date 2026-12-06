@@ -67,32 +67,108 @@ const layerState = (layer: Layer) => {
     return 'Waiting for entry';
 };
 
-function EmptySignals() {
-    const [step, setStep] = useState(0);
+export type SignalLabWorkspace = 'bot-builder' | 'trading-lab' | 'signal-lab' | 'tradingview' | 'guides';
+const carouselCards = [
+    { workspace: 'bot-builder', title: 'Bot Builder', detail: 'Build your bot' },
+    { workspace: 'trading-lab', title: 'Trading Lab', detail: 'Choose and configure trades' },
+    { workspace: 'signal-lab', title: 'Signal Lab', detail: 'View trading signals' },
+    { workspace: 'tradingview', title: 'TradingView', detail: 'Explore charts' },
+    { workspace: 'guides', title: 'Guides', detail: 'Learn how Premium works' },
+] as const;
+const slideCount = carouselCards.length + 1;
+const artworkPath = '/premium/static/signal-lab/';
+const workspaceArt = (workspace: SignalLabWorkspace) => (
+    <span aria-hidden='true' className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`}
+        style={{ backgroundImage: `url(${artworkPath}${workspace === 'trading-lab' ? 'carousel-trading-lab' : 'carousel-workspaces'}.webp)` }} />
+);
+const workspaceText = (card: typeof carouselCards[number]) => (
+    <><span className='signal-lab__workspace-copy'><strong>{card.title}</strong><span>{card.detail}</span></span>
+        <span className='signal-lab__workspace-arrow' aria-hidden='true'>›</span></>
+);
+const premiumLogoSlide = () => (
+    <div className='signal-lab__showcase'>
+        <img className='premium-in-app-brand premium-in-app-brand--light' src={SMART_TRADERS_MARK_SRC} alt='' />
+        <img className='premium-in-app-brand premium-in-app-brand--dark' src={SMART_TRADERS_DARK_MARK_SRC} alt='' />
+        <strong>Smart Traders Premium</strong>
+    </div>
+);
+
+function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (workspace: SignalLabWorkspace) => void }) {
+    const [rotation, setRotation] = useState({ step: 0, departing: -1, direction: 1, revision: 0 });
+    const { step, departing, direction, revision } = rotation;
+    const [paused, setPaused] = useState(false);
+    const [hovered, setHovered] = useState(false);
+    const [focused, setFocused] = useState(false);
+    const [reducedMotion, setReducedMotion] = useState(() => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
+    const shown = step > 0 ? carouselCards[step - 1] : undefined;
+    const leaving = departing > 0 ? carouselCards[departing - 1] : undefined;
+    const move = useCallback((delta: number) => setRotation(previous => ({
+        step: (previous.step + delta + slideCount) % slideCount,
+        departing: reducedMotion ? -1 : previous.step,
+        direction: delta,
+        revision: previous.revision + 1,
+    })), [reducedMotion]);
+
     useEffect(() => {
-        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+        const update = () => setReducedMotion(Boolean(query?.matches));
+        update();
+        query?.addEventListener?.('change', update);
+        return () => query?.removeEventListener?.('change', update);
+    }, []);
+    useEffect(() => {
+        if (!active || paused || hovered || focused || reducedMotion) return;
         const timer = window.setInterval(() => {
-            if (document.visibilityState === 'visible') setStep(previous => (previous + 1) % 4);
+            if (document.visibilityState === 'visible') move(1);
         }, 5500);
         return () => window.clearInterval(timer);
-    }, []);
+    }, [active, paused, hovered, focused, reducedMotion, step, move]);
+    useEffect(() => {
+        if (departing < 0) return;
+        const timer = window.setTimeout(() => setRotation(current => current.revision === revision
+            ? { ...current, departing: -1 } : current), 650);
+        return () => window.clearTimeout(timer);
+    }, [departing, revision]);
+
     return (
         <div className='signal-lab__empty'>
             <h2>No active signals right now</h2>
             <p>New signals appear as soon as an admin publishes them.</p>
-            <div className='signal-lab__showcase' key={step}>
-                {step === 0 ? <>
-                    <img className='premium-in-app-brand premium-in-app-brand--light' src={SMART_TRADERS_MARK_SRC} alt='' />
-                    <img className='premium-in-app-brand premium-in-app-brand--dark' src={SMART_TRADERS_DARK_MARK_SRC} alt='' />
-                    <strong>Smart Traders Premium</strong>
-                </> : step === 1 ? <strong>Trading Lab · Configure your own workspace</strong> : step === 2
-                    ? <strong>TradingView · Explore charts and markets</strong> : <strong>Guides · Get to know Premium</strong>}
+            <div className='signal-lab__carousel' role='region' aria-label='Explore Premium workspaces'
+                onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+                onFocus={() => setFocused(true)} onBlur={event => {
+                    if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
+                }}>
+                <div className='signal-lab__carousel-stage' data-turn={direction < 0 ? 'back' : 'forward'}>
+                    {leaving && !reducedMotion && <div key={`leaving-${revision}`} aria-hidden='true'
+                        className='signal-lab__workspace-card signal-lab__workspace-card--leaving'>
+                        {workspaceArt(leaving)}{workspaceText(leaving)}
+                    </div>}
+                    {departing === 0 && !reducedMotion && <div key={`leaving-logo-${revision}`} aria-hidden='true'
+                        className='signal-lab__logo-scene signal-lab__logo-scene--leaving'>{premiumLogoSlide()}</div>}
+                    {!shown ? <div key={`entering-logo-${revision}`} className='signal-lab__logo-scene signal-lab__logo-scene--entering'>
+                        {premiumLogoSlide()}
+                    </div> : (
+                        <button type='button' key={`entering-${revision}`} className='signal-lab__workspace-card signal-lab__workspace-card--entering'
+                            aria-label={`Open ${shown.title}`} onClick={() => onWorkspace(shown.workspace)}>
+                            {workspaceArt(shown)}{workspaceText(shown)}
+                        </button>
+                    )}
+                </div>
+                <div className='signal-lab__carousel-controls'>
+                    <button type='button' className='premium-btn premium-btn--ghost' aria-label='Previous workspace' onClick={() => move(-1)}>‹</button>
+                    <span aria-label={`Slide ${step + 1} of ${slideCount}`}>{step + 1} / {slideCount}</span>
+                    <button type='button' className='premium-btn premium-btn--ghost' aria-label='Next workspace' onClick={() => move(1)}>›</button>
+                    {!reducedMotion && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => setPaused(value => !value)}>
+                        {paused ? 'Resume' : 'Pause'}
+                    </button>}
+                </div>
             </div>
         </div>
     );
 }
 
-export default function SignalLab() {
+export default function SignalLab({ active = true, onOpenWorkspace }: { active?: boolean; onOpenWorkspace?: (workspace: SignalLabWorkspace) => void } = {}) {
     const [signals, setSignals] = useState<Signal[]>();
     const [more, setMore] = useState(false);
     const [page, setPage] = useState(0);
@@ -107,6 +183,7 @@ export default function SignalLab() {
     const [errors, setErrors] = useState<Record<string, string>>({});
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
+    const heading = useRef<HTMLHeadingElement>(null);
     const sending = useRef(false);
     const requestIds = useRef<Record<string, Pending>>({});
     const [pendingId, setPendingId] = useState<string>();
@@ -295,7 +372,7 @@ export default function SignalLab() {
     return (
         <section className='premium-page signal-lab' aria-label='Signal Lab'>
             <header className='premium-page__header'>
-                <div><h1>Signal Lab</h1><p className='premium-page__hint'>Review an admin signal and decide whether to start your own run.</p></div>
+                <div><h1 ref={heading} tabIndex={-1}>Signal Lab</h1><p className='premium-page__hint'>Review an admin signal and decide whether to start your own run.</p></div>
                 <div className='signal-lab__actions'>
                     {selected && <button type='button' className='premium-btn premium-btn--ghost' onClick={goBack} disabled={busy}>Back to signals</button>}
                     <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
@@ -307,7 +384,10 @@ export default function SignalLab() {
             {!selected ? (
                 <>
                     {!cards && !errors.feed && <p role='status'>Loading signals…</p>}
-                    {cards?.length === 0 && !errors.feed && <EmptySignals />}
+                    {cards?.length === 0 && !errors.feed && <EmptySignals active={active} onWorkspace={workspace => {
+                        if (workspace === 'signal-lab') heading.current?.focus();
+                        else onOpenWorkspace?.(workspace);
+                    }} />}
                     <div className='signal-lab__cards'>
                         {cards?.map(signal => (
                             <button type='button' key={signal.id} className='premium-card signal-lab__card' onClick={() => open(signal)}>

@@ -610,7 +610,14 @@ const AppWrapper = observer(() => {
                                 id='id-premium-signal-lab'
                             >
                                 <Suspense fallback={<ChunkLoader message={localize('Loading Signal Lab…')} />}>
-                                    <SignalLab />
+                                    <SignalLab active={active_tab === DBOT_TABS.SIGNAL_LAB} onOpenWorkspace={workspace => {
+                                        switch (workspace) {
+                                            case 'bot-builder': handleTabChange(DBOT_TABS.BOT_BUILDER); break;
+                                            case 'trading-lab': handleTabChange(DBOT_TABS.DIGIT_TRADING_LAB); break;
+                                            case 'tradingview': handleTabChange(DBOT_TABS.TRADING_VIEW); break;
+                                            case 'guides': navigate('/guides'); break;
+                                        }
+                                    }} />
                                 </Suspense>
                             </div>
                             <div
