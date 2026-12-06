@@ -43,8 +43,9 @@ const PremiumPostsFeed = ({ type = 'guide' }: { type?: TPremiumPost['post_type']
             {!loading && !error && (
                 <>
                     {posts.length === 0 && <p>{localize('No posts are available yet.')}</p>}
-                    {posts.map(post => (
+                    {posts.map((post, index) => (
                         <article key={post.id}>
+                            {type === 'guide' && <p>{localize('Guide No. {{ id }}', { id: page * 25 + index + 1 })}</p>}
                             <h3>{post.title}</h3>
                             {post.priority !== 'normal' && <strong>{post.priority === 'urgent' ? localize('Urgent') : localize('Important')}</strong>}
                             <p className='premium-posts__content'>{post.content}</p>
