@@ -11,6 +11,7 @@ import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
+import PremiumHomeStatus from './premium-home-status';
 
 type THomeProps = {
     handleTabChange: (active_number: number) => void;
@@ -119,12 +120,6 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         handleTabChange(tabIndex);
     };
 
-    // Premium status snapshot (source of truth is the server entitlement; this
-    // mirrors /api/premium/me and refreshes on each Home mount via the gate).
-    const subscription = premiumMe?.subscription;
-    const subscriptionActive =
-        subscription?.status === 'active' && new Date(subscription.expires_at).getTime() > Date.now();
-
     const cards = [
         {
             title: localize('Dashboard'),
@@ -232,26 +227,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
                 <p className='smart-home__eyebrow'>SMART TRADERS PREMIUM</p>
                 <h1>A Home for Every Smart Trader</h1>
 
-                <div className='premium-status-card'>
-                    <span className={`premium-status-card__chip ${subscriptionActive ? 'premium-chip--access' : 'premium-chip--restricted'}`}>
-                        {subscriptionActive
-                            ? localize('Premium access active')
-                            : localize('Premium access restricted')}
-                    </span>
-                    <span
-                        className={`premium-status-card__chip ${
-                            premiumMe?.trading?.enabled ? 'premium-chip--trading-on' : 'premium-chip--trading-off'
-                        }`}
-                    >
-                        {premiumMe?.trading?.enabled ? localize('Trading enabled') : localize('Trading disabled')}
-                    </span>
-                    {subscriptionActive && subscription && (
-                        <span className='premium-status-card__meta'>
-                            {subscription.plan_name} · {localize('expires')}{' '}
-                            {new Date(subscription.expires_at).toLocaleDateString()}
-                        </span>
-                    )}
-                </div>
+                <PremiumHomeStatus me={premiumMe} />
 
                 <div className='smart-home__cards'>
                     {cards.map(card => (

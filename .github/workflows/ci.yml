@@ -7,7 +7,7 @@ name: CI
 
 on:
   push:
-    branches: ['**', '!codex/premium-signal-lab-production-d4c47d7', '!codex/premium-signal-lab-gallery-production-df1ef85', '!codex/premium-signal-lab-swipe-production-c605f23', '!codex/premium-signal-lab-archive-production-8c2bcd2', '!codex/premium-materials-access-verify-cff4734', '!codex/premium-materials-access-production-cff4734', '!codex/premium-gold-finish-production-58447aa', '!codex/premium-scroll-navigation-production-7c5cfe4', '!codex/premium-signal-start-verify-bec8cda', '!codex/premium-signal-start-production-bec8cda']
+    branches: ['**', '!codex/premium-signal-lab-production-d4c47d7', '!codex/premium-signal-lab-gallery-production-df1ef85', '!codex/premium-signal-lab-swipe-production-c605f23', '!codex/premium-signal-lab-archive-production-8c2bcd2', '!codex/premium-materials-access-verify-cff4734', '!codex/premium-materials-access-production-cff4734', '!codex/premium-gold-finish-production-58447aa', '!codex/premium-scroll-navigation-production-7c5cfe4', '!codex/premium-signal-start-verify-bec8cda', '!codex/premium-signal-start-production-bec8cda', '!codex/premium-home-status-production-3806190']
   pull_request:
 
 jobs:
