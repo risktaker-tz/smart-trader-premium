@@ -147,8 +147,18 @@ const withSocket = async (creds, fn, existingSocket) => {
 const sendDeriv = (socket, payload, timeoutMs = 12000) =>
     new Promise((resolve, reject) => {
         const reqId = Math.floor(Math.random() * 1e9);
-        const timer = setTimeout(() => {
+        const cleanup = () => {
+            clearTimeout(timer);
             socket.removeEventListener('message', handleMessage);
+            socket.removeEventListener('close', handleDisconnect);
+            socket.removeEventListener('error', handleDisconnect);
+        };
+        const handleDisconnect = () => {
+            cleanup();
+            reject(Object.assign(new Error('Deriv socket disconnected before responding.'), { brokerStage: 'deriv_websocket' }));
+        };
+        const timer = setTimeout(() => {
+            cleanup();
             const error = new Error('Deriv request timed out');
             error.timeout = true;
             reject(error);
@@ -157,11 +167,11 @@ const sendDeriv = (socket, payload, timeoutMs = 12000) =>
             let response;
             try { response = JSON.parse(event.data); } catch { return; }
             if (response.req_id !== reqId) return;
-            clearTimeout(timer);
-            socket.removeEventListener('message', handleMessage);
+            cleanup();
             if (response.error) {
                 const error = new Error(response.error.message || 'Deriv request failed');
                 error.derivCode = response.error.code;
+                if (response.error.details?.field === 'duration') error.derivField = 'duration';
                 if (/^(RateLimit(?:Exceeded)?|TooManyRequests)$/i.test(error.derivCode || '')) {
                     const seconds = Number(response.error.details?.retry_after);
                     Object.assign(error, brokerThrottle(Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : null));
@@ -172,7 +182,13 @@ const sendDeriv = (socket, payload, timeoutMs = 12000) =>
             resolve(response);
         };
         socket.addEventListener('message', handleMessage);
-        socket.send(JSON.stringify({ ...payload, req_id: reqId }));
+        socket.addEventListener('close', handleDisconnect);
+        socket.addEventListener('error', handleDisconnect);
+        try {
+            socket.send(JSON.stringify({ ...payload, req_id: reqId }));
+        } catch {
+            handleDisconnect();
+        }
     });
 
 const toNumber = v => {
@@ -227,6 +243,7 @@ const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
         const forceSyncPeriod = input.force_sync_period_seconds;
         let expiry = input.date_expiry;
+        let syncSecondsRemaining;
         if (forceSyncPeriod != null) {
             if (!Number.isSafeInteger(forceSyncPeriod) || forceSyncPeriod < 1800 ||
                 !['CALL', 'PUT'].includes(input.contract_type) ||
@@ -242,7 +259,8 @@ const getProposal = async (creds, input, socketPromise) =>
             const anchor = Number.isSafeInteger(input.force_sync_start_ms)
                 ? Math.floor(input.force_sync_start_ms / 1000) : time;
             expiry = anchor - (anchor % forceSyncPeriod) + forceSyncPeriod;
-            if (expiry <= time) {
+            syncSecondsRemaining = expiry - time;
+            if (syncSecondsRemaining <= 0) {
                 throw Object.assign(new Error('The requested Force Sync expiry has already passed.'), {
                     derivCode: 'ForceSyncExpiryPassed',
                 });
@@ -269,7 +287,13 @@ const getProposal = async (creds, input, socketPromise) =>
         if (input.barrier != null && input.barrier !== '') payload.barrier = String(input.barrier);
         if (input.barrier2 != null && input.barrier2 !== '') payload.barrier2 = String(input.barrier2);
         if (input.prediction != null) payload.barrier = String(input.prediction);
-        const response = await sendDeriv(socket, payload);
+        const response = await sendDeriv(socket, payload).catch(error => {
+            if (forceSyncPeriod != null && error.derivCode === 'ContractBuyValidationError' &&
+                error.derivField === 'duration' && syncSecondsRemaining <= 60) {
+                error.syncWindowTooShort = true;
+            }
+            throw error;
+        });
         const p = response.proposal || {};
         const expiryTime = p.date_expiry == null ? null : Number(p.date_expiry) * 1000;
         if (hasFixedExpiry && expiryTime !== null && expiryTime !== expiry * 1000) {

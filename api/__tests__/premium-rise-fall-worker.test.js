@@ -53,6 +53,7 @@ function Model() {
     async function rpc(name, args) {
         const session = tables.bot_sessions.find(row => row.id === args.p_session_id);
         if (name === 'fn_request_stop') {
+            session.stop_reason = args.p_reason;
             session.status = 'stopped';
             session.generation++;
             return { data: { success: true } };
@@ -86,12 +87,14 @@ function setup() {
     const settledHistory = new Map();
     let lostAck = false;
     let balanceError;
+    let quoteError;
     const proposals = [];
     const deriv = {
         connectAuthenticatedSocket: async () => ({close(){}}),
         getBalance: async () => { if (balanceError) throw balanceError; return 200; },
         getProposal: async (creds, input) => {
             proposals.push(input);
+            if (quoteError) throw quoteError;
             return { id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 };
         },
         buyContract: async (creds, input) => {
@@ -118,7 +121,7 @@ function setup() {
     };
     const program = {
         exports: {},
-        Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400 }) },
+        Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400, clone() { return this; } }) },
         Date: TestDate,
         require: path => {
             if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx, bindings) { this.ctx = ctx; this.env = bindings; } } };
@@ -154,7 +157,7 @@ function setup() {
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
-    return { db, session, buys, contractStatuses, settledHistory, proposals, setBalanceError(e) { balanceError = e; }, setLostAck(value) { lostAck = value; } };
+    return { db, session, buys, contractStatuses, settledHistory, proposals, setBalanceError(e) { balanceError = e; }, setQuoteError(e) { quoteError = e; }, setLostAck(value) { lostAck = value; } };
 }
 
 test('Rise/Fall Worker isolates settlements and stops and blocks a second buy when the first outcome is unknown', async () => {
@@ -395,4 +398,49 @@ test('a transient pre-buy failure exposes the connection stage and retries withi
     await layer.tick();
     assert.equal(env.buys.length, 1);
     assert.equal(layer.state.last_error, null);
+});
+
+test.each([
+    [{ derivCode: 'ForceSyncExpiryPassed' }, 'rise_fall_start_expired'],
+    [{ derivCode: 'ContractBuyValidationError', syncWindowTooShort: true }, 'rise_fall_start_expired'],
+    [{ derivCode: 'ContractBuyValidationError' }, 'rise_fall_sync_rejected'],
+])('classifies a rejected Force Sync quote without buying or rolling forward (%j)', async (error, reason) => {
+    const env = setup();
+    const layer = env.session('rejected-sync', true);
+    layer.state.created_at = new Date(now - 500).toISOString();
+    layer.state.strategy_config = { ...layer.state.strategy_config, forceSync: true };
+    env.setQuoteError(error);
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(layer.state.stop_reason, reason);
+    assert.equal(env.buys.length, 0);
+    assert.equal(layer.alarm, null);
+});
+
+test('a passive resale request reads the existing offer without selling or rearming', async () => {
+    const env = setup();
+    const layer = env.session('passive-offer', true);
+    await layer.command('arm');
+    await layer.tick();
+    const open = env.db.tables.broker_contracts[0];
+    const alarm = layer.alarm;
+    const [first, second] = await Promise.all([
+        layer.command('quote', { contract: open.id }),
+        layer.command('quote', { contract: open.id }),
+    ]);
+    assert.equal(first.data.quote.sell_price, 2);
+    assert.equal(second.data.quote.sell_price, 2);
+    assert.equal(env.buys.length, 1);
+    assert.equal(layer.state.status, 'waiting_contract');
+    assert.equal(layer.alarm, alarm);
+});
+
+test('socket close resolves the pending read as a retryable transport error, not a broker rejection', async () => {
+    class FixtureSocket extends EventTarget {
+        send() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
+    }
+    const context = { module: { exports: {} }, process: { env: {} }, setTimeout, clearTimeout };
+    vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
+    await assert.rejects(context.module.exports.getBalance({}, Promise.resolve(new FixtureSocket())), error =>
+        error.brokerStage === 'deriv_websocket' && !error.derivCode);
 });

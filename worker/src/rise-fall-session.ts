@@ -66,6 +66,9 @@ type Position = {
 
 export class RiseFallSession extends DurableObject {
     private pending: Promise<unknown> = Promise.resolve();
+    private resaleOffer?: { id: string; expires: number; quote: Awaited<ReturnType<typeof deriv.quoteEarlySale>> };
+    private resaleRequest?: { id: string; work: Promise<Response> };
+    private resaleRetryAt = 0;
     private get storage() { return this.ctx.storage; }
 
     private exclusive<T>(action: () => Promise<T>) {
@@ -78,6 +81,8 @@ export class RiseFallSession extends DurableObject {
         const input = await request.json() as {
             id: string; action: 'arm' | 'reconcile' | 'quote' | 'sell'; contract?: string; price?: number;
         };
+        // Read-only offer polling must never hold the lock used by the settlement alarm.
+        if (input.action === 'quote') return this.resaleResponse(input.id, input.contract);
         return this.exclusive(async () => {
             const session = await this.load(input.id);
             if (!session) return Response.json({ error: 'Rise/Fall session unavailable.' }, { status: 404 });
@@ -106,7 +111,6 @@ export class RiseFallSession extends DurableObject {
             }
             const creds = await this.credentials(session);
             const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id, { useOpenBid: true });
-            if (input.action === 'quote') return Response.json({ quote });
             if (!quote || !Number.isFinite(input.price) || quote.sell_price == null ||
                 quote.sell_price < Number(input.price)) {
                 return Response.json({ error: 'The sale quote changed or Deriv no longer offers resale.' }, { status: 409 });
@@ -125,6 +129,39 @@ export class RiseFallSession extends DurableObject {
                 return Response.json({ error: 'Sale could not be confirmed. Refresh before taking another action.' }, { status: 502 });
             }
         });
+    }
+
+    private async resaleResponse(id: string, contract?: string): Promise<Response> {
+        const session = await this.load(id);
+        const position = session ? await this.openPosition(session) : null;
+        if (!session || !position || position.id !== contract ||
+            Date.parse(position.expiry_time ?? '') <= Date.now()) {
+            return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
+        }
+        const cached = this.resaleOffer;
+        if (cached?.id === position.id && cached.expires > Date.now()) {
+            return Response.json({ quote: cached.quote });
+        }
+        if (Date.now() < this.resaleRetryAt) {
+            return Response.json({ error: 'Deriv resale offer is temporarily unavailable.' }, { status: 429 });
+        }
+        const existing = this.resaleRequest;
+        if (existing?.id === position.id) return (await existing.work).clone();
+        const work = (async () => {
+            try {
+                const creds = await this.credentials(session);
+                const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id, { useOpenBid: true });
+                this.resaleOffer = { id: position.id, expires: Date.now() + 20_000, quote };
+                return Response.json({ quote });
+            } catch (error) {
+                const retryAt = Number((error as { retryAtMs?: number })?.retryAtMs) || 0;
+                this.resaleRetryAt = Math.max(Date.now() + 10_000, retryAt);
+                return Response.json({ error: 'Deriv resale offer is temporarily unavailable.' }, { status: retryAt ? 429 : 502 });
+            }
+        })();
+        this.resaleRequest = { id: position.id, work };
+        try { return (await work).clone(); }
+        finally { if (this.resaleRequest?.work === work) this.resaleRequest = undefined; }
     }
 
     async alarm() {
@@ -356,7 +393,15 @@ export class RiseFallSession extends DurableObject {
             } catch (error) {
                 if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode &&
                     !('brokerRateLimited' in error)) {
-                    await this.stop(session, config.forceSync ? 'rise_fall_sync_rejected' : 'rise_fall_quote_rejected');
+                    const code = typeof error.derivCode === 'string' && /^[a-z0-9_]{1,80}$/i.test(error.derivCode)
+                        ? error.derivCode : undefined;
+                    const windowMissed = config.forceSync && (code === 'ForceSyncExpiryPassed' ||
+                        ('syncWindowTooShort' in error && error.syncWindowTooShort === true));
+                    console.warn('Rise/Fall proposal rejected before purchase', {
+                        code, reason: windowMissed ? 'sync_window' : 'quote_rejected',
+                    });
+                    await this.stop(session, windowMissed ? 'rise_fall_start_expired'
+                        : config.forceSync ? 'rise_fall_sync_rejected' : 'rise_fall_quote_rejected');
                     return;
                 }
                 throw entryFailure(error, 'rise_fall_quote');

@@ -65,8 +65,8 @@ const entryMessages: Record<string, string> = {
     rise_fall_connection: 'Deriv connection unavailable · retrying before purchase',
     rise_fall_quote: 'Deriv quote unavailable · retrying before purchase',
     rise_fall_quote_rejected: 'Deriv rejected the requested quote',
-    rise_fall_sync_rejected: 'Deriv did not accept the requested Force Sync expiry',
-    rise_fall_start_expired: 'Force Sync entry window expired · no order sent',
+    rise_fall_sync_rejected: 'Deriv rejected the Force Sync quote · no new order sent',
+    rise_fall_start_expired: 'Too little time left before the Force Sync boundary · no new order sent',
 };
 const timeframe = (s: number) => s % 86400 === 0 ? `${s / 86400}d`
     : s % 3600 === 0 ? `${s / 3600}h` : s % 60 === 0 ? `${s / 60}m` : `${s}s`;
@@ -310,9 +310,59 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
         };
     }, [lastExpiry]);
     const [busy, setBusy] = useState<Record<string, boolean>>({});
-    const [quotes, setQuotes] = useState<Record<string, Quote>>({});
+    const [quotes, setQuotes] = useState<Record<string, { price: number | null; unavailable?: boolean }>>({});
+    const quoteTargets = JSON.stringify(rows.flatMap(row => {
+        const position = row.open_contract;
+        return position && !awaitingSettlement(position, now)
+            ? [{ session: row.id, contract: position.id, expiry: position.expiry_time }] : [];
+    }));
+    useEffect(() => {
+        const targets: { session: string; contract: string; expiry: string | null }[] = JSON.parse(quoteTargets);
+        const active = new Set(targets.map(target => target.contract));
+        setQuotes(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => active.has(id))));
+        if (!targets.length) return;
+        let cancelled = false;
+        const timers = new Set<number>();
+        const inFlight = new Set<string>();
+        const schedule = (callback: () => void, delay: number) => {
+            const timer = window.setTimeout(() => { timers.delete(timer); callback(); }, delay);
+            timers.add(timer);
+        };
+        async function load(target: typeof targets[number]) {
+            if (cancelled || document.hidden || inFlight.has(target.contract) ||
+                (target.expiry && Date.parse(target.expiry) <= Date.now())) return;
+            inFlight.add(target.contract);
+            try {
+                const result = await premiumRequest<{ quote?: Quote | null }>('/rise-fall', {
+                    method: 'POST', body: { action: 'quote', id: target.session, contract: target.contract },
+                });
+                const quote = result.ok ? { price: result.data?.quote?.sell_price ?? null } : { price: null, unavailable: true };
+                if (!cancelled) setQuotes(previous => ({ ...previous, [target.contract]: quote }));
+            } catch {
+                if (!cancelled) setQuotes(previous => ({ ...previous, [target.contract]: { price: null, unavailable: true } }));
+            } finally {
+                inFlight.delete(target.contract);
+                if (!cancelled && !document.hidden) schedule(() => void load(target), 45_000);
+            }
+        }
+        const refreshQuotes = () => {
+            timers.forEach(timer => window.clearTimeout(timer));
+            timers.clear();
+            if (!document.hidden) targets.forEach((target, index) => {
+                if (index === 0) void load(target);
+                else schedule(() => void load(target), index * 1_500);
+            });
+        };
+        refreshQuotes();
+        document.addEventListener('visibilitychange', refreshQuotes);
+        return () => {
+            cancelled = true;
+            timers.forEach(timer => window.clearTimeout(timer));
+            document.removeEventListener('visibilitychange', refreshQuotes);
+        };
+    }, [quoteTargets]);
 
-    async function control(row: Session, action: 'stop' | 'quote' | 'sell') {
+    async function control(row: Session, action: 'stop' | 'sell') {
         const position = row.open_contract;
         setError('');
         setBusy(prev => ({ ...prev, [row.id]: true }));
@@ -320,19 +370,11 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
             const result = await premiumRequest<{ quote?: Quote }>('/rise-fall', {
                 method: 'POST',
                 body: { action, id: row.id, contract: position?.id,
-                    ...(action === 'sell' && position ? { price: quotes[position.id]?.sell_price } : {}) },
+                    ...(action === 'sell' && position ? { price: quotes[position.id]?.price } : {}) },
             });
             if (!result.ok) setError(result.error || 'Deriv could not confirm the action.');
-            if (position) {
-                setQuotes(prev => {
-                    const next = { ...prev };
-                    delete next[position.id];
-                    if (action === 'quote' && result.data?.quote) next[position.id] = result.data.quote;
-                    return next;
-                });
-                if (action === 'quote' && result.ok && result.data?.quote?.sell_price == null) {
-                    setError('Deriv does not currently offer resale for this contract.');
-                }
+            if (position && action === 'sell') {
+                setQuotes(prev => ({ ...prev, [position.id]: { price: null, unavailable: !result.ok } }));
             }
             await refresh();
         } finally {
@@ -355,7 +397,8 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
             {rows.map(row => {
                 const position = row.open_contract;
                 const canResell = position && !awaitingSettlement(position, now);
-                const price = position ? quotes[position.id]?.sell_price : null;
+                const offer = position ? quotes[position.id] : undefined;
+                const price = offer?.price;
                 return (
                     <div key={row.id} className='dtl__rise-fall-layer'>
                         <LayerDetails row={row} now={now} />
@@ -366,11 +409,12 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
                             {!['stopped', 'stop_requested'].includes(row.status) && (
                                 <button type='button' className='dtl__stop-btn' disabled={busy[row.id]} onClick={() => void control(row, 'stop')}>Stop</button>
                             )}
-                            {canResell && (
-                                <button type='button' className='dtl__reset-btn' disabled={busy[row.id]}
-                                    onClick={() => void control(row, 'quote')}>{price == null ? 'Check resale' : 'Refresh resale offer'}</button>
-                            )}
+
                         </div>
+                        {canResell && price == null && (
+                            <span>{!offer ? 'Loading resale offer…'
+                                : offer.unavailable ? 'Resale offer temporarily unavailable' : 'No resale offer'}</span>
+                        )}
                         {canResell && price != null && (
                             <div className='dtl__rise-fall-layer-details'>
                                 <span>Deriv resale offer: {price} {row.currency}</span>

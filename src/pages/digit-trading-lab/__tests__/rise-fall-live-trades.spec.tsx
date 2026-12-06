@@ -86,7 +86,7 @@ it.each([[7.5, /-USD\s*2\.50/], [12.5, /\+USD\s*2\.50/]])(
             ? { ok: true, status: 200, data: { quote: { sell_price: price } } }
             : { ok: true, status: 200, data: { enabled: true, sessions: [first] } });
         render(<Harness />);
-        fireEvent.click(await screen.findByRole('button', { name: 'Check resale' }));
+        expect(screen.queryByRole('button', { name: 'Check resale' })).not.toBeInTheDocument();
         expect(await screen.findByText(new RegExp(`Deriv resale offer: ${price} USD`))).toBeInTheDocument();
         expect(screen.getByText(/Profit\/loss at this offer/)).toHaveTextContent(profitLoss);
         expect(screen.getByRole('button', { name: `Sell for ${price} USD` })).toBeInTheDocument();
@@ -157,4 +157,14 @@ it('counts down locally to confirmed Deriv expiry and hides unrelated history', 
     } finally {
         jest.useRealTimers();
     }
+});
+
+it('shows no resale offer automatically when Deriv returns none', async () => {
+    request.mockImplementation(async (_path, options) => options?.body?.action === 'quote'
+        ? { ok: true, status: 200, data: { quote: null } }
+        : { ok: true, status: 200, data: { enabled: true, sessions: [first] } });
+    render(<Harness />);
+    expect(await screen.findByText('No resale offer')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sell for|sell at market/i })).not.toBeInTheDocument();
+    expect(request.mock.calls.some(([, options]) => options?.body?.action === 'sell')).toBe(false);
 });
