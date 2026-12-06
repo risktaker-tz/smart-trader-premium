@@ -1,9 +1,8 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
+import Button from '@/components/shared_ui/button';
 
 const startMarker = 'premium-launcher';
 const contextKey = 'smart-traders-premium:launcher';
-const premiumUrl = 'https://dsmarttraders.com/premium/';
-const chromeUrl = `intent://dsmarttraders.com/premium/#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(premiumUrl)};end`;
 
 const isStandalone = () => Boolean(window.matchMedia?.('(display-mode: standalone)')?.matches ||
     (window.navigator as Navigator & { standalone?: boolean }).standalone);
@@ -19,38 +18,21 @@ const isInstalledPremium = () => {
     }
 };
 
-type Platform = 'ios' | 'android' | 'mac-safari' | 'edge' | 'desktop';
-
-function installPlatform(): Platform {
-    const { userAgent: ua, platform, maxTouchPoints } = window.navigator;
-    if (/iPhone|iPod|iPad/i.test(ua) || (platform === 'MacIntel' && maxTouchPoints > 1)) return 'ios';
-    if (/Android/i.test(ua)) return 'android';
-    if (/Edg\//i.test(ua)) return 'edge';
-    if (/Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|Firefox/i.test(ua)) return 'mac-safari';
-    return 'desktop';
-}
-
-const steps: Record<Platform, string> = {
-    ios: 'Open this Premium page in Safari. Tap Share → Add to Home Screen. Turn on Open as Web App if you see it, then tap Add.',
-    android: 'Open this Premium page in Chrome. Tap ⋮ → Install and create shortcut → Install. Some versions call this Add to Home screen or Install app.',
-    'mac-safari': 'In Safari on Mac, choose File → Add to Dock, then click Add.',
-    edge: 'In Microsoft Edge, open ⋯ → More tools → Apps → Install this site as an app.',
-    desktop: 'In Chrome, use the install icon in the address bar, or open ⋮ → Cast, save, and share → Install page as app. Edge also supports installing the site as an app.',
+type NativeInstallPrompt = {
+    prompt: () => Promise<unknown>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
 };
 
 export default function PremiumInstallAction() {
     const [hasPrompt, setHasPrompt] = useState(() => Boolean(window.deferredPrompt));
     const [installedPremium, setInstalledPremium] = useState(isInstalledPremium);
-    const [showHelp, setShowHelp] = useState(false);
-    const platform = installPlatform();
-    const helpId = useId();
 
     useEffect(() => {
-        const sync = () => {
-            setHasPrompt(Boolean(window.deferredPrompt));
-            setInstalledPremium(isInstalledPremium());
+        const sync = () => setHasPrompt(Boolean(window.deferredPrompt));
+        const installed = () => {
+            setInstalledPremium(true);
+            setHasPrompt(false);
         };
-        const installed = () => { setInstalledPremium(true); setShowHelp(false); };
         sync();
         window.addEventListener('premium:install-change', sync);
         window.addEventListener('appinstalled', installed);
@@ -61,26 +43,30 @@ export default function PremiumInstallAction() {
     }, []);
 
     const install = async () => {
-        const prompt = window.deferredPrompt;
-        if (!prompt) { setShowHelp(value => !value); return; }
+        const prompt = window.deferredPrompt as NativeInstallPrompt | null | undefined;
+        // A browser prompt is single-use. Without one, match the main menu and show nothing.
+        if (!prompt) {
+            setHasPrompt(false);
+            return;
+        }
         window.deferredPrompt = null;
         setHasPrompt(false);
-        setShowHelp(false);
-        try { await prompt.prompt(); }
-        catch { setShowHelp(true); }
+        try {
+            await prompt.prompt();
+            if ((await prompt.userChoice)?.outcome === 'accepted') setInstalledPremium(true);
+        } catch {
+            // Browser declined or withdrew an expired prompt. Wait for the browser to offer another.
+        }
     };
 
-    if (installedPremium) return null;
+    if (!hasPrompt || installedPremium) return null;
     return (
-        <div className='premium-install-menu'>
-            <button type='button' className='premium-install-menu__button' onClick={() => void install()}
-                aria-controls={hasPrompt ? undefined : helpId} aria-expanded={hasPrompt ? undefined : showHelp}>
-                Install App
-            </button>
-            {showHelp && <div id={helpId} className='premium-install-menu__help'>
-                <p role='status'>{steps[platform]} The main Smart Traders app stays installed.</p>
-                {platform === 'android' && <a href={chromeUrl}>Open Premium in Chrome</a>}
-            </div>}
-        </div>
+        <Button
+            className='mobile-menu__header__install-btn'
+            text='Install App'
+            small
+            green
+            onClick={() => void install()}
+        />
     );
 }
