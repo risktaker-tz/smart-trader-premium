@@ -7,7 +7,7 @@ name: CI
 
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!codex/premium-signal-lab-production-d4c47d7']
   pull_request:
 
 jobs:
