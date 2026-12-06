@@ -1,0 +1,128 @@
+name: Verify and deploy Premium Posts
+
+on:
+  push:
+    branches: [codex/premium-posts-forward-1716148, codex/premium-posts-production-1716148]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-traders-premium-production
+  cancel-in-progress: false
+
+env:
+  PREMIUM_BASE_PATH: /premium
+  APP_ID: '3558zVCzEQFe4ptsXiUHR'
+  SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
+  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
+  LIVE_BASELINE: '1716148e4e8f377066e20a072065db3854719d24'
+
+jobs:
+  release:
+    if: github.repository == 'risktaker-tz/smart-trader-premium'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: git merge-base --is-ancestor "$LIVE_BASELINE" HEAD
+      - run: npm ci
+      - run: npx --no-install tsc --noEmit
+      - run: node --test scripts/test-premium-pwa.cjs
+      - name: Verify release regressions
+        run: >-
+          npx --no-install jest --runInBand --ci --coverage=false
+          api/__tests__/premium-posts.test.js
+          src/pages/marketing/__tests__/premium-install-action.spec.tsx
+          src/pages/admin_tz/__tests__/admin-layout.spec.tsx
+          api/__tests__/premium-rise-fall-access.test.js
+          api/__tests__/premium-rise-fall-worker.test.js
+          api/__tests__/premium-rise-fall-control.test.js
+          api/__tests__/premium-signals-validation.test.js
+          src/pages/digit-trading-lab/__tests__/rise-fall-server-money.spec.ts
+          src/pages/digit-trading-lab/__tests__/rise-fall-live-trades.spec.tsx
+          src/pages/digit-trading-lab/__tests__/rise-fall-boom-crash-engine.spec.ts
+          src/pages/digit-trading-lab/__tests__/trading-lab-contract-wiring.spec.ts
+          src/pages/admin_tz/pages/premium/__tests__/admin-signals-catalog.spec.tsx
+          src/pages/range-trader/__tests__/activity-display.spec.ts
+          src/pages/home/__tests__/home.spec.tsx
+          src/pages/signals/__tests__/signals-feed.spec.tsx
+          src/pages/guides/__tests__/guides-page.spec.tsx
+      - name: Build the production candidate
+        run: WORKERS_CI_COMMIT_SHA="$GITHUB_SHA" npm run build
+      - name: Verify candidate Worker bundle
+        run: npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
+      - name: Build a compatible forward restore
+        if: github.ref == 'refs/heads/codex/premium-posts-production-1716148'
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/premium-restore" "$LIVE_BASELINE"
+          cd "$RUNNER_TEMP/premium-restore"
+          npm ci
+          WORKERS_CI_COMMIT_SHA="$LIVE_BASELINE" npm run build
+          npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
+      - name: Confirm the live baseline and required bindings
+        if: github.ref == 'refs/heads/codex/premium-posts-production-1716148'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 20 'https://dsmarttraders.com/premium/release.json' |
+            jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'
+          curl -fsS --max-time 20 'https://dsmarttraders.com/premium/api/premium/healthz' |
+            jq -e '.ok == true and .runtime == "cloudflare-worker"'
+          curl -fsS --max-time 20             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/smart-traders-premium/settings"             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+            jq -e '.success and (.result.bindings | any(.name == "SUPABASE_SERVICE_ROLE_KEY" and .type == "secret_text")) and (.result.bindings | any(.name == "PREMIUM_ENCRYPTION_KEY" and .type == "secret_text"))'
+      - name: Deploy Premium to production
+        if: github.ref == 'refs/heads/codex/premium-posts-production-1716148'
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
+      - name: Verify public revision, health, and authentication
+        if: github.ref == 'refs/heads/codex/premium-posts-production-1716148'
+        id: smoke
+        run: |
+          set -euo pipefail
+          base=https://dsmarttraders.com/premium
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 "$base/release.json?commit=$GITHUB_SHA" |
+              jq -e --arg sha "$GITHUB_SHA" '.commit == $sha' >/dev/null; then
+              break
+            fi
+            if [[ "$attempt" == 12 ]]; then exit 1; fi
+            sleep 5
+          done
+          curl -fsS --max-time 15 "$base/api/premium/healthz" |
+            jq -e '.ok == true and .runtime == "cloudflare-worker"'
+          code="$(curl -sS --max-time 15 -o "$RUNNER_TEMP/rise-fall-auth.json" -w '%{http_code}' "$base/api/premium/rise-fall")"
+          test "$code" = 401
+          jq -e '.error == "Authentication required."' "$RUNNER_TEMP/rise-fall-auth.json"
+          code="$(curl -sS --max-time 15 -o "$RUNNER_TEMP/posts-member.json" -w '%{http_code}' "$base/api/premium/posts?type=guide")"
+          test "$code" = 401
+          jq -e '.error == "Authentication required"' "$RUNNER_TEMP/posts-member.json"
+          code="$(curl -sS --max-time 15 -o "$RUNNER_TEMP/posts-admin.json" -w '%{http_code}' -H 'Content-Type: application/json' -d '{"action":"list","args":{}}' "$base/api/premium/posts")"
+          test "$code" = 401
+          jq -e '.error == "Admin authentication required"' "$RUNNER_TEMP/posts-admin.json"
+      - name: Restore the baseline if production smoke checks fail
+        if: failure() && steps.deploy.outcome == 'success' && steps.smoke.outcome == 'failure'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        working-directory: ${{ runner.temp }}/premium-restore
+        run: |
+          set -euo pipefail
+          npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 "https://dsmarttraders.com/premium/release.json?restore=$GITHUB_SHA" |
+              jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'; then exit 0; fi
+            sleep 5
+          done
+          exit 1
