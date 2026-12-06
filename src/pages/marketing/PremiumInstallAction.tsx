@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 
 const startMarker = 'premium-launcher';
 const contextKey = 'smart-traders-premium:launcher';
@@ -19,11 +19,31 @@ const isInstalledPremium = () => {
     }
 };
 
+type Platform = 'ios' | 'android' | 'mac-safari' | 'edge' | 'desktop';
+
+function installPlatform(): Platform {
+    const { userAgent: ua, platform, maxTouchPoints } = window.navigator;
+    if (/iPhone|iPod|iPad/i.test(ua) || (platform === 'MacIntel' && maxTouchPoints > 1)) return 'ios';
+    if (/Android/i.test(ua)) return 'android';
+    if (/Edg\//i.test(ua)) return 'edge';
+    if (/Macintosh/i.test(ua) && /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|Firefox/i.test(ua)) return 'mac-safari';
+    return 'desktop';
+}
+
+const steps: Record<Platform, string> = {
+    ios: 'Open this Premium page in Safari. Tap Share → Add to Home Screen. Turn on Open as Web App if you see it, then tap Add.',
+    android: 'Open this Premium page in Chrome. Tap ⋮ → Install and create shortcut → Install. Some versions call this Add to Home screen or Install app.',
+    'mac-safari': 'In Safari on Mac, choose File → Add to Dock, then click Add.',
+    edge: 'In Microsoft Edge, open ⋯ → More tools → Apps → Install this site as an app.',
+    desktop: 'In Chrome, use the install icon in the address bar, or open ⋮ → Cast, save, and share → Install page as app. Edge also supports installing the site as an app.',
+};
+
 export default function PremiumInstallAction() {
     const [hasPrompt, setHasPrompt] = useState(() => Boolean(window.deferredPrompt));
     const [installedPremium, setInstalledPremium] = useState(isInstalledPremium);
     const [showHelp, setShowHelp] = useState(false);
-    const isAndroid = /Android/i.test(window.navigator.userAgent);
+    const platform = installPlatform();
+    const helpId = useId();
 
     useEffect(() => {
         const sync = () => {
@@ -50,16 +70,17 @@ export default function PremiumInstallAction() {
         catch { setShowHelp(true); }
     };
 
-    if (installedPremium || (!hasPrompt && !isAndroid && !showHelp)) return null;
+    if (installedPremium) return null;
     return (
         <div style={{ marginTop: '1rem' }}>
             <button type='button' className='mkt-btn mkt-btn--ghost' onClick={() => void install()}
-                aria-expanded={hasPrompt ? undefined : showHelp}>
-                {hasPrompt ? 'Install Smart Traders Premium' : 'How to install Premium'}
+                aria-controls={hasPrompt ? undefined : helpId} aria-expanded={hasPrompt ? undefined : showHelp}>
+                Install Smart Traders Premium
             </button>
-            {showHelp && <p role='status'>Install Premium from its own page in Chrome: tap ⋮, then Add to Home screen or Install app.
-                You don’t need to uninstall the main Smart Traders app.</p>}
-            {showHelp && isAndroid && <a className='mkt-btn mkt-btn--ghost' href={chromeUrl}>Open Premium in Chrome</a>}
+            {showHelp && <div id={helpId}>
+                <p role='status'>{steps[platform]} The main Smart Traders app stays installed.</p>
+                {platform === 'android' && <a className='mkt-btn mkt-btn--ghost' href={chromeUrl}>Open Premium in Chrome</a>}
+            </div>}
         </div>
     );
 }
