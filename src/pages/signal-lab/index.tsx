@@ -142,7 +142,7 @@ function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (
                 <div className='signal-lab__carousel-stage' data-turn={direction < 0 ? 'back' : 'forward'}>
                     {leaving && !reducedMotion && <div key={`leaving-${revision}`} aria-hidden='true'
                         className='signal-lab__workspace-card signal-lab__workspace-card--leaving'>
-                        {workspaceArt(leaving)}{workspaceText(leaving)}
+                        {workspaceArt(leaving.workspace)}{workspaceText(leaving)}
                     </div>}
                     {departing === 0 && !reducedMotion && <div key={`leaving-logo-${revision}`} aria-hidden='true'
                         className='signal-lab__logo-scene signal-lab__logo-scene--leaving'>{premiumLogoSlide()}</div>}
@@ -151,7 +151,7 @@ function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (
                     </div> : (
                         <button type='button' key={`entering-${revision}`} className='signal-lab__workspace-card signal-lab__workspace-card--entering'
                             aria-label={`Open ${shown.title}`} onClick={() => onWorkspace(shown.workspace)}>
-                            {workspaceArt(shown)}{workspaceText(shown)}
+                            {workspaceArt(shown.workspace)}{workspaceText(shown)}
                         </button>
                     )}
                 </div>

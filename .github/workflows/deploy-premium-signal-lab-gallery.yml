@@ -35,7 +35,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$GITHUB_REF" = "refs/heads/codex/premium-signal-lab-gallery-production-df1ef85"
-          test "$(git rev-parse HEAD^)" = "$LIVE_BASELINE"
+          test "$(git rev-parse HEAD^)" = "2901ddaef72814a8231daf4ea6b4099eb61cf636"
+          test "$(git rev-parse HEAD^^)" = "$LIVE_BASELINE"
           expected="$(printf '%s\n' '.github/workflows/ci.yml' '.github/workflows/deploy-premium-signal-lab-gallery.yml' 'public/static/signal-lab/carousel-trading-lab.webp' 'public/static/signal-lab/carousel-workspaces.webp' 'src/pages/admin_tz/pages/premium/AdminSignalLabPage.tsx' 'src/pages/admin_tz/pages/premium/__tests__/admin-signal-lab.spec.tsx' 'src/pages/main/main.tsx' 'src/pages/signal-lab/__tests__/signal-lab.spec.tsx' 'src/pages/signal-lab/index.tsx' 'src/pages/signal-lab/signal-lab.scss')"
           actual="$(git -c core.quotepath=false diff --name-only "$LIVE_BASELINE" HEAD | LC_ALL=C sort)"
           test "$actual" = "$expected"
