@@ -236,22 +236,23 @@
     line-height: 1.55;
 }
 
-/* The clipped mark uses the same published Gilded Porcelain artwork.
-   Nearest light/dark scope wins (a Home override does not change the header).
-   Keep the install/manifest icon and public marketing art unchanged. */
+/* The nearest color scope picks the original light mark or the transparent dark asset. */
 .theme--dark {
-    --premium-in-app-brand-clip: inset(13.6% 13.1% 13.1% 12.5% round 12%);
-    --premium-in-app-brand-scale: scale(1.26);
+    --premium-in-app-brand-light-display: none;
+    --premium-in-app-brand-dark-display: block;
 }
 
 .theme--light {
-    --premium-in-app-brand-clip: none;
-    --premium-in-app-brand-scale: none;
+    --premium-in-app-brand-light-display: block;
+    --premium-in-app-brand-dark-display: none;
 }
 
-.premium-in-app-brand {
-    clip-path: var(--premium-in-app-brand-clip, none);
-    transform: var(--premium-in-app-brand-scale, none);
+.premium-in-app-brand.premium-in-app-brand--light {
+    display: var(--premium-in-app-brand-light-display, block);
+}
+
+.premium-in-app-brand.premium-in-app-brand--dark {
+    display: var(--premium-in-app-brand-dark-display, none);
 }
 
 /* Home subscription status card */

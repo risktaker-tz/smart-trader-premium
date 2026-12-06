@@ -9,7 +9,7 @@ import { fetchAdminGuides, getActiveNotifications, TAdminGuide } from '@/utils/s
 import { applyScopedThemePreset } from '@/utils/theme-presets';
 import { localize } from '@deriv-com/translations';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
-import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
+import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 
 type THomeProps = {
     handleTabChange: (active_number: number) => void;
@@ -162,7 +162,16 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
         <section className='smart-home' aria-label={localize('Smart Traders Premium home')}>
             <div className='smart-home__topbar'>
                 <div className='smart-home__brand-line'>
-                    <img className='smart-home__brand-mark premium-in-app-brand' src={SMART_TRADERS_MARK_SRC} alt='' />
+                    <img
+                        className='smart-home__brand-mark premium-in-app-brand premium-in-app-brand--light'
+                        src={SMART_TRADERS_MARK_SRC}
+                        alt=''
+                    />
+                    <img
+                        className='smart-home__brand-mark premium-in-app-brand premium-in-app-brand--dark'
+                        src={SMART_TRADERS_DARK_MARK_SRC}
+                        alt=''
+                    />
                     <span className='smart-home__brand-name'>SMART TRADERS PREMIUM</span>
                 </div>
                 <div className='smart-home__account-line'>

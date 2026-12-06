@@ -72,3 +72,21 @@ test('Premium links use the versioned Gilded Porcelain artwork with valid PNG di
     assert.equal(apple.readUInt32BE(16), 180);
     assert.equal(apple.readUInt32BE(20), 180);
 });
+
+
+test('ships the exact approved transparent dark rim without changing install artwork', () => {
+    const png = fs.readFileSync('public/custom-logos/gilded-porcelain-gold-rim.png');
+    assert.equal(png[25], 6, 'Expected an RGBA PNG with transparency');
+    assert.equal(require('node:crypto').createHash('sha256').update(png).digest('hex'), 'b4a5cafc67ea3f5acb0bbd42a5eebdee8214cd8f833d7a24b29d6fca561fc6d4');
+    assert.ok(manifest.icons.every(icon => !icon.src.includes('gold-rim')));
+
+    const css = fs.readFileSync('src/components/premium/premium.scss', 'utf8');
+    assert.match(css, /\.theme--dark\s*\{\s*--premium-in-app-brand-light-display: none;\s*--premium-in-app-brand-dark-display: block;/);
+    assert.match(css, /\.theme--light\s*\{\s*--premium-in-app-brand-light-display: block;\s*--premium-in-app-brand-dark-display: none;/);
+    for (const file of ['src/components/layout/app-logo/index.tsx', 'src/pages/home/home.tsx']) {
+        const source = fs.readFileSync(file, 'utf8');
+        assert.match(source, /premium-in-app-brand--light/);
+        assert.match(source, /premium-in-app-brand--dark/);
+        assert.match(source, /src=\{SMART_TRADERS_DARK_MARK_SRC\}/);
+    }
+});
