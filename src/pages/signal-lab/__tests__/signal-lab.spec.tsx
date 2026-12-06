@@ -4,6 +4,7 @@ import SignalLab from '..';
 
 jest.mock('@/utils/premium/api', () => ({ premiumRequest: jest.fn() }));
 jest.mock('@/utils/premium/brand', () => ({ SMART_TRADERS_MARK_SRC: '/mark.png', SMART_TRADERS_DARK_MARK_SRC: '/mark-dark.png' }));
+jest.mock('@/utils/supabase/client', () => ({ supabase: { channel: () => ({ on: () => ({ subscribe: () => ({}) }) }), removeChannel: jest.fn() } }), { virtual: true });
 jest.mock('../signal-lab.scss', () => ({}));
 
 const request = premiumRequest as jest.Mock;

@@ -20,7 +20,7 @@ TestDate.now = () => now;
 TestDate.parse = Date.parse;
 
 function Model() {
-    const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [] };
+    const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [], premium_signal_lab_layers: [] };
     let serial = 0;
     function from(table) {
         let filters = [];
@@ -58,7 +58,7 @@ function Model() {
             session.generation++;
             return { data: { success: true } };
         }
-        if (name === 'fn_claim_premium_rise_fall_purchase') {
+        if (['fn_claim_premium_rise_fall_purchase', 'fn_claim_premium_signal_lab_purchase'].includes(name)) {
             if (session.status === 'stopped' || session.generation !== args.p_expected_generation ||
                 session.trade_count !== args.p_expected_trade_count) return { data: null };
             const data = { id: 'intent-' + ++serial, session_id: session.id, status: 'in_flight' };
@@ -66,12 +66,16 @@ function Model() {
             session.status = 'waiting_contract';
             return { data };
         }
-        if (name === 'fn_settle_premium_rise_fall') {
+        if (['fn_settle_premium_rise_fall', 'fn_settle_premium_signal_lab'].includes(name)) {
             const row = tables.broker_contracts.find(row => row.broker_contract_id === args.p_broker_contract_id);
             if (row.status !== 'open') return { data: false };
             row.status = 'settled';
             tables.trade_settlements.push({ session_id: session.id, loginid: session.loginid, profit: args.p_profit });
             session.trade_count++;
+            if (name === 'fn_settle_premium_signal_lab') {
+                const period = session.duration_seconds * 1000;
+                session.scheduled_entry = new Date((Math.floor(now / period) + 1) * period).toISOString();
+            }
             if (args.p_sold) session.status = 'stopped';
             return { data: true };
         }
@@ -131,13 +135,20 @@ function setup() {
         },
     };
     vm.runInNewContext(compile('worker/src/rise-fall-session.ts'), program);
-    function session(id, isVirtual) {
+    function session(id, isVirtual, signalEntry) {
         const loginid = isVirtual ? 'VR123456' : 'CR123456';
         const data = {
             id, user_id: 'tester', deriv_connection_id: 'connection-' + id, loginid, is_virtual: isVirtual,
             status: 'ready', strategy_key: 'rise_fall_settlement', currency: 'USD', symbol: 'TEST', contract_type: 'CALL', generation: 0,
             trade_count: 0, base_stake: 5, duration_seconds: 1800, max_trades: 2, strategy_config: config,
         };
+        if (signalEntry != null) {
+            data.strategy_key = 'signal_lab_rise_fall';
+            data.scheduled_entry = new Date(signalEntry).toISOString();
+            db.tables.premium_signal_lab_layers.push({
+                session_id: id, premium_signal_lab_groups: { stop_reason: null },
+            });
+        }
         db.tables.bot_sessions.push(data);
         db.tables.deriv_connections.push({
             id: data.deriv_connection_id, user_id: data.user_id, loginid, is_virtual: isVirtual,
@@ -150,9 +161,10 @@ function setup() {
             delete: async k => state.delete(k), getAlarm: async () => alarm,
             setAlarm: async ms => { alarm = ms; }, deleteAlarm: async () => { alarm = null; },
         }};
-        let worker = new program.exports.RiseFallSession(ctx, {});
+        const Executor = signalEntry == null ? program.exports.RiseFallSession : program.exports.SignalLabSession;
+        let worker = new Executor(ctx, {});
         return {
-            state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx, {}); },
+            state: data, get alarm() { return alarm; }, restart() { worker = new Executor(ctx, {}); },
             tick: async () => { alarm = null; return worker.alarm(); },
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
@@ -443,4 +455,43 @@ test('socket close resolves the pending read as a retryable transport error, not
     vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
     await assert.rejects(context.module.exports.getBalance({}, Promise.resolve(new FixtureSocket())), error =>
         error.brokerStage === 'deriv_websocket' && !error.derivCode);
+});
+
+
+test('Signal Lab sleeps until entry, then waits for settlement and the next boundary', async () => {
+    const env = setup();
+    const due = now + 300_000;
+    const a = env.session('signal', true, due);
+    await a.command('arm');
+    expect(a.alarm).toBe(due);
+    await a.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(a.alarm).toBe(due);
+    now = due;
+    await a.tick();
+    expect(env.buys).toHaveLength(1);
+    expect(a.alarm).toBe(due + 1800000);
+    env.contractStatuses.set(env.buys[0].id, { contract_id: env.buys[0].id, status: 'won', profit: 1 });
+    now = a.alarm;
+    await a.tick();
+    expect(a.state.trade_count).toBe(1);
+    expect(a.alarm).toBeGreaterThan(now);
+    expect(env.buys).toHaveLength(1);
+});
+
+test('Signal Lab never submits after missing the configured entry or reaching a shared stop', async () => {
+    const env = setup();
+    const due = now + 1000;
+    const missed = env.session('missed', true, due);
+    await missed.command('arm');
+    now = due + 60001;
+    await missed.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(missed.state.stop_reason).toBe('rise_fall_start_expired');
+    const fenced = env.session('fenced', true, now);
+    env.db.tables.premium_signal_lab_layers.find(item => item.session_id === 'fenced').premium_signal_lab_groups.stop_reason = 'take_profit';
+    await fenced.command('arm');
+    await fenced.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(fenced.state.stop_reason).toBe('take_profit');
 });

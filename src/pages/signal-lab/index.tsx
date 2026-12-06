@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
 import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
+import { supabase } from '@/utils/supabase/client';
 import './signal-lab.scss';
 
 type Direction = 'CALL' | 'PUT';
@@ -136,6 +137,14 @@ export default function SignalLab() {
         setConnections(result.data.connections.filter(conn => conn.status === 'active'));
         message('connections', '');
     }, [message]);
+
+    useEffect(() => {
+        const channel = supabase.channel('premium-signal-lab-feed-revision')
+            .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'premium_signal_lab_feed_revision' }, () => {
+                if (document.visibilityState === 'visible') void loadFeed(page);
+            }).subscribe();
+        return () => { void supabase.removeChannel(channel); };
+    }, [loadFeed, page]);
 
     useEffect(() => { void loadFeed(); void loadRuns(); void loadConnections(); }, [loadFeed, loadRuns, loadConnections]);
     useEffect(() => {

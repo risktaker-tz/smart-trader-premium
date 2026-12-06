@@ -92,8 +92,11 @@ export class RiseFallSession extends DurableObject {
                 await this.storage.put('session', input.id);
                 if (!(await this.storage.getAlarm())) {
                     const due = this.signalLab ? Date.parse(session.scheduled_entry ?? '') : NaN;
-                    if (!this.signalLab || RUNNING.includes(session.status) || await this.openPosition(session)) {
-                        const at = Number.isFinite(due) && RUNNING.includes(session.status) ? due : Date.now();
+                    const position = this.signalLab ? await this.openPosition(session) : null;
+                    if (!this.signalLab || RUNNING.includes(session.status) || position) {
+                        const expiry = Date.parse(position?.expiry_time ?? '');
+                        const at = position && Number.isFinite(expiry) ? expiry
+                            : Number.isFinite(due) && RUNNING.includes(session.status) ? due : Date.now();
                         await this.storage.setAlarm(Math.max(Date.now(), at));
                     }
                 }
@@ -383,7 +386,7 @@ export class RiseFallSession extends DurableObject {
             }
             const group = checked(await client.from('premium_signal_lab_layers')
                 .select('premium_signal_lab_groups!inner(stop_reason)').eq('session_id', session.id).maybeSingle());
-            const state = group?.premium_signal_lab_groups as { stop_reason: string | null } | null;
+            const state = group?.premium_signal_lab_groups as unknown as { stop_reason: string | null } | null;
             if (!state || state.stop_reason) {
                 await this.stop(session, state?.stop_reason ?? 'signal_lab_group_missing');
                 return;

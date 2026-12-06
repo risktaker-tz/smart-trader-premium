@@ -53,9 +53,10 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
             .select('id,signal_id,connection_id,trade_limit,take_profit,stop_loss,stop_reason,created_at')
             .eq('user_id', user.id);
         if (signalId) groupQuery.eq('signal_id', signalId);
-        const { data: groups, error } = await groupQuery.order('created_at', { ascending: false })
+        const { data: foundGroups, error } = await groupQuery.order('created_at', { ascending: false })
             .order('id', { ascending: false }).range(page * 20, (page + 1) * 20);
         if (error) return fail('Could not load your Signal Lab runs.', 503);
+        const groups = foundGroups ?? [];
         if (!groups.length) return ok({ groups: [], layers: [], has_more: false });
         const groupIds = groups.slice(0, 20).map(row => row.id);
         const layersResult = await client.from('premium_signal_lab_layers')
@@ -63,13 +64,14 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
             .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY)
             .in('group_id', groupIds).order('created_at', { ascending: false }).limit(500);
         if (layersResult.error) return fail('Could not load your Signal Lab layers.', 503);
-        const ids = layersResult.data.map(row => row.session_id);
+        const layers = layersResult.data ?? [];
+        const ids = layers.map(row => row.session_id);
         const result = ids.length ? await client.from('broker_contracts')
             .select('session_id,expiry_time,purchase_time,stake').eq('user_id', user.id)
             .eq('status', 'open').in('session_id', ids) : { data: [], error: null };
         if (result.error) return fail('Could not load open contracts.', 503);
-        const positions = new Map(result.data.map(row => [row.session_id, row]));
-        return ok({ groups: groups.slice(0, 20), layers: layersResult.data.map(row => ({
+        const positions = new Map((result.data ?? []).map(row => [row.session_id, row]));
+        return ok({ groups: groups.slice(0, 20), layers: layers.map(row => ({
             session_id: row.session_id, group_id: row.group_id, signal_revision: row.signal_revision,
             session: row.bot_sessions, open_contract: positions.get(row.session_id) ?? null,
         })), has_more: groups.length > 20 });
