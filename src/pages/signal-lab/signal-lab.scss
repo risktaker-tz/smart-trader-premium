@@ -1,0 +1,47 @@
+.signal-lab {
+    max-width: 112rem;
+    margin: 0 auto;
+    padding: clamp(1.2rem, 3vw, 3rem);
+    color: var(--text-general);
+
+    &__cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+        gap: 1.2rem;
+        align-items: start;
+    }
+
+    &__card, &__empty, &__layer {
+        display: flex;
+        gap: .8rem;
+        flex-direction: column;
+        color: var(--text-general);
+    }
+
+    &__card { text-align: start; cursor: pointer; }
+    &__card:focus-visible { outline: 2px solid var(--text-general); outline-offset: 3px; }
+    &__actions { display: flex; flex-wrap: wrap; gap: .8rem; }
+    &__live { margin-top: 1.6rem; }
+    &__layer { border-block-start: 1px solid var(--general-section-1); padding: 1rem 0; }
+    &__layer button { align-self: start; }
+    &__empty { align-items: center; text-align: center; padding-block: 2.4rem; }
+    &__showcase {
+        display: grid;
+        justify-items: center;
+        align-items: center;
+        gap: 1rem;
+        min-height: 12rem;
+        perspective: 400px;
+        animation: signal-lab-reveal .42s ease-out;
+    }
+    &__showcase img { width: 6.4rem; height: 6.4rem; object-fit: contain; transform: rotateY(-14deg) rotateX(8deg); }
+}
+
+@keyframes signal-lab-reveal {
+    from { opacity: .4; transform: translateY(.5rem); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .signal-lab__showcase { animation: none; }
+}

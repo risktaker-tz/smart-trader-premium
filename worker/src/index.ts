@@ -11,11 +11,13 @@
  */
 
 import { handleRiseFall } from './rise-fall-api';
+import { handleSignalLabRuns } from './signal-lab-runs-api';
 
-export { RiseFallSession } from './rise-fall-session';
+export { RiseFallSession, SignalLabSession } from './rise-fall-session';
 
 export interface Env {
     RISE_FALL_SESSIONS?: DurableObjectNamespace;
+    SIGNAL_LAB_SESSIONS?: DurableObjectNamespace;
     ASSETS: { fetch: (request: Request) => Promise<Response> };
     SUPABASE_URL: string;
     SUPABASE_ANON_KEY: string;
@@ -71,6 +73,15 @@ export default {
                 return await handleRiseFall(request, env.RISE_FALL_SESSIONS);
             } catch {
                 return jsonResponse({ error: 'Rise/Fall request could not be verified.' }, 503);
+            }
+        }
+
+        if (path === '/premium/api/premium/signal-lab-runs') {
+            if (!env.SIGNAL_LAB_SESSIONS) return jsonResponse({ error: 'Signal Lab is unavailable.' }, 503);
+            try {
+                return await handleSignalLabRuns(request, env.SIGNAL_LAB_SESSIONS);
+            } catch {
+                return jsonResponse({ error: 'Signal Lab request could not be verified.' }, 503);
             }
         }
 

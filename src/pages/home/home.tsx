@@ -140,6 +140,11 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
             action: () => openMoreTab(DBOT_TABS.DIGIT_TRADING_LAB),
         },
         {
+            title: localize('Signal Lab'),
+            caption: localize('Explore Premium signals'),
+            action: () => openMoreTab(DBOT_TABS.SIGNAL_LAB),
+        },
+        {
             title: localize('Guides'),
             caption: localize('Read updates'),
             action: () => navigate('/guides'),

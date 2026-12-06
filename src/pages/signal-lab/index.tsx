@@ -1,0 +1,375 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { premiumRequest } from '@/utils/premium/api';
+import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
+import './signal-lab.scss';
+
+type Direction = 'CALL' | 'PUT';
+type Settings = Record<string, string | number | boolean | null>;
+type Mode = 'synchronized' | 'force_sync';
+type Signal = {
+    id: string; revision: number; market_symbol: string; contract_family: string; direction: Direction;
+    duration_value: number; duration_unit: string; entry_at: string; closes_at: string; suggested_settings: Settings;
+};
+type Feed = { signals: Signal[]; has_more: boolean };
+type Group = {
+    id: string; signal_id: string; connection_id: string; trade_limit: number; take_profit: number | null;
+    stop_loss: number | null; stop_reason: string | null;
+};
+type Layer = {
+    session_id: string; group_id: string;
+    session: { loginid: string; is_virtual: boolean; symbol: string; contract_type: string; status: string;
+        scheduled_entry: string | null; trade_count: number; cumulative_pl: number; currency: string; stop_reason: string | null; last_error: string | null; };
+    open_contract: { expiry_time: string | null; stake: number } | null;
+};
+type Runs = { groups: Group[]; layers: Layer[]; has_more: boolean };
+type Connection = { id: string; loginid: string; is_virtual: boolean; currency: string; status: string };
+
+const time = (value: string) => new Date(value).toLocaleString();
+const side = (value: string) => value === 'CALL' ? 'Rise' : 'Fall';
+const label = (family: string) => family === 'rise_fall_boom_crash' ? 'Rise/Fall for Boom & Crash Indices' : 'Rise/Fall';
+const newId = () => {
+    if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+    return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+};
+type Pending = { id: string; payload: Record<string, unknown> };
+const readPending = (key: string): Pending | undefined => {
+    try {
+        const item = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+        return typeof item?.id === 'string' && item?.payload?.action === 'start' ? item : undefined;
+    } catch { return undefined; }
+};
+const isTerminal = (state: string) => ['stopped', 'completed', 'suspended', 'error'].includes(state);
+const messageByReason: Record<string, string> = {
+    rise_fall_start_expired: 'Entry window missed',
+    rise_fall_link: 'Linked account unavailable',
+    rise_fall_connection: 'Deriv connection unavailable',
+    rise_fall_sync_rejected: 'Deriv rejected the synchronized expiry',
+    rise_fall_quote_rejected: 'Deriv rejected the quote',
+    manual_stop: 'Stopped by you',
+    take_profit: 'Take profit reached',
+    stop_loss: 'Stop loss reached',
+    trade_limit: 'Trade limit reached',
+    purchase_control_or_limit: 'New entry blocked by permissions or shared limits',
+    buy_outcome_unknown: 'Purchase outcome needs review; no retry was sent',
+};
+const layerState = (layer: Layer) => {
+    if (layer.open_contract) return layer.open_contract.expiry_time && Date.parse(layer.open_contract.expiry_time) <= Date.now()
+        ? 'Awaiting settlement' : 'Open';
+    if (isTerminal(layer.session.status)) return layer.session.status === 'error' ? 'Failed' : layer.session.trade_count ? 'Settled' : 'Stopped';
+    if (layer.session.status === 'waiting_contract') return 'Waiting for Deriv';
+    return 'Waiting for entry';
+};
+
+function EmptySignals() {
+    const [step, setStep] = useState(0);
+    useEffect(() => {
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        const timer = window.setInterval(() => {
+            if (document.visibilityState === 'visible') setStep(previous => (previous + 1) % 4);
+        }, 5500);
+        return () => window.clearInterval(timer);
+    }, []);
+    return (
+        <div className='signal-lab__empty'>
+            <h2>No active signals right now</h2>
+            <p>New signals appear as soon as an admin publishes them.</p>
+            <div className='signal-lab__showcase' key={step}>
+                {step === 0 ? <>
+                    <img className='premium-in-app-brand premium-in-app-brand--light' src={SMART_TRADERS_MARK_SRC} alt='' />
+                    <img className='premium-in-app-brand premium-in-app-brand--dark' src={SMART_TRADERS_DARK_MARK_SRC} alt='' />
+                    <strong>Smart Traders Premium</strong>
+                </> : step === 1 ? <strong>Trading Lab · Configure your own workspace</strong> : step === 2
+                    ? <strong>TradingView · Explore charts and markets</strong> : <strong>Guides · Get to know Premium</strong>}
+            </div>
+        </div>
+    );
+}
+
+export default function SignalLab() {
+    const [signals, setSignals] = useState<Signal[]>();
+    const [more, setMore] = useState(false);
+    const [page, setPage] = useState(0);
+    const [runs, setRuns] = useState<Runs>({ groups: [], layers: [], has_more: false });
+    const [runsPage, setRunsPage] = useState(0);
+    const [connections, setConnections] = useState<Connection[]>([]);
+    const [selected, setSelected] = useState<Signal>();
+    const [direction, setDirection] = useState<Direction>('CALL');
+    const [mode, setMode] = useState<Mode>('synchronized');
+    const [settings, setSettings] = useState<Settings>({});
+    const [account, setAccount] = useState('');
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [notice, setNotice] = useState('');
+    const [busy, setBusy] = useState(false);
+    const sending = useRef(false);
+    const requestIds = useRef<Record<string, Pending>>({});
+    const [pendingId, setPendingId] = useState<string>();
+    const pending = selected?.id === pendingId;
+    const group = runs.groups.find(item => item.signal_id === selected?.id);
+
+    const message = useCallback((key: string, value: string) => setErrors(current => ({ ...current, [key]: value })), []);
+
+    const loadFeed = useCallback(async (next = 0) => {
+        const result = await premiumRequest<Feed>('/signal-lab', { query: { page: String(next) } });
+        if (!result.ok || !result.data) return message('feed', result.error ?? 'Could not load signals.');
+        setSignals(result.data.signals);
+        setMore(result.data.has_more);
+        setPage(next);
+        message('feed', '');
+    }, [message]);
+
+    const loadRuns = useCallback(async (next = 0, signalId?: string) => {
+        const result = await premiumRequest<Runs>('/signal-lab-runs', { query: signalId
+            ? { page: String(next), signal_id: signalId } : { page: String(next) } });
+        if (!result.ok || !result.data) return message('runs', result.error ?? 'Could not load your live trades.');
+        setRuns(result.data);
+        setRunsPage(next);
+        message('runs', '');
+    }, [message]);
+
+    const loadConnections = useCallback(async () => {
+        const result = await premiumRequest<{ connections: Connection[] }>('/connections');
+        if (!result.ok || !result.data) return message('connections', result.error ?? 'Could not load linked accounts.');
+        setConnections(result.data.connections.filter(conn => conn.status === 'active'));
+        message('connections', '');
+    }, [message]);
+
+    useEffect(() => { void loadFeed(); void loadRuns(); void loadConnections(); }, [loadFeed, loadRuns, loadConnections]);
+    useEffect(() => {
+        if (!signals?.length) return;
+        const next = Math.min(...signals.map(signal => Date.parse(signal.closes_at)).filter(ms => ms > Date.now()));
+        if (!Number.isFinite(next)) return;
+        const timer = window.setTimeout(() => void loadFeed(page), Math.min(2147483647, Math.max(500, next - Date.now() + 250)));
+        return () => window.clearTimeout(timer);
+    }, [signals, page, loadFeed]);
+    useEffect(() => {
+        const relevant = runs.layers.filter(layer => layer.open_contract || !isTerminal(layer.session.status));
+        if (!relevant.length) return;
+        const next = Math.min(...relevant.map(layer => {
+            const value = Date.parse(layer.open_contract?.expiry_time ?? layer.session.scheduled_entry ?? '');
+            return Number.isFinite(value) ? value : Date.now() + 15_000;
+        }));
+        const delay = next <= Date.now() ? 15_000 : Math.min(2147483647, next - Date.now() + 1500);
+        const timer = window.setTimeout(() => {
+            if (document.visibilityState === 'visible') void loadRuns(runsPage, selected?.id);
+        }, delay);
+        return () => window.clearTimeout(timer);
+    }, [loadRuns, runs.layers, runsPage, selected?.id]);
+    useEffect(() => {
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') {
+                void loadFeed(page);
+                void loadRuns(runsPage, selected?.id);
+            }
+        };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => document.removeEventListener('visibilitychange', onVisible);
+    }, [loadFeed, loadRuns, page, runsPage, selected?.id]);
+
+    const open = (signal: Signal) => {
+        setSelected(signal);
+        const key = 'premium-signal-lab-start:' + signal.id;
+        setPendingId((requestIds.current[key] ?? readPending(key)) ? signal.id : undefined);
+        setDirection(signal.direction);
+        setMode('synchronized');
+        setSettings({ ...signal.suggested_settings });
+        setNotice('');
+        message('action', '');
+        void loadRuns(0, signal.id);
+    };
+    const goBack = () => { setSelected(undefined); setNotice(''); message('action', ''); void loadRuns(); };
+
+    const start = async () => {
+        if (!selected || sending.current || (!pending && ((!account && !group) || Date.now() >= Date.parse(selected.closes_at)))) return;
+        sending.current = true;
+        setBusy(true);
+        message('action', '');
+        setNotice('');
+        try {
+            const payload = {
+                action: 'start', signal_id: selected.id, revision: selected.revision, connection_id: group?.connection_id ?? account,
+                direction, mode, add_layer: Boolean(group), settings: {
+                    ...settings,
+                    ...(group ? { tradeLimit: group.trade_limit, takeProfit: group.take_profit ?? 0, stopLoss: group.stop_loss ?? 0 } : {}),
+                },
+            };
+            const key = 'premium-signal-lab-start:' + selected.id;
+            // If transport failed, retry the exact previous envelope even
+            // after a refresh discovers its group. Never convert a retry into Add Layer.
+            const old = requestIds.current[key] ?? readPending(key);
+            const stored = old ?? { id: newId(), payload };
+            requestIds.current[key] = stored;
+            setPendingId(selected.id);
+            try { sessionStorage.setItem(key, JSON.stringify(stored)); } catch { /* Memory-backed retry. */ }
+            const result = await premiumRequest<{ id: string }>('/signal-lab-runs', {
+                method: 'POST', body: { ...stored.payload, request_id: stored.id },
+            });
+            const clearPending = () => {
+                delete requestIds.current[key];
+                setPendingId(undefined);
+                try { sessionStorage.removeItem(key); } catch { /* None stored. */ }
+            };
+            if (!result.ok) {
+                if ([400, 401, 403, 409].includes(result.status)) clearPending();
+                message('action', result.error ?? 'Start was not confirmed. Retry the same Start.');
+                return;
+            }
+            clearPending();
+            setNotice(group ? 'Layer started. It will wait for its eligible entry.' : 'Run started. It will wait for its eligible entry.');
+            await loadRuns(0, selected.id);
+        } finally { sending.current = false; setBusy(false); }
+    };
+
+    const stop = async (id: string) => {
+        if (sending.current) return;
+        sending.current = true;
+        setBusy(true);
+        try {
+            const result = await premiumRequest('/signal-lab-runs', { method: 'POST', body: { action: 'stop', id } });
+            if (!result.ok) return message('action', result.error ?? 'Stop could not be confirmed.');
+            message('action', '');
+            setNotice('Stopped new entries for that layer. Open contracts can settle.');
+            await loadRuns(runsPage, selected?.id);
+        } finally { sending.current = false; setBusy(false); }
+    };
+
+    const update = (key: string, value: string | number | boolean | null) => setSettings(current => ({ ...current, [key]: value }));
+    const num = (key: string, name: string, step = '0.01') => (
+        <label key={key} className='premium-field'>{name}
+            <input type='number' min={0} step={step} value={String(settings[key] ?? '')}
+                onChange={event => update(key, event.target.value === '' ? null : Number(event.target.value))} />
+        </label>
+    );
+    const selectSetting = (key: string, name: string, options: [string, string][]) => (
+        <label key={key} className='premium-field'>{name}<select value={String(settings[key] ?? '')} onChange={e => update(key, e.target.value || null)}>
+            {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select></label>
+    );
+
+    const closed = Boolean(selected && Date.now() >= Date.parse(selected.closes_at));
+    const cards = signals?.filter(signal => Date.parse(signal.closes_at) > Date.now());
+
+    return (
+        <section className='premium-page signal-lab' aria-label='Signal Lab'>
+            <header className='premium-page__header'>
+                <div><h1>Signal Lab</h1><p className='premium-page__hint'>Review an admin signal and decide whether to start your own run.</p></div>
+                <div className='signal-lab__actions'>
+                    {selected && <button type='button' className='premium-btn premium-btn--ghost' onClick={goBack} disabled={busy}>Back to signals</button>}
+                    <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                        onClick={() => { void loadFeed(page); void loadRuns(runsPage, selected?.id); void loadConnections(); }}>Refresh</button>
+                </div>
+            </header>
+            {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
+            {notice && <p role='status' className='premium-alert premium-alert--info'>{notice}</p>}
+            {!selected ? (
+                <>
+                    {!cards && !errors.feed && <p role='status'>Loading signals…</p>}
+                    {cards?.length === 0 && !errors.feed && <EmptySignals />}
+                    <div className='signal-lab__cards'>
+                        {cards?.map(signal => (
+                            <button type='button' key={signal.id} className='premium-card signal-lab__card' onClick={() => open(signal)}>
+                                <strong>{signal.market_symbol} · {side(signal.direction)}</strong><span>{label(signal.contract_family)}</span>
+                                <span>First entry: {time(signal.entry_at)}</span><span>Enrollment closes: {time(signal.closes_at)}</span>
+                            </button>
+                        ))}
+                    </div>
+                    {page > 0 && <button type='button' onClick={() => void loadFeed(page - 1)}>Previous signals</button>}
+                    {more && <button type='button' onClick={() => void loadFeed(page + 1)}>More signals</button>}
+                </>
+            ) : (
+                <div className='signal-lab__cards'>
+                    <fieldset className='premium-card' disabled={busy || closed}>
+                        <legend>Market &amp; Contract</legend>
+                        <p><strong>{selected.market_symbol}</strong> · {label(selected.contract_family)}</p>
+                        <p>Purchase duration: {selected.duration_value} {selected.duration_unit} · Suggested direction: {side(selected.direction)}</p>
+                        <p>First entry: {time(selected.entry_at)} · Enrollment closes: {time(selected.closes_at)}</p>
+                        <label className='premium-field'>Your direction
+                            <select value={direction} onChange={e => setDirection(e.target.value as Direction)}>
+                                <option value='CALL'>Rise</option><option value='PUT'>Fall</option>
+                            </select>
+                        </label>
+                    </fieldset>
+                    <fieldset className='premium-card' disabled={busy || closed}>
+                        <legend>Trade Settings</legend>
+                        <div className='premium-grid-2'>
+                            {selectSetting('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
+                            {settings.stakeMode === 'percentage' ? num('percentageStake', 'Balance percentage') : num('baseStake', 'Basic stake')}
+                            {!group ? <>{num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}</>
+                                : <p>Shared limits: {group.trade_limit || 'No trade cap'} · TP {group.take_profit ?? 'Off'} · SL {group.stop_loss ?? 'Off'}</p>}
+                            {selectSetting('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
+                                ['percentage', 'Account %'], ['stake_list', 'Stake list'], ['compound_win', 'Compound Win + Stake'],
+                                ['compound_loss', 'Compound Loss + Stake'], ['cwr', 'Compound with Recovery']])}
+                            {num('mmParam', 'Multiplier / amount')}
+                            {selectSetting('activationTrigger', 'Apply on', [['', 'Always'], ['loss', 'Loss'], ['win', 'Win'],
+                                ['recovery_win', 'Recovery win'], ['drawdown', 'Drawdown'], ['total_trades', 'Total trades'], ['profit_target', 'Profit target']])}
+                            {num('activationCount', 'Apply after', '1')}
+                            <label className='premium-field'>Reset to base stake
+                                <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => update('resetStakeEnabled', e.target.checked)} />
+                            </label>
+                            {selectSetting('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
+                            {num('resetStakeCount', 'Reset after', '1')}
+                            {settings.mmType === 'stake_list' && <label className='premium-field'>Stake list
+                                <input value={String(settings.stakeList ?? '')} onChange={e => update('stakeList', e.target.value)} />
+                            </label>}
+                            {settings.mmType === 'cwr' && <>
+                                {selectSetting('cwrRecoveryMode', 'Recovery method', [['none', 'None'], ['martingale', 'Martingale'],
+                                    ['add_fixed', 'Add Fixed'], ['percentage_balance', 'Account %']])}
+                                {num('cwrRecoveryMultiplier', 'Recovery amount')}
+                            </>}
+                            {settings.resetStakeTrigger === 'profit_gte' && <>
+                                {selectSetting('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
+                                {settings.resetStakeProfitMode === 'custom' && num('resetStakeProfitThreshold', 'Reset threshold')}
+                            </>}
+                        </div>
+                        <p>Tick speed: Normal</p>
+                    </fieldset>
+                    <fieldset className='premium-card' disabled={busy || closed}>
+                        <legend>Force Sync</legend>
+                        <label><input type='checkbox' checked={mode === 'force_sync'} onChange={e => setMode(e.target.checked ? 'force_sync' : 'synchronized')} /> Match the contract expiry to the timeframe boundary</label>
+                    </fieldset>
+                    <fieldset className='premium-card' disabled={busy || closed}>
+                        <legend>Start / Stop</legend>
+                        <p>{mode === 'synchronized' ? 'Start waits for the applicable synchronized entry.' : 'Force Sync will not enter before the signal opens.'}</p>
+                        <label className='premium-field'>Linked Deriv account
+                            <select disabled={Boolean(group)} value={group?.connection_id ?? account} onChange={e => setAccount(e.target.value)}>
+                                <option value=''>Select account</option>
+                                {connections.map(connection => <option key={connection.id} value={connection.id}>
+                                    {connection.is_virtual ? 'Demo' : 'Real'} · {connection.loginid} · {connection.currency}
+                                </option>)}
+                            </select>
+                        </label>
+                        {group?.stop_reason && <p>{messageByReason[group.stop_reason] ?? 'Shared limits reached.'}</p>}
+                        <button type='button' className='premium-btn premium-btn--primary' onClick={() => void start()}
+                            disabled={Boolean(pending) || Boolean(group?.stop_reason) || (!group && !account)}>{group ? 'Add layer' : 'Start signal'}</button>
+                    </fieldset>
+                    {pending && <button type='button' className='premium-btn premium-btn--ghost'
+                        onClick={() => void start()} disabled={busy}>Retry unconfirmed start</button>}
+                    {closed && <p>Enrollment has closed. Runs you already started remain in Live Trades.</p>}
+                </div>
+            )}
+            <section className='premium-card signal-lab__live' aria-label='Live Trades'>
+                <h2>Live Trades</h2>
+                <p className='premium-page__hint'>Signal Lab runs stay here after a signal closes.</p>
+                {!runs.layers.length && !errors.runs && <p>No Signal Lab layers yet.</p>}
+                {runs.layers.map(layer => (
+                    <div key={layer.session_id} className='signal-lab__layer'>
+                        <div><strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
+                            <p>{layerState(layer)} · {layer.session.is_virtual ? 'Demo' : 'Real'} · {layer.session.trade_count} settled</p>
+                            {layer.open_contract?.expiry_time && <p>Contract expiry: {time(layer.open_contract.expiry_time)}</p>}
+                            {!layer.open_contract && !isTerminal(layer.session.status) && layer.session.scheduled_entry && <p>Entry: {time(layer.session.scheduled_entry)}</p>}
+                            {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
+                            {layer.session.last_error && messageByReason[layer.session.last_error] && <p>{messageByReason[layer.session.last_error]}</p>}
+                        </div>
+                        {!isTerminal(layer.session.status) && <button type='button' className='premium-btn premium-btn--ghost'
+                            disabled={busy} onClick={() => void stop(layer.session_id)}>Stop layer</button>}
+                    </div>
+                ))}
+                {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1, selected?.id)}>Previous runs</button>}
+                {runs.has_more && <button type='button' onClick={() => void loadRuns(runsPage + 1, selected?.id)}>More runs</button>}
+            </section>
+        </section>
+    );
+}

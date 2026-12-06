@@ -1,0 +1,122 @@
+import { consumeRateLimit, getUserFromRequest, serviceClient } from '../../api/_premium_handlers/_prem.js';
+import { normalizeSignalLabSettings } from '../../api/_premium_handlers/_signal_lab_settings.js';
+
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const ok = (body: unknown, status = 200) => Response.json(body, {
+    status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' },
+});
+const fail = (error: string, status: number) => ok({ error }, status);
+const STRATEGY = 'signal_lab_rise_fall';
+
+async function readBody(request: Request): Promise<Record<string, unknown>> {
+    const stream = request.body?.getReader();
+    if (!stream) throw new RangeError('A request body is required.');
+    const decoder = new TextDecoder();
+    let text = '', length = 0, completed = false;
+    try {
+        for (;;) {
+            const { done, value } = await stream.read();
+            if (done) { completed = true; break; }
+            length += value.length;
+            if (length > 16_384) throw new RangeError('Request body is too large.');
+            text += decoder.decode(value, { stream: true });
+        }
+        const body = JSON.parse(text + decoder.decode());
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new RangeError('Invalid request.');
+        return body;
+    } finally {
+        if (!completed) await stream.cancel().catch(() => undefined);
+        stream.releaseLock();
+    }
+}
+
+export async function handleSignalLabRuns(request: Request, namespace: DurableObjectNamespace): Promise<Response> {
+    const url = new URL(request.url);
+    const origin = request.headers.get('Origin');
+    if (origin && origin !== url.origin) return fail('Origin not allowed.', 403);
+    if (!['GET', 'POST'].includes(request.method)) return fail('Method not allowed.', 405);
+    const req = { headers: {
+        authorization: request.headers.get('Authorization') ?? '',
+        'x-forwarded-for': request.headers.get('CF-Connecting-IP') ?? 'unknown',
+    } };
+    const user = await getUserFromRequest(req, { allowInactiveMembership: true });
+    if (!user) return fail('Authentication required.', 401);
+    if (!consumeRateLimit(req, 'premium:signal-lab-runs:' + user.id + ':' + request.method, 100, 60_000).allowed) {
+        return fail('Too many requests.', 429);
+    }
+    const client = serviceClient();
+    if (request.method === 'GET') {
+        const signalId = url.searchParams.get('signal_id');
+        const page = Number(url.searchParams.get('page') ?? 0);
+        if ((signalId && !UUID.test(signalId)) || !Number.isInteger(page) || page < 0 || page > 10_000) return fail('Invalid signal or page.', 400);
+        const groupQuery = client.from('premium_signal_lab_groups')
+            .select('id,signal_id,connection_id,trade_limit,take_profit,stop_loss,stop_reason,created_at')
+            .eq('user_id', user.id);
+        if (signalId) groupQuery.eq('signal_id', signalId);
+        const { data: groups, error } = await groupQuery.order('created_at', { ascending: false })
+            .order('id', { ascending: false }).range(page * 20, (page + 1) * 20);
+        if (error) return fail('Could not load your Signal Lab runs.', 503);
+        if (!groups.length) return ok({ groups: [], layers: [], has_more: false });
+        const groupIds = groups.slice(0, 20).map(row => row.id);
+        const layersResult = await client.from('premium_signal_lab_layers')
+            .select('session_id,group_id,signal_revision,bot_sessions!inner(id,loginid,is_virtual,symbol,contract_type,status,scheduled_entry,trade_count,cumulative_pl,stop_reason,last_error,currency)')
+            .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY)
+            .in('group_id', groupIds).order('created_at', { ascending: false }).limit(500);
+        if (layersResult.error) return fail('Could not load your Signal Lab layers.', 503);
+        const ids = layersResult.data.map(row => row.session_id);
+        const result = ids.length ? await client.from('broker_contracts')
+            .select('session_id,expiry_time,purchase_time,stake').eq('user_id', user.id)
+            .eq('status', 'open').in('session_id', ids) : { data: [], error: null };
+        if (result.error) return fail('Could not load open contracts.', 503);
+        const positions = new Map(result.data.map(row => [row.session_id, row]));
+        return ok({ groups: groups.slice(0, 20), layers: layersResult.data.map(row => ({
+            session_id: row.session_id, group_id: row.group_id, signal_revision: row.signal_revision,
+            session: row.bot_sessions, open_contract: positions.get(row.session_id) ?? null,
+        })), has_more: groups.length > 20 });
+    }
+    let input;
+    try { input = await readBody(request); } catch { return fail('Invalid request.', 400); }
+    const uuid = (name: string) => typeof input[name] === 'string' && UUID.test(input[name] as string);
+    if (input.action === 'stop') {
+        if (!uuid('id')) return fail('Invalid layer.', 400);
+        const { data: layer, error } = await client.from('premium_signal_lab_layers').select('session_id')
+            .eq('session_id', input.id).eq('user_id', user.id).maybeSingle();
+        if (error) return fail('Could not verify the layer.', 503);
+        if (!layer) return fail('Layer not found.', 404);
+        const result = await client.rpc('fn_request_stop', {
+            p_session_id: layer.session_id, p_actor: 'signal_lab', p_reason: 'manual_stop', p_fencing_user: user.id,
+        });
+        return !result.error && result.data?.success ? ok({ stopped: true }) : fail('Could not confirm Stop.', 503);
+    }
+    if (input.action !== 'start' || !['signal_id', 'connection_id', 'request_id'].every(uuid) ||
+        typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1 ||
+        (input.direction !== 'CALL' && input.direction !== 'PUT') ||
+        (input.mode !== 'synchronized' && input.mode !== 'force_sync') || typeof input.add_layer !== 'boolean') {
+        return fail('Invalid Start request.', 400);
+    }
+    if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return fail('Active Premium membership required.', 403);
+    let settings;
+    try { settings = normalizeSignalLabSettings(input.settings); } catch {
+        return fail('Check your trade settings before starting.', 400);
+    }
+    const { data, error } = await client.rpc('fn_enroll_premium_signal_lab', {
+        p_user_id: user.id, p_signal_id: input.signal_id, p_signal_revision: input.revision, p_request_id: input.request_id,
+        p_connection_id: input.connection_id, p_direction: input.direction, p_mode: input.mode,
+        p_add_layer: input.add_layer, p_settings: settings,
+    });
+    if (error?.code === '42501') return fail('Active Premium membership required.', 403);
+    if (error?.code === '40001') return fail('The admin updated the signal. Review it again before starting.', 409);
+    if (error?.code === '55000') return fail('This enrollment or layer is no longer available. Refresh the signal and check your shared limits.', 409);
+    if (error?.code === '22023') return fail('Check your linked account and Start settings.', 400);
+    if (error || !data?.id) return fail('Could not confirm Start. Retry the same request.', 503);
+    try {
+        const stub = namespace.get(namespace.idFromName(data.id));
+        const armed = await stub.fetch('https://signal-lab.internal/command', {
+            method: 'POST', body: JSON.stringify({ id: data.id, action: 'arm' }),
+        });
+        if (!armed.ok) return fail('Layer saved but not confirmed armed. Retry the same request.', 503);
+    } catch {
+        return fail('Layer saved but not confirmed armed. Retry the same request.', 503);
+    }
+    return ok({ id: data.id, group_id: data.group_id, armed: true }, 202);
+}

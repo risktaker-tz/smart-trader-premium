@@ -49,6 +49,7 @@ type Session = {
     generation: number;
     trade_count: number;
     created_at?: string;
+    scheduled_entry?: string | null;
     session_end: string | null;
     base_stake: number;
     duration_seconds: number;
@@ -65,6 +66,7 @@ type Position = {
 };
 
 export class RiseFallSession extends DurableObject {
+    protected get signalLab() { return false; }
     private pending: Promise<unknown> = Promise.resolve();
     private resaleOffer?: { id: string; expires: number; quote: Awaited<ReturnType<typeof deriv.quoteEarlySale>> };
     private resaleRequest?: { id: string; work: Promise<Response> };
@@ -88,7 +90,13 @@ export class RiseFallSession extends DurableObject {
             if (!session) return Response.json({ error: 'Rise/Fall session unavailable.' }, { status: 404 });
             if (input.action === 'arm') {
                 await this.storage.put('session', input.id);
-                if (!(await this.storage.getAlarm())) await this.storage.setAlarm(Date.now());
+                if (!(await this.storage.getAlarm())) {
+                    const due = this.signalLab ? Date.parse(session.scheduled_entry ?? '') : NaN;
+                    if (!this.signalLab || RUNNING.includes(session.status) || await this.openPosition(session)) {
+                        const at = Number.isFinite(due) && RUNNING.includes(session.status) ? due : Date.now();
+                        await this.storage.setAlarm(Math.max(Date.now(), at));
+                    }
+                }
                 return Response.json({ armed: true });
             }
             const position = await this.openPosition(session);
@@ -222,8 +230,12 @@ export class RiseFallSession extends DurableObject {
     }
 
     private async load(id: string): Promise<Session | null> {
-        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end,created_at')
-            .eq('id', id).eq('strategy_key', STRATEGY).maybeSingle());
+        const client = serviceClient();
+        if (this.signalLab && !checked(await client.from('premium_signal_lab_layers')
+            .select('session_id').eq('session_id', id).maybeSingle())) return null;
+        const columns = 'id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end,created_at';
+        return checked(await client.from('bot_sessions').select(this.signalLab ? columns + ',scheduled_entry' : columns)
+            .eq('id', id).eq('strategy_key', this.signalLab ? 'signal_lab_rise_fall' : STRATEGY).maybeSingle()) as Session | null;
     }
 
     private async openPosition(session: Session): Promise<Position | null> {
@@ -304,6 +316,10 @@ export class RiseFallSession extends DurableObject {
     }
 
     private initialSyncDeadline(session: Session): number | null {
+        if (this.signalLab) {
+            const due = Date.parse(session.scheduled_entry ?? '');
+            return Number.isFinite(due) ? due + INITIAL_SYNC_DEADLINE : Date.now();
+        }
         const started = Date.parse(session.created_at ?? '');
         if (!session.strategy_config.forceSync || session.trade_count !== 0 || !Number.isFinite(started)) return null;
         const period = session.duration_seconds * 1000;
@@ -334,7 +350,7 @@ export class RiseFallSession extends DurableObject {
                 await this.storage.setAlarm(Math.max(Date.now() + SETTLEMENT_RETRY_DELAY, due || Date.now() + RECOVERY_DELAY));
                 return;
             }
-            checked(await client.rpc('fn_settle_premium_rise_fall', {
+            checked(await client.rpc(this.signalLab ? 'fn_settle_premium_signal_lab' : 'fn_settle_premium_rise_fall', {
                 p_session_id: session.id, p_loginid: session.loginid, p_broker_contract_id: open.broker_contract_id,
                 p_profit: status.profit, p_settled_at: iso(status.sell_time ?? Date.now()),
                 p_payout: status.sell_price ?? Math.max(0, open.stake + status.profit),
@@ -358,6 +374,24 @@ export class RiseFallSession extends DurableObject {
         if (session.session_end && Date.parse(session.session_end) <= Date.now()) {
             await this.stop(session, 'session_end');
             return;
+        }
+        if (this.signalLab) {
+            const due = Date.parse(session.scheduled_entry ?? '');
+            if (!Number.isFinite(due)) {
+                await this.stop(session, 'signal_lab_timing_missing');
+                return;
+            }
+            const group = checked(await client.from('premium_signal_lab_layers')
+                .select('premium_signal_lab_groups!inner(stop_reason)').eq('session_id', session.id).maybeSingle());
+            const state = group?.premium_signal_lab_groups as { stop_reason: string | null } | null;
+            if (!state || state.stop_reason) {
+                await this.stop(session, state?.stop_reason ?? 'signal_lab_group_missing');
+                return;
+            }
+            if (Date.now() < due) {
+                await this.storage.setAlarm(due);
+                return;
+            }
         }
         const config = session.strategy_config;
         const syncDeadline = this.initialSyncDeadline(session);
@@ -384,7 +418,9 @@ export class RiseFallSession extends DurableObject {
                 basis: 'stake',
                 ...(config.forceSync ? {
                     force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]),
-                    ...(syncDeadline !== null ? { force_sync_start_ms: Date.parse(session.created_at!) } : {}),
+                    ...(syncDeadline !== null ? {
+                        force_sync_start_ms: Date.parse(this.signalLab ? session.scheduled_entry! : session.created_at!),
+                    } : {}),
                 } : { duration: config.duration, duration_unit: config.unit }),
             };
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;
@@ -416,7 +452,7 @@ export class RiseFallSession extends DurableObject {
             }
             // Durable recovery wake is installed before any claimed dispatch.
             await this.storage.setAlarm(Date.now() + RECOVERY_DELAY);
-            const intent = checked(await client.rpc('fn_claim_premium_rise_fall_purchase', {
+            const intent = checked(await client.rpc(this.signalLab ? 'fn_claim_premium_signal_lab_purchase' : 'fn_claim_premium_rise_fall_purchase', {
                 p_session_id: session.id, p_expected_generation: session.generation,
                 p_expected_trade_count: session.trade_count, p_stake: stake, p_proposal_id: quote.id,
             }));
@@ -483,3 +519,7 @@ export class RiseFallSession extends DurableObject {
     }
 }
 
+
+export class SignalLabSession extends RiseFallSession {
+    protected get signalLab() { return true; }
+}

@@ -31,6 +31,7 @@ export const DBOT_TABS: TDashboardTabIndex = Object.freeze({
     ACTIVE_TRADES: 16,
     LIVE_SIGNALS: 17,
     RANGE_TRADER: 18,
+    SIGNAL_LAB: 19,
 });
 
 export const MAX_STRATEGIES = 10;
@@ -55,6 +56,7 @@ export const TAB_IDS = [
     'id-active-trades',
     'id-live-signals',
     'id-premium-range-trader',
+    'id-premium-signal-lab',
 ];
 
 export const DEBOUNCE_INTERVAL_TIME = 500;

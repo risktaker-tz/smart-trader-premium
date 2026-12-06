@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { FlaskConical } from 'lucide-react';
+import { FlaskConical, Radio } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -51,6 +51,7 @@ import { RENDERED_TAB_ORDER } from './navigation-tabs';
 import './main.scss';
 
 const TradingView = lazy(() => import('../trading-view'));
+const SignalLab = lazy(() => import('../signal-lab'));
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
 
@@ -598,6 +599,19 @@ const AppWrapper = observer(() => {
                                     className='main__lab-keepalive-anchor'
                                     aria-hidden={!isLabTabActive || undefined}
                                 />
+                            </div>
+                            <div
+                                label={
+                                    <>
+                                        <Radio size={24} color='var(--text-general)' aria-hidden='true' />
+                                        <Localize i18n_default_text='Signal Lab' />
+                                    </>
+                                }
+                                id='id-premium-signal-lab'
+                            >
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Signal Lab…')} />}>
+                                    <SignalLab />
+                                </Suspense>
                             </div>
                             <div
                                 label={
