@@ -150,8 +150,10 @@ export class RiseFallSession extends DurableObject {
                         await this.stop(session, 'rise_fall_relink');
                         return;
                     }
-                    const time = Math.max(Date.now() + ENTRY_RETRY_DELAY, Number(failure.retryAtMs) || 0);
                     const deadline = this.initialSyncDeadline(session);
+                    const entryDelay = deadline !== null ? ENTRY_RETRY_DELAY
+                        : Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
+                    const time = Math.max(Date.now() + entryDelay, Number(failure.retryAtMs) || 0);
                     if (deadline !== null && time >= deadline) {
                         await this.stop(session, 'rise_fall_start_expired');
                         return;
