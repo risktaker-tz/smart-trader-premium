@@ -31,9 +31,9 @@ type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type'> & {
     error?: string;
 };
 type Snapshot = { sessions: Session[]; receipt?: Session | null };
-type LiveTradesResponse = Snapshot & { enabled: boolean; demo_login?: string | null };
+type LiveTradesResponse = Snapshot & { enabled: boolean };
 
-export type RiseFallAvailability = { enabled: boolean; demoLogin: string | null };
+export type RiseFallAvailability = { enabled: boolean };
 
 function readPendingStarts(): RiseFallStart[] {
     try {
@@ -84,7 +84,7 @@ function riseFallResalePL(price: number, stake: number, currency: string) {
 }
 
 export function useRiseFallLiveTrades(enabled: boolean) {
-    const [availability, setAvailability] = useState<RiseFallAvailability>({ enabled: false, demoLogin: null });
+    const [availability, setAvailability] = useState<RiseFallAvailability>({ enabled: false });
     const [snapshot, setSnapshot] = useState<Snapshot>({ sessions: [] });
     const [ready, setReady] = useState(false);
     const [loadError, setLoadError] = useState('');
@@ -111,7 +111,7 @@ export function useRiseFallLiveTrades(enabled: boolean) {
             return;
         }
         setLoadError('');
-        setAvailability({ enabled: result.data.enabled, demoLogin: result.data.demo_login ?? null });
+        setAvailability({ enabled: result.data.enabled });
         setSnapshot(result.data);
         setReady(true);
     }, [enabled]);

@@ -1112,8 +1112,7 @@ const DigitTradingLabInner = () => {
         receipt: riseFallReceipt,
         receiptRow: riseFallReceipt ? riseFallLive.receiptRow : null,
     };
-    const riseFallServerEnabled = riseFallAvailability.enabled && (!riseFallAvailability.demoLogin ||
-        (Boolean(client.is_virtual) && client.loginid === riseFallAvailability.demoLogin));
+    const riseFallServerEnabled = riseFallAvailability.enabled;
     const [riseFallForceSync, setRiseFallForceSync] = useState(false);
     const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean } | null>(null);
 
@@ -16255,7 +16254,7 @@ const DigitTradingLabInner = () => {
                                     <div className='dtl__config-field'>
                                         <Text size='xs' color='less-prominent'>
                                             {riseFallServerEnabled
-                                                ? 'Align the first trade and eligible loss re-entries to the next boundary'
+                                                ? 'Align entries to the next boundary while your trade settings allow'
                                                 : 'Unavailable for the current selection'}
                                         </Text>
                                         <ToggleSwitch

@@ -11,11 +11,10 @@
  */
 
 import { handleRiseFall } from './rise-fall-api';
-import { getDemoRollout, type RiseFallRolloutEnv } from './rise-fall-rollout';
 
 export { RiseFallSession } from './rise-fall-session';
 
-export interface Env extends RiseFallRolloutEnv {
+export interface Env {
     RISE_FALL_SESSIONS?: DurableObjectNamespace;
     ASSETS: { fetch: (request: Request) => Promise<Response> };
     SUPABASE_URL: string;
@@ -63,9 +62,7 @@ export default {
 
         if (path === '/premium/api/premium/rise-fall' && env.RISE_FALL_SESSIONS) {
             try {
-                const rollout = getDemoRollout(env);
-                if (isPublicHost && !rollout) return jsonResponse({ error: 'Rise/Fall is unavailable.' }, 503);
-                return await handleRiseFall(request, env.RISE_FALL_SESSIONS, rollout);
+                return await handleRiseFall(request, env.RISE_FALL_SESSIONS);
             } catch {
                 return jsonResponse({ error: 'Rise/Fall request could not be verified.' }, 503);
             }

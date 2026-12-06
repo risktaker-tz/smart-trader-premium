@@ -1,0 +1,103 @@
+const fs = require('node:fs');
+const vm = require('node:vm');
+const ts = require('typescript');
+const assert = require('node:assert/strict');
+
+const settings = {
+    baseStake: 0.35, stakeMode: 'fixed', percentageStake: 10, takeProfit: 0, stopLoss: 0,
+    mmType: 'none', mmParam: 2, stakeList: '', cwrRecoveryMode: 'none', cwrRecoveryMultiplier: 2,
+    activationTrigger: 'loss', activationCount: 1, resetStakeEnabled: false, resetStakeTrigger: 'win',
+    resetStakeCount: 1, resetStakeProfitMode: 'base_stake', resetStakeProfitThreshold: 1,
+};
+const api = ts.transpileModule(fs.readFileSync('worker/src/rise-fall-api.ts', 'utf8'), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+}).outputText;
+
+function setup(membership, accounts) {
+    const requests = [];
+    const armed = [];
+    const supabase = {
+        from(table) {
+            assert.equal(table, 'deriv_connections');
+            const filters = new Map();
+            const query = {
+                select: () => query,
+                eq: (key, value) => { filters.set(key, value); return query; },
+                is: (key, value) => query.eq(key, value),
+                maybeSingle: async () => ({
+                    data: accounts.find(account => [...filters].every(([key, value]) => account[key] === value)),
+                }),
+            };
+            return query;
+        },
+        async rpc(name, args) {
+            assert.equal(name, 'fn_start_premium_rise_fall');
+            if (membership !== 'active') return { error: { code: '42501' } };
+            requests.push(args);
+            return { data: { id: args.p_request_id } };
+        },
+    };
+    const context = {
+        exports: {}, URL, Response,
+        require(path) {
+            if (!path.endsWith('_prem.js')) return { readRiseFallPurchaseControl() {} };
+            return {
+                getUserFromRequest: async auth => auth.headers.authorization === 'Bearer member'
+                    ? { id: 'member', premiumMembershipStatus: membership } : null,
+                serviceClient: () => supabase,
+                consumeRateLimit: () => ({ allowed: true }),
+            };
+        },
+    };
+    vm.runInNewContext(api, context);
+    const namespace = {
+        idFromName: id => id,
+        get: id => ({ fetch: async (_, init) => {
+            assert.equal(JSON.parse(init.body).action, 'arm');
+            armed.push(id);
+            return { ok: true };
+        } }),
+    };
+    const start = (input, token = 'member') => context.exports.handleRiseFall(
+        new Request('https://dsmarttraders.com/premium/api/premium/rise-fall', {
+            method: 'POST', headers: { Authorization: 'Bearer ' + token },
+            body: JSON.stringify({ action: 'start', symbol: '1HZ10V', contract_type: 'CALL', duration: 30,
+                unit: 'm', force_sync: true, ...input }),
+        }), namespace
+    );
+    return { start, requests, armed };
+}
+
+function connection(loginid, isVirtual, user = 'member') {
+    return { id: loginid, user_id: user, loginid, is_virtual: isVirtual, status: 'active', revoked_at: null };
+}
+
+function input(index, account, tradeLimit) {
+    return {
+        request_id: '00000000-0000-4000-8000-' + String(index).padStart(12, '0'),
+        loginid: account.loginid, is_virtual: account.is_virtual, settings: { ...settings, tradeLimit },
+    };
+}
+
+test('approved members can start independent layers on their selected accounts without a rollout cap', async () => {
+    const accounts = [connection('CR123456', false), connection('VR123456', true)];
+    const fixture = setup('active', accounts);
+    const orders = [0, 5, 0, 5].map((tradeLimit, index) => input(index, accounts[index % 2], tradeLimit));
+    for (const order of orders) assert.equal((await fixture.start(order)).status, 202);
+    assert.deepEqual(fixture.armed, orders.map(order => order.request_id));
+    assert.deepEqual(fixture.requests.map(order => order.p_max_trades), [0, 5, 0, 5]);
+    assert.ok(fixture.requests.every(order => order.p_strategy_config.forceSync));
+});
+
+test('Start still requires authentication, subscription approval, and a connection owned by the member', async () => {
+    const owned = connection('CR123456', false);
+    const other = connection('CR654321', false, 'other');
+    const active = setup('active', [owned, other]);
+    const pending = setup('pending', [owned]);
+    const banned = setup('banned', [owned]);
+    assert.equal((await active.start(input(1, owned, 0), 'unauthenticated')).status, 401);
+    assert.equal((await pending.start(input(2, owned, 0))).status, 403);
+    assert.equal((await banned.start(input(3, owned, 0))).status, 403);
+    assert.equal((await active.start(input(4, other, 0))).status, 409);
+    assert.deepEqual([...active.armed, ...pending.armed, ...banned.armed], []);
+});

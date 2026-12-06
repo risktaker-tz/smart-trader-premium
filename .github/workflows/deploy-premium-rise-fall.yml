@@ -1,4 +1,4 @@
-name: Deploy Premium Rise/Fall Demo release
+name: Deploy Premium Rise/Fall
 
 on:
   push:
@@ -16,7 +16,7 @@ env:
   APP_ID: '3558zVCzEQFe4ptsXiUHR'
   SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
   SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
-  LIVE_BASELINE: 'fa9ead6171e1068fafa92f3597de26529071f9b2'
+  LIVE_BASELINE: '1369035951819ff2cab50ac436d38e933c586913'
 
 jobs:
   release:
@@ -37,7 +37,7 @@ jobs:
       - name: Verify release regressions
         run: >-
           npx --no-install jest --runInBand --ci --coverage=false
-          api/__tests__/premium-rise-fall-rollout.test.js
+          api/__tests__/premium-rise-fall-access.test.js
           api/__tests__/premium-rise-fall-worker.test.js
           api/__tests__/premium-rise-fall-control.test.js
           api/__tests__/premium-signals-validation.test.js
@@ -75,7 +75,7 @@ jobs:
             jq -e '.ok == true and .runtime == "cloudflare-worker"'
           curl -fsS --max-time 20             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/smart-traders-premium/settings"             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
             jq -e '.success and (.result.bindings | any(.name == "SUPABASE_SERVICE_ROLE_KEY" and .type == "secret_text")) and (.result.bindings | any(.name == "PREMIUM_ENCRYPTION_KEY" and .type == "secret_text"))'
-      - name: Deploy Premium with the Demo restriction
+      - name: Deploy Premium to production
         if: github.ref == 'refs/heads/codex/premium-rise-fall-production'
         id: deploy
         env:

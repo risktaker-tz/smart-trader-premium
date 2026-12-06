@@ -78,9 +78,7 @@ function Model() {
     return { tables, from, rpc };
 }
 
-function setup(env) {
-    const rollout = { exports: {} };
-    vm.runInNewContext(compile('worker/src/rise-fall-rollout.ts'), rollout);
+function setup() {
     const db = Model();
     const buys = [];
     const contractStatuses = new Map();
@@ -118,7 +116,6 @@ function setup(env) {
             if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx, bindings) { this.ctx = ctx; this.env = bindings; } } };
             if (path.endsWith('_deriv.js')) return deriv;
             if (path.endsWith('_prem.js')) return { serviceClient: () => db, decryptSecret: () => 'fixture' };
-            if (path === './rise-fall-rollout') return rollout.exports;
             return sutMoney.exports;
         },
     };
@@ -142,9 +139,9 @@ function setup(env) {
             delete: async k => state.delete(k), getAlarm: async () => alarm,
             setAlarm: async ms => { alarm = ms; }, deleteAlarm: async () => { alarm = null; },
         }};
-        let worker = new program.exports.RiseFallSession(ctx, env);
+        let worker = new program.exports.RiseFallSession(ctx, {});
         return {
-            state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx, env); },
+            state: data, get alarm() { return alarm; }, restart() { worker = new program.exports.RiseFallSession(ctx, {}); },
             tick: async () => { alarm = null; return worker.alarm(); },
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
@@ -196,15 +193,18 @@ test('Rise/Fall Worker isolates settlements and stops and blocks a second buy wh
     assert.equal(c.alarm, null);
 });
 
-test('the production rollout Worker blocks Real purchases and runs on the allowlisted Demo', async () => {
-    const env = setup({ RISE_FALL_DEMO_MEMBER: 'tester', RISE_FALL_DEMO_LOGIN: 'VR123456' });
-    const demo = env.session('demo', true);
-    const real = env.session('real', false);
-    await demo.command('arm');
-    await real.command('arm');
-    await Promise.all([demo.tick(), real.tick()]);
-    assert.deepEqual(env.buys.map(buy => buy.account), ['VR123456']);
-    assert.equal(real.state.status, 'stopped');
+test('Rise/Fall starts separate layers with no configured trade cap and with a limit above two', async () => {
+    const env = setup();
+    const layers = Array.from({ length: 4 }, (_, index) => env.session(`layer-${index}`, index % 2 === 0));
+    layers.forEach((layer, index) => {
+        const tradeLimit = index % 2 === 0 ? 0 : 5;
+        layer.state.max_trades = tradeLimit;
+        layer.state.strategy_config = { ...layer.state.strategy_config, tradeLimit };
+    });
+    await Promise.all(layers.map(layer => layer.command('arm')));
+    await Promise.all(layers.map(layer => layer.tick()));
+    assert.equal(env.buys.length, 4);
+    assert.deepEqual(env.buys.map(buy => buy.account).sort(), ['CR123456', 'CR123456', 'VR123456', 'VR123456']);
 });
 
 test('the Rise/Fall resale quote comes from the open bid, even when the settled sell price is absent', async () => {
@@ -253,4 +253,20 @@ test('Force Sync aligns an eligible loss re-entry in the same alarm cycle', asyn
     assert.equal(env.buys.length, 2);
     assert.equal(env.proposals[1].force_sync_period_seconds, 1800);
     assert.equal(env.buys[1].stake, 10);
+});
+
+test('Force Sync aligns an eligible re-entry after a win', async () => {
+    const env = setup();
+    const layer = env.session('force-sync-win', false);
+    layer.state.strategy_config = { ...layer.state.strategy_config, forceSync: true };
+    await layer.command('arm');
+    await layer.tick();
+    const first = env.buys[0].id;
+
+    now += 1800000;
+    env.contractStatuses.set(first, { contract_id: first, status: 'won', profit: 4 });
+    await layer.tick();
+    assert.equal(env.buys.length, 2);
+    assert.equal(env.proposals[1].force_sync_period_seconds, 1800);
+    assert.equal(env.buys[1].stake, 5);
 });

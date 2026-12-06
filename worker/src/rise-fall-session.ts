@@ -1,5 +1,4 @@
 import { DurableObject } from 'cloudflare:workers';
-import { canStartDemoRollout, getDemoRollout, type RiseFallRolloutEnv } from './rise-fall-rollout';
 import * as deriv from '../../api/_premium_handlers/_deriv.js';
 import { decryptSecret, serviceClient } from '../../api/_premium_handlers/_prem.js';
 import {
@@ -54,7 +53,7 @@ type Position = {
     stake: number;
 };
 
-export class RiseFallSession extends DurableObject<RiseFallRolloutEnv> {
+export class RiseFallSession extends DurableObject {
     private pending: Promise<unknown> = Promise.resolve();
     private get storage() { return this.ctx.storage; }
 
@@ -226,13 +225,6 @@ export class RiseFallSession extends DurableObject<RiseFallRolloutEnv> {
             await this.stop(session, 'session_end');
             return;
         }
-        const rollout = getDemoRollout(this.env);
-        if (rollout && !canStartDemoRollout(rollout, {
-            member: session.user_id, login: session.loginid, isVirtual: session.is_virtual, tradeLimit: session.max_trades,
-        })) {
-            await this.stop(session, 'outside_demo_rollout');
-            return;
-        }
         const config = session.strategy_config;
         const creds = await this.credentials(session);
         const socket = deriv.connectAuthenticatedSocket(creds);
@@ -248,11 +240,10 @@ export class RiseFallSession extends DurableObject<RiseFallRolloutEnv> {
                 await this.stop(session, 'invalid_or_unfunded_stake');
                 return;
             }
-            const alignToBoundary = config.forceSync && (session.trade_count === 0 || state.session.lastProfit < 0);
             const params = {
                 symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
                 basis: 'stake',
-                ...(alignToBoundary ? { force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]) }
+                ...(config.forceSync ? { force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]) }
                     : { duration: config.duration, duration_unit: config.unit }),
             };
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;

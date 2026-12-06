@@ -45,9 +45,6 @@ PREMIUM_BASE_PATH = "/premium"
 # Public client ID for the registered Smart Traders Premium OAuth application.
 APP_ID = "3558zVCzEQFe4ptsXiUHR"
 LEGACY_MONITOR_ENABLED = "false"
-# Initial production rollout authorizes one membership and its Demo connection.
-RISE_FALL_DEMO_MEMBER = "8f0dd87c-c7f3-4fac-b416-51dde103625c"
-RISE_FALL_DEMO_LOGIN = "DOT93428039"
 SUPABASE_URL = "https://udbvdzrjufeiftyzngea.supabase.co"
 SUPABASE_URL_PUBLIC = "https://udbvdzrjufeiftyzngea.supabase.co"
 SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE"

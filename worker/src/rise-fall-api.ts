@@ -2,7 +2,6 @@ import { getUserFromRequest, serviceClient, consumeRateLimit } from '../../api/_
 import { readRiseFallPurchaseControl } from '../../api/_premium_handlers/_rise_fall_control.js';
 import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/trading-lab-money-management';
 
-import { canStartDemoRollout, type RiseFallDemoRollout } from './rise-fall-rollout';
 
 const STRATEGY = 'rise_fall_settlement';
 const ACTIVE = ['ready', 'scheduled', 'running', 'waiting_contract', 'stop_requested'];
@@ -11,18 +10,13 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
-export async function handleRiseFall(request: Request, namespace: DurableObjectNamespace, rollout: RiseFallDemoRollout | null = null) {
+export async function handleRiseFall(request: Request, namespace: DurableObjectNamespace) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return response({ error: 'Origin not allowed.' }, 403);
     const auth = { headers: { authorization: request.headers.get('Authorization') ?? '' } };
     const user = await getUserFromRequest(auth, { allowInactiveMembership: true });
     if (!user) return response({ error: 'Authentication required.' }, 401);
-    if (rollout && user.id !== rollout.member) {
-        return request.method === 'GET'
-            ? response({ enabled: false, demo_login: null, sessions: [] })
-            : response({ error: 'Rise/Fall is limited to the release test account.' }, 403);
-    }
     const supabase = serviceClient();
     const rateRequest = { headers: { 'x-forwarded-for': request.headers.get('CF-Connecting-IP') ?? 'unknown' } };
     if (!consumeRateLimit(rateRequest, `premium:rise-fall:${user.id}:${request.method}`, 60, 60_000).allowed) {
@@ -31,8 +25,9 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
     if (request.method === 'GET') {
         const receiptId = url.searchParams.get('session_id');
         if (receiptId !== null && !UUID.test(receiptId)) return response({ error: 'Invalid session ID.' }, 400);
-        const [control, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
+        const [control, membership, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
+            supabase.rpc('fn_has_active_subscription', { p_user_id: user.id }),
             supabase.from('bot_sessions').select(SESSION_FIELDS)
                 .eq('user_id', user.id).eq('strategy_key', STRATEGY).in('status', ACTIVE)
                 .order('created_at', { ascending: false }),
@@ -41,7 +36,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             supabase.from('trade_intents').select('session_id,status,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).in('status', ['in_flight', 'unknown']),
         ]);
-        if (sessionsResult.error || positionsResult.error || unresolvedResult.error) {
+        if (membership.error || sessionsResult.error || positionsResult.error || unresolvedResult.error) {
             return response({ error: 'Live Trades could not be loaded.' }, 503);
         }
         const positions = new Map((positionsResult.data ?? []).map(row => [row.session_id, {
@@ -75,8 +70,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             receipt = result.data ?? undefined;
         }
         return response({
-            enabled: control.enabled,
-            demo_login: rollout?.login ?? null,
+            enabled: control.enabled && membership.data === true && !['removed', 'banned'].includes(user.premiumMembershipStatus),
             sessions: active.map(withPosition),
             ...(receiptId ? { receipt: receipt ? withPosition(receipt) : null } : {}),
         });
@@ -93,11 +87,6 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return response({ error: 'Premium access required.' }, 403);
         const config = validStart(input);
         if (!config) return response({ error: 'Invalid Rise/Fall settings.' }, 400);
-        if (rollout && !canStartDemoRollout(rollout, {
-            member: user.id, login: input.loginid, isVirtual: input.is_virtual, tradeLimit: config.tradeLimit,
-        })) {
-            return response({ error: 'The release test requires the approved Demo account and a trade limit of one or two.' }, 403);
-        }
         const { data: connection, error: connectionError } = await supabase.from('deriv_connections').select('id')
             .eq('user_id', user.id).eq('loginid', input.loginid).eq('is_virtual', input.is_virtual)
             .eq('status', 'active').is('revoked_at', null).maybeSingle();
