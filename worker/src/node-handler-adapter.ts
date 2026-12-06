@@ -3,12 +3,14 @@ import adminLogin from '../../api/admin.js';
 import derivToken from '../../api/deriv-token.js';
 import tradingLabConfig from '../../api/trading-lab-config.js';
 import userActivity from '../../api/user-activity.js';
+import signalLab from '../../api/_premium_handlers/signal-lab.js';
 
 const directHandlers = new Map([
     ['admin-login', adminLogin],
     ['deriv-token', derivToken],
     ['trading-lab-config', tradingLabConfig],
     ['user-activity', userActivity],
+    ['signal-lab', signalLab],
 ]);
 
 export interface RangeScheduler {

@@ -41,7 +41,7 @@ export const premiumRequest = async <T = any>(
 export const premiumAdminAction = async <T = any>(
     action: string,
     args: Record<string, unknown> = {},
-    endpoint: 'admin' | 'posts' = 'admin'
+    endpoint: 'admin' | 'posts' | 'signal-lab' = 'admin'
 ): Promise<{ ok: boolean; data: T | null; error?: string }> => {
     try {
         const token = sessionStorage.getItem('admin_session_token');

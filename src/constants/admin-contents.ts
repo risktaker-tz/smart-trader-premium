@@ -24,6 +24,7 @@ export const ADMIN_TABS: TAdminTabIndex = Object.freeze({
     // Landing/cutover follow-up: Live Signals console.
     PREMIUM_SIGNALS: 12,
     PREMIUM_POSTS: 13,
+    SIGNAL_LAB: 14,
 });
 
 export const ADMIN_TAB_IDS = [
@@ -41,6 +42,7 @@ export const ADMIN_TAB_IDS = [
     'id-admin-premium-contacts',
     'id-admin-premium-signals',
     'id-admin-premium-posts',
+    'id-admin-signal-lab',
 ];
 
 export const ADMIN_TAB_NAMES = [
@@ -58,4 +60,6 @@ export const ADMIN_TAB_NAMES = [
     'premium_contacts',
     'premium_signals',
     'premium_posts',
+    'signal_lab',
 ] as const;
+
