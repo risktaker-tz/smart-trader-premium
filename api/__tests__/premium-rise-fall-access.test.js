@@ -1,4 +1,3 @@
-/** @jest-environment node */
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
@@ -39,7 +38,8 @@ function setup(membership, accounts) {
         },
     };
     const context = {
-        exports: {}, URL, Response,
+        exports: {}, URL,
+        Response: { json: (body, { status }) => ({ body, status }) },
         require(path) {
             if (!path.endsWith('_prem.js')) return { readRiseFallPurchaseControl() {} };
             return {
@@ -60,11 +60,13 @@ function setup(membership, accounts) {
         } }),
     };
     const start = (input, token = 'member') => context.exports.handleRiseFall(
-        new Request('https://dsmarttraders.com/premium/api/premium/rise-fall', {
-            method: 'POST', headers: { Authorization: 'Bearer ' + token },
-            body: JSON.stringify({ action: 'start', symbol: '1HZ10V', contract_type: 'CALL', duration: 30,
-                unit: 'm', force_sync: true, ...input }),
-        }), namespace
+        {
+            url: 'https://dsmarttraders.com/premium/api/premium/rise-fall',
+            method: 'POST',
+            headers: new Map([['Authorization', 'Bearer ' + token]]),
+            text: async () => JSON.stringify({ action: 'start', symbol: '1HZ10V', contract_type: 'CALL',
+                duration: 30, unit: 'm', force_sync: true, ...input }),
+        }, namespace
     );
     return { start, requests, armed };
 }
