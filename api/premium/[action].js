@@ -20,6 +20,7 @@ try {
         claim: require('../_premium_handlers/claim'),
         config: require('../_premium_handlers/config'),
         contacts: require('../_premium_handlers/contacts'),
+        posts: require('../_premium_handlers/posts'),
         connections: require('../_premium_handlers/connections'),
         me: require('../_premium_handlers/me'),
         monitor: require('../_premium_handlers/monitor'),
