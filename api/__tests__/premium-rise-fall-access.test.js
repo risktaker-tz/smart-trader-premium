@@ -1,3 +1,4 @@
+/** @jest-environment node */
 const fs = require('node:fs');
 const vm = require('node:vm');
 const ts = require('typescript');
