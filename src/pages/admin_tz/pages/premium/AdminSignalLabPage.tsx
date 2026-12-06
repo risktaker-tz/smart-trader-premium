@@ -18,7 +18,8 @@ type Signal = Timing & {
     suggested_settings: Settings;
 };
 type Catalog = { markets: Market[]; draft_defaults: Settings; market_list_refreshing?: boolean; retry_after_seconds?: number };
-type Feed = { signals: Signal[]; has_more: boolean; server_time: string };
+type Feed = { signals: Signal[]; has_more: boolean };
+type Sections = { published: Feed; expired: Feed; server_time: string };
 type Preview = { symbol: string; requestId: string; published?: boolean };
 
 const call = <T,>(action: string, args: Record<string, unknown> = {}) => premiumAdminAction<T>(action, args, 'signal-lab');
@@ -44,11 +45,12 @@ const localInput = (value: string) => {
 
 export default function AdminSignalLabPage() {
     const [catalog, setCatalog] = useState<Catalog>();
-    const [rows, setRows] = useState<Signal[]>([]);
-    const [page, setPage] = useState(0);
-    const [hasMore, setHasMore] = useState(false);
-    const [serverTime, setServerTime] = useState(0);
+    const [sections, setSections] = useState<Sections>();
+    const [publishedPage, setPublishedPage] = useState(0);
+    const [expiredPage, setExpiredPage] = useState(0);
+    const [serverOffset, setServerOffset] = useState(0);
     const [editing, setEditing] = useState<Signal>();
+    const [composerOpen, setComposerOpen] = useState(false);
     const [previews, setPreviews] = useState<Preview[]>([]);
     const [marketQuery, setMarketQuery] = useState('');
     const [marketOpen, setMarketOpen] = useState(false);
@@ -64,19 +66,22 @@ export default function AdminSignalLabPage() {
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const generation = useRef(0);
+    const listGeneration = useRef(0);
     const saving = useRef(false);
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-    const refresh = useCallback(async (nextPage = 0) => {
-        const result = await call<Feed>('list', { page: nextPage });
+    const refresh = useCallback(async (nextPublished = 0, nextExpired = 0) => {
+        const requestId = ++listGeneration.current;
+        const result = await call<Sections>('list_sections', { published_page: nextPublished, expired_page: nextExpired });
+        if (requestId !== listGeneration.current) return;
         if (!result.ok || !result.data) {
             setError(result.error ?? 'Could not load signals.');
             return;
         }
-        setRows(result.data.signals);
-        setHasMore(result.data.has_more);
-        setServerTime(Date.parse(result.data.server_time));
-        setPage(nextPage);
+        setSections(result.data);
+        setServerOffset(Date.parse(result.data.server_time) - Date.now());
+        setPublishedPage(nextPublished);
+        setExpiredPage(nextExpired);
     }, []);
 
     const load = useCallback(async () => {
@@ -95,9 +100,18 @@ export default function AdminSignalLabPage() {
         }
     }, []);
 
-    useEffect(() => { void refresh(); void load(); }, [refresh, load]);
+    useEffect(() => { void refresh(); }, [refresh]);
+    useEffect(() => { if (composerOpen && !catalog) void load(); }, [composerOpen, catalog, load]);
+    useEffect(() => {
+        const expiry = Math.min(...(sections?.published.signals ?? []).map(signal => Date.parse(signal.closes_at)));
+        if (!Number.isFinite(expiry)) return;
+        const delay = Math.min(2147483647, Math.max(250, expiry - (Date.now() + serverOffset) + 100));
+        const timeout = window.setTimeout(() => void refresh(publishedPage, expiredPage), delay);
+        return () => window.clearTimeout(timeout);
+    }, [sections, serverOffset, publishedPage, expiredPage, refresh]);
 
     const reset = () => {
+        setComposerOpen(true);
         generation.current += 1;
         setEditing(undefined);
         setPreviews([]);
@@ -134,6 +148,7 @@ export default function AdminSignalLabPage() {
     };
 
     const beginEdit = (signal: Signal) => {
+        setComposerOpen(true);
         generation.current += 1;
         setEditing(signal);
         setMarketQuery('');
@@ -172,10 +187,31 @@ export default function AdminSignalLabPage() {
                 setError(result.error ?? 'Could not confirm this change. Retry the same preview.');
                 return;
             }
-            if (editing) setEditing(result.data.signal);
-            else setPreviews(items => items.map(item => item.requestId === preview.requestId ? { ...item, published: true } : item));
+            setComposerOpen(false);
+            setEditing(undefined);
+            setPreviews([]);
             setNotice(editing ? 'Saved to the existing signal.' : 'Published one signal for ' + preview.symbol + '.');
             await refresh();
+        } finally {
+            setBusy(false);
+            saving.current = false;
+        }
+    };
+
+    const archive = async (id: string) => {
+        if (saving.current) return;
+        saving.current = true;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const result = await call<{ archived: boolean }>('archive', { id });
+            if (!result.ok || !result.data?.archived) {
+                setError(result.error ?? 'Could not archive this signal.');
+                return;
+            }
+            setNotice('Expired signal archived. Member runs are unchanged.');
+            await refresh(publishedPage, 0);
         } finally {
             setBusy(false);
             saving.current = false;
@@ -220,7 +256,7 @@ export default function AdminSignalLabPage() {
             </header>
             {error && <p className='premium-alert premium-alert--error' role='alert'>{error}</p>}
             {notice && <p className='premium-alert premium-alert--info' role='status'>{notice}</p>}
-                <fieldset className='premium-card' disabled={busy}>
+                {composerOpen && <fieldset className='premium-card' disabled={busy}>
                     <legend>{editing ? 'Edit published signal · revision ' + editing.revision : 'Create signal'}</legend>
                     <h3>Market &amp; contract</h3>
                     {editing || previews[0]?.published ? <p><strong>Market:</strong> {selectedMarketLabel}</p> : (
@@ -343,22 +379,30 @@ export default function AdminSignalLabPage() {
                             </button>
                         </div>
                     ))}
-                </fieldset>
-            <div className='premium-card'>
-                <h3>Published signals</h3>
-                <button type='button' className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => void refresh(page)}>Refresh</button>
-                {rows.length === 0 && <p>No signals to show.</p>}
-                {rows.map(signal => (
-                    <div key={signal.id} className='premium-card'>
-                        <h4>{signal.market_symbol} · {signal.direction === 'CALL' ? 'Rise' : 'Fall'}</h4>
-                        <p>{Date.parse(signal.closes_at) <= serverTime ? 'Closed' : 'Open for enrollment'} · {new Date(signal.closes_at).toLocaleString()}</p>
-                        <button type='button' className='premium-btn premium-btn--ghost' disabled={busy || Date.parse(signal.closes_at) <= serverTime}
-                            onClick={() => beginEdit(signal)}>Edit signal</button>
-                    </div>
-                ))}
-                {page > 0 && <button type='button' onClick={() => void refresh(page - 1)}>Previous page</button>}
-                {hasMore && <button type='button' onClick={() => void refresh(page + 1)}>Next page</button>}
-            </div>
+                </fieldset>}
+            {sections && (['published', 'expired'] as const).map(view => {
+                const list = sections[view];
+                const expired = view === 'expired';
+                const page = expired ? expiredPage : publishedPage;
+                if (!list.signals.length && !list.has_more && page === 0) return null;
+                const navigatePage = (next: number) => expired ? refresh(publishedPage, next) : refresh(next, expiredPage);
+                const title = expired ? 'Expired signals' : 'Published signals';
+                return <section key={view} className='premium-card' aria-label={title}>
+                    <h3>{title}</h3>
+                    {list.signals.map(signal => (
+                        <div key={signal.id} className='premium-card'>
+                            <h4>{catalog?.markets.find(market => market.symbol === signal.market_symbol)?.label ?? signal.market_symbol} · {signal.direction === 'CALL' ? 'Rise' : 'Fall'}</h4>
+                            <p>{expired ? 'Expired' : 'Open for enrollment until'} · {new Date(signal.closes_at).toLocaleString()}</p>
+                            <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                                onClick={() => { if (expired) void archive(signal.id); else beginEdit(signal); }}>
+                                {expired ? 'Archive signal' : 'Edit signal'}
+                            </button>
+                        </div>
+                    ))}
+                    {page > 0 && <button type='button' disabled={busy} onClick={() => void navigatePage(page - 1)}>Previous page</button>}
+                    {list.has_more && <button type='button' disabled={busy} onClick={() => void navigatePage(page + 1)}>Next page</button>}
+                </section>;
+            })}
         </section>
     );
 }

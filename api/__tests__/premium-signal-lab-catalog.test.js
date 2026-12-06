@@ -24,7 +24,7 @@ const run = async (method, body) => {
 };
 const makeQuery = (data = []) => {
     const q = {};
-    for (const method of ['select', 'eq', 'gt', 'is', 'order']) q[method] = jest.fn(() => q);
+    for (const method of ['select', 'eq', 'gt', 'lte', 'is', 'order', 'update']) q[method] = jest.fn(() => q);
     q.range = jest.fn(async () => ({ data }));
     q.maybeSingle = jest.fn(async () => ({ data }));
     return q;
@@ -103,4 +103,39 @@ test('temporary catalog unavailability still opens an editable admin draft', asy
     const response = await run('POST', { action: 'catalog' });
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ markets: [], market_list_refreshing: true, draft_defaults: DRAFT_DEFAULTS });
+});
+
+test('lists published and expired admin cards in separate pages and excludes archived rows', async () => {
+    auth.isAdminSession.mockResolvedValue(true);
+    const active = makeQuery([{ id: 'published' }]);
+    const expired = makeQuery([{ id: 'historic' }]);
+    const from = jest.fn().mockReturnValueOnce(makeQuery({ username: 'verified-owner' })).mockReturnValueOnce(active).mockReturnValueOnce(expired);
+    auth.serviceClient.mockReturnValue({ from });
+    const result = await run('POST', { action: 'list_sections', args: { published_page: 1, expired_page: 2 } });
+    expect(result.body).toMatchObject({ published: { signals: [{ id: 'published' }] }, expired: { signals: [{ id: 'historic' }] } });
+    expect(active.gt).toHaveBeenCalledWith('closes_at', expect.any(String));
+    expect(expired.lte).toHaveBeenCalledWith('closes_at', expect.any(String));
+    expect(active.is).toHaveBeenCalledWith('archived_at', null);
+    expect(expired.is).toHaveBeenCalledWith('archived_at', null);
+    expect(active.range).toHaveBeenCalledWith(30, 60);
+    expect(expired.range).toHaveBeenCalledWith(60, 90);
+});
+
+test('archive is admin-only, only writes an archive timestamp for expired rows, and permits replay', async () => {
+    const id = '01234567-89ab-4cde-8012-3456789abcde';
+    const args = { action: 'archive', args: { id } };
+    const update = makeQuery({ id });
+    const owner = makeQuery({ username: 'verified-owner' });
+    const from = jest.fn(table => table === 'admin_sessions' ? owner : update);
+    auth.serviceClient.mockReturnValue({ from });
+    expect((await run('POST', args)).status).toBe(401);
+    expect(from).not.toHaveBeenCalled();
+    auth.isAdminSession.mockResolvedValue(true);
+    expect(await run('POST', args)).toMatchObject({ status: 200, body: { archived: true } });
+    expect(update.update).toHaveBeenCalledWith({ archived_at: expect.any(String) });
+    expect(update.lte).toHaveBeenCalledWith('closes_at', expect.any(String));
+    update.maybeSingle.mockResolvedValueOnce({ data: null }).mockResolvedValueOnce({ data: { archived_at: null } });
+    expect((await run('POST', args)).status).toBe(409);
+    update.maybeSingle.mockResolvedValueOnce({ data: null }).mockResolvedValueOnce({ data: { archived_at: '2026-12-06T00:00:00Z' } });
+    expect(await run('POST', args)).toMatchObject({ status: 200, body: { archived: true } });
 });

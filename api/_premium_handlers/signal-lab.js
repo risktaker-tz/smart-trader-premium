@@ -15,7 +15,7 @@ const MARKET = /^[A-Za-z0-9_]{2,40}$/;
 const PAGE_SIZE = 30;
 const DTO = 'id,revision,market_symbol,contract_family,direction,duration_value,duration_unit,duration_seconds,entry_at,closes_at,suggested_settings,published_at,updated_at';
 
-const asPublic = ({ created_by, updated_by, ...row }) => row;
+const asPublic = ({ created_by, updated_by, archived_at, ...row }) => row;
 const bad = message => Object.assign(new RangeError(message), { statusCode: 400 });
 const isBoomCrash = market => /(^|\W)(boom|crash)(\W|$)/i.test([market.label, market.submarket_display_name].join(' ')) ||
     /^(boom|crash)[0-9_]/i.test(market.symbol);
@@ -76,11 +76,13 @@ const buildDraft = async (input, current, client) => {
     };
 };
 
-const listSignals = async (client, { page, admin, now }) => {
+const listSignals = async (client, { page, admin, now, view }) => {
     if (!Number.isSafeInteger(page) || page < 0 || page > 10_000) throw bad('Invalid page.');
     let query = client.from(TABLE).select(DTO);
-    if (!admin) query = query.gt('closes_at', now);
-    const { data, error } = await query.order(admin ? 'published_at' : 'entry_at', { ascending: !admin })
+    if (admin) query = query.is('archived_at', null);
+    if (!admin || view === 'published') query = query.gt('closes_at', now);
+    if (view === 'expired') query = query.lte('closes_at', now);
+    const { data, error } = await query.order(view === 'expired' ? 'closes_at' : admin ? 'published_at' : 'entry_at', { ascending: !admin })
         .order('id', { ascending: true }).range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
     if (error) throw error;
     return { signals: data.slice(0, PAGE_SIZE), has_more: data.length > PAGE_SIZE, server_time: now };
@@ -109,6 +111,25 @@ module.exports = async (req, res) => {
         if (!adminId) return sendJson(res, 401, { error: 'Admin authentication required' });
         const { action, args = {} } = (await readJsonBody(req)) || {};
         if (action === 'list') return sendJson(res, 200, await listSignals(client, { admin: true, now, page: args.page ?? 0 }));
+        if (action === 'list_sections') {
+            const [published, expired] = await Promise.all([
+                listSignals(client, { admin: true, now, page: args.published_page ?? 0, view: 'published' }),
+                listSignals(client, { admin: true, now, page: args.expired_page ?? 0, view: 'expired' }),
+            ]);
+            return sendJson(res, 200, { published, expired, server_time: now });
+        }
+        if (action === 'archive') {
+            if (!UUID.test(args.id ?? '')) throw bad('Invalid signal.');
+            const result = await client.from(TABLE).update({ archived_at: now }).eq('id', args.id)
+                .lte('closes_at', now).is('archived_at', null).select('id').maybeSingle();
+            if (result.error) throw result.error;
+            if (result.data) return sendJson(res, 200, { archived: true });
+            const existing = await client.from(TABLE).select('archived_at').eq('id', args.id).maybeSingle();
+            if (existing.error) throw existing.error;
+            if (!existing.data) return sendJson(res, 404, { error: 'Signal not found.' });
+            if (existing.data.archived_at) return sendJson(res, 200, { archived: true });
+            return sendJson(res, 409, { error: 'Only expired signals can be archived.' });
+        }
         if (action === 'suggest_schedule') {
             return sendJson(res, 200, suggestSignalLabSchedule({ duration: args.duration_value, unit: args.duration_unit, nowMs: Date.now() }));
         }

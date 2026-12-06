@@ -65,7 +65,7 @@ const MarketingLayout = () => {
         <div className='mkt'>
             <nav className='mkt-nav' aria-label='Primary'>
                 <div className='mkt-nav__inner'>
-                    <a className='mkt-nav__brand' href={BASE} aria-label='Smart Traders Premium home'>
+                    <a className='mkt-nav__brand' href='/home' aria-label='Smart Traders app home'>
                         <img src={SMART_TRADERS_MARK_SRC} alt='' />
                         <span className='mkt-brand' aria-hidden='false'>
                             <span className='mkt-brand__name'>Smart Traders</span>
