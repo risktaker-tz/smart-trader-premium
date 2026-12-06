@@ -89,6 +89,11 @@ jest.mock('@/utils/supabase/adminSettings', () => ({
     updateAdminUsername: jest.fn(),
 }));
 
+jest.mock('@/components/premium/materials/AdminLearningMaterials', () => ({
+    __esModule: true,
+    default: () => <div>learning-materials-stub</div>,
+}));
+
 const EXPECTED_TAB_ORDER = [
     'Command Center',
     'Clients',
@@ -97,6 +102,7 @@ const EXPECTED_TAB_ORDER = [
     'Audit & Security',
     'Contact Channels',
     'Premium Posts',
+    'Learning Materials',
     'Signal Lab',
     'Statistics',
     'Bots Management',
@@ -154,6 +160,12 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
         expect(screen.getByText('statistics-stub')).toBeInTheDocument();
         // The tab order is unchanged by the interaction.
         expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
+    });
+
+    it('opens the secure Learning Materials admin panel from its own tab', () => {
+        renderLayout('/admin_tz#premium_learning_materials');
+        expect(getActiveTabLabel()).toBe('Learning Materials');
+        expect(screen.getByText('learning-materials-stub')).toBeInTheDocument();
     });
 
     it('reveals the active tab: every activation scrolls it into view', () => {

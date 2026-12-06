@@ -54,6 +54,15 @@ function Model() {
     }
     async function rpc(name, args) {
         const session = tables.bot_sessions.find(row => row.id === args.p_session_id);
+        if (name === 'fn_is_trading_enabled' || name === 'fn_has_active_subscription') {
+            return { data: true };
+        }
+        if (name === 'fn_premium_existing_bot_dispatch_allowed') {
+            const layer = tables.premium_signal_lab_layers.find(row => row.session_id === args.p_session_id);
+            const running = session && session.generation === args.p_expected_generation &&
+                ['ready', 'running', 'waiting_contract'].includes(session.status);
+            return { data: Boolean(running && (!args.p_signal_lab || (layer && !layer.premium_signal_lab_groups.stop_reason))) };
+        }
         if (name === 'fn_request_stop') {
             session.stop_reason = args.p_reason;
             session.status = 'stopped';
@@ -514,6 +523,18 @@ test('Signal Lab cancels an unsubmitted claim if another layer reaches the share
     expect(env.buys).toHaveLength(0);
     expect(env.db.tables.trade_intents[0].status).toBe('cancelled');
     expect(layer.state.stop_reason).toBe('take_profit');
+});
+
+test('a fresh permission denial cancels the claimed order without sending it to Deriv', async () => {
+    const env = setup();
+    const layer = env.session('permission-denied', true);
+    const rpc = env.db.rpc;
+    env.db.rpc = async (name, args) => name === 'fn_premium_existing_bot_dispatch_allowed'
+        ? { data: false } : rpc(name, args);
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(env.db.tables.trade_intents[0].status).toBe('cancelled');
 });
 
 test('an authorized member can recover exactly the saved layer after closing without another enrollment', async () => {

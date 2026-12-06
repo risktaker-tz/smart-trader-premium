@@ -272,7 +272,7 @@ module.exports = async (req, res) => {
         const supabase = serviceClient();
         const { data: entitled, error: entitlementError } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
         if (entitlementError) return sendJson(res, 503, { error: 'Premium entitlement check unavailable' });
-        if (entitled !== true) return sendJson(res, 403, { error: 'Premium access required' });
+        if (entitled !== true && req.method !== 'POST') return sendJson(res, 403, { error: 'Premium access required' });
 
         /* ---------------- GET: sessions | snapshot | journal | catalog -------- */
         if (req.method === 'GET') {
@@ -378,6 +378,20 @@ module.exports = async (req, res) => {
         const body = await readJsonBody(req);
         const op = String(body && body.op || '');
         const actor = `user:${user.id}`;
+        if (entitled !== true) {
+            if (!['stop', 'stop_contract', 'stop_layer', 'sell'].includes(op))
+                return sendJson(res, 403, { error: 'Premium access required' });
+            const controls = await supabase.from('premium_client_access_controls')
+                .select('access_revoked_at').eq('user_id', user.id).maybeSingle();
+            if (controls.error || !controls.data?.access_revoked_at)
+                return sendJson(res, 403, { error: 'Premium access required' });
+        }
+        if (['force_sync', 'add_layer', 'resume_layer'].includes(op)) {
+            const { data: tradingAllowed, error } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
+            if (error) return sendJson(res, 503, { error: 'Trading permission check unavailable' });
+            if (tradingAllowed !== true)
+                return sendJson(res, 403, { error: 'Active Premium trading permission is required.' });
+        }
         if (req.rangeScheduler && req.rangeScheduler.enabled !== true &&
             ['start', 'force_sync', 'add_layer', 'sell', 'pump'].includes(op)) {
             return sendJson(res, 503, { error: 'Range execution is paused by the operator' });
@@ -392,7 +406,7 @@ module.exports = async (req, res) => {
             })();
             const { data: tradingAllowed } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
             if (tradingAllowed !== true)
-                return sendJson(res, 403, { error: 'Trading requires approved, active Premium membership.' });
+                return sendJson(res, 403, { error: 'Active Premium trading permission is required.' });
             if (settings.premium_autonomous_enabled === 'false')
                 return sendJson(res, 503, { error: 'Autonomous trading is currently disabled' });
 

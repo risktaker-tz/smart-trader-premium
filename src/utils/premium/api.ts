@@ -70,9 +70,10 @@ export type TPremiumMe = {
         source: string;
     } | null;
     subscription_history: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string }>;
-    trading: { enabled: boolean; permission: { enabled: boolean; updated_at: string } | null };
+    trading: { enabled: boolean; paused?: boolean; permission: { enabled: boolean; updated_at: string } | null };
     payment_claims: Array<{ id: string; method: string; reference?: string; status: string; claimed_at: string; reviewed_at?: string; reject_reason?: string }>;
     code_redeemed: boolean;
+    access_revoked?: boolean;
     access: 'granted' | 'restricted';
     server_time: string;
 };
@@ -87,6 +88,8 @@ export const fetchPublishedStrategies = async () => {
 };
 
 export const fetchPremiumMe = () => premiumRequest<TPremiumMe>('/me');
+export const fetchPremiumPurchasePermission = () =>
+    premiumRequest<{ trading_enabled: true }>('/me', { query: { view: 'trade_permission' } });
 
 export const submitPaymentClaim = (body: { method: string; reference?: string; note?: string }) =>
     premiumRequest('/claim', { method: 'POST', body });

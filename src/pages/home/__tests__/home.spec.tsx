@@ -26,6 +26,11 @@ jest.mock('@/utils/premium/posts', () => ({
     fetchPremiumPosts: () => Promise.resolve({ ok: true, data: { posts: [], has_more: false } }),
 }));
 
+let mockMaterialsVisible = false;
+jest.mock('@/components/premium/materials/useMaterialsVisibility', () => ({
+    useMaterialsVisibility: () => mockMaterialsVisible,
+}));
+
 const Path = () => <output>{useLocation().pathname}</output>;
 
 describe('<Home /> shortcuts', () => {
@@ -45,6 +50,7 @@ describe('<Home /> shortcuts', () => {
 
         // Auto Pattern Detector was removed by the approved exclusions pass.
         expect(cardLabels).not.toContain('Auto Pattern Detector');
+        expect(cardLabels).not.toContain('Extra Learning Materials');
         for (const label of ['Premium Range Trader', 'Trading Journal', 'Active Trades', 'Live Signals']) {
             expect(cardLabels).not.toContain(label);
         }
@@ -57,6 +63,24 @@ describe('<Home /> shortcuts', () => {
 
         await userEvent.click(screen.getByRole('button', { name: /Guides/i }));
         expect(screen.getByText('/guides')).toBeInTheDocument();
+    });
+    it('places the enabled materials shortcut immediately after Guides', async () => {
+        mockMaterialsVisible = true;
+        try {
+            render(
+                <MemoryRouter>
+                    <Home handleTabChange={jest.fn()} />
+                    <Path />
+                </MemoryRouter>
+            );
+            const cards = screen.getAllByRole('button').filter(button => button.closest('.smart-home__cards'));
+            const cardLabels = cards.map(button => button.querySelector('strong')?.textContent);
+            expect(cardLabels.indexOf('Extra Learning Materials')).toBe(cardLabels.indexOf('Guides') + 1);
+            await userEvent.click(screen.getByRole('button', { name: /Extra Learning Materials/i }));
+            expect(screen.getByText('/materials')).toBeInTheDocument();
+        } finally {
+            mockMaterialsVisible = false;
+        }
     });
 });
 

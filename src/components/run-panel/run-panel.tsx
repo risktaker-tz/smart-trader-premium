@@ -277,7 +277,7 @@ const StatisticsInfoModal = ({
     );
 };
 
-const RunPanel = observer(({ activity }: { activity?: Activity }) => {
+const RunPanel = observer(({ activity, hidePresentation = false }: { activity?: Activity; hidePresentation?: boolean }) => {
     const { run_panel, dashboard, transactions } = useStore();
     const { client } = useStore();
     const { isDesktop } = useDevice();
@@ -363,6 +363,9 @@ const RunPanel = observer(({ activity }: { activity?: Activity }) => {
         DIGIT_TRADING_LAB,
         AUTO_PATTERN_DETECTOR,
     ].includes(active_tab) || active_tour;
+    // Leave the backing RunPanel mounted, but unmount DrawerContent so an open
+    // mobile drawer releases its document scroll lock while on Signal Lab.
+    if (hidePresentation) return null;
     if (!activity && ((!show_run_panel && isDesktop) || active_tour === 'bot_builder')) return null;
 
     return (

@@ -17,7 +17,11 @@ module.exports = async (req, res) => {
     }
     if (!['GET', 'POST'].includes(req.method)) return sendJson(res, 405, { error: 'Method not allowed' });
 
-    const { allowed } = consumeRateLimit(req, 'premium:me', 120, 60000);
+    res.setHeader('Cache-Control', 'private, no-store');
+    const permissionOnly = req.method === 'GET' && new URL(req.url || '/', 'https://internal')
+        .searchParams.get('view') === 'trade_permission';
+    const { allowed } = consumeRateLimit(req, permissionOnly ? 'premium:trade-permission' : 'premium:me',
+        permissionOnly ? 600 : 120, 60000);
         if (!allowed) {
             return sendJson(res, 429, { error: 'Too many requests' });
     }
@@ -26,6 +30,13 @@ module.exports = async (req, res) => {
         const user = await getUserFromRequest(req, { allowInactiveMembership: true });
         if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
+        if (permissionOnly) {
+            const { data, error } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
+            if (error) return sendJson(res, 503, { error: 'Trading permission could not be verified' });
+            return data === true && user.premiumMembershipStatus === 'approved'
+                ? sendJson(res, 200, { trading_enabled: true })
+                : sendJson(res, 403, { error: 'New Premium trades are not permitted on this membership' });
+        }
         const profile = await getProfile(supabase, user.id);
         if (!profile) return sendJson(res, 404, { error: 'Profile not found' });
 
@@ -44,7 +55,7 @@ module.exports = async (req, res) => {
             return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
         }
 
-        const [{ data: subscription }, { data: permission }, { data: claims }, { data: redemptions }] =
+        const [{ data: subscription }, { data: permission }, { data: claims }, { data: redemptions }, accessControls, membership, trading] =
             await Promise.all([
                 supabase
                     .from('subscriptions')
@@ -68,13 +79,20 @@ module.exports = async (req, res) => {
                     .select('id,redeemed_at')
                     .eq('user_id', user.id)
                     .limit(1),
+                supabase.from('premium_client_access_controls').select('trading_paused_at,access_revoked_at').eq('user_id', user.id).maybeSingle(),
+                supabase.rpc('fn_has_active_subscription', { p_user_id: user.id }),
+                supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id }),
             ]);
+        if (accessControls.error || membership.error || trading.error) {
+            return sendJson(res, 503, { error: 'Premium access could not be verified' });
+        }
 
         const nowIso = new Date().toISOString();
         const activeSub = (subscription || []).find(
             s => s.status === 'active' && s.starts_at <= nowIso && s.expires_at > nowIso
         );
-        const hasActive = Boolean(activeSub) && status === 'approved';
+        const hasActive = membership.data === true && status === 'approved';
+        const tradingEnabled = hasActive && trading.data === true;
 
         // Update last-seen (non-fatal).
         supabase.from('profiles')
@@ -95,13 +113,15 @@ module.exports = async (req, res) => {
             subscription: activeSub || (subscription || [])[0] || null,
             subscription_history: subscription || [],
             trading: {
-                enabled: hasActive,
+                enabled: tradingEnabled,
+                paused: Boolean(accessControls.data?.trading_paused_at),
                 permission: permission
-                    ? { enabled: hasActive, updated_at: permission.updated_at }
+                    ? { enabled: tradingEnabled, updated_at: permission.updated_at }
                     : null,
             },
             payment_claims: claims || [],
             code_redeemed: (redemptions || []).length > 0,
+            access_revoked: Boolean(accessControls.data?.access_revoked_at),
             access: hasActive ? 'granted' : 'restricted',
             server_time: nowIso,
         });

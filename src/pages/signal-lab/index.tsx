@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
 import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { supabase } from '@/utils/supabase/client';
@@ -28,6 +28,11 @@ type Connection = { id: string; loginid: string; is_virtual: boolean; currency: 
 
 const time = (value: string) => new Date(value).toLocaleString();
 const side = (value: string) => value === 'CALL' ? 'Rise' : 'Fall';
+const timeframe = (value: number, unit: string) => {
+    const names: Record<string, string> = { s: 'second', m: 'minute', h: 'hour', d: 'day' };
+    const name = names[unit];
+    return name ? value + ' ' + name + (value === 1 ? '' : 's') : value + ' ' + unit;
+};
 const label = (family: string) => family === 'rise_fall_boom_crash' ? 'Rise/Fall for Boom & Crash Indices' : 'Rise/Fall';
 const newId = () => {
     if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
@@ -93,7 +98,7 @@ const premiumLogoSlide = () => (
     </div>
 );
 
-function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (workspace: SignalLabWorkspace) => void }) {
+function WorkspaceGallery({ active, onWorkspace }: { active: boolean; onWorkspace: (workspace: SignalLabWorkspace) => void }) {
     const [rotation, setRotation] = useState({ step: 0, departing: -1, direction: 1, revision: 0 });
     const { step, departing, direction, revision } = rotation;
     const [hovered, setHovered] = useState(false);
@@ -132,9 +137,7 @@ function EmptySignals({ active, onWorkspace }: { active: boolean; onWorkspace: (
     }, [departing, revision]);
 
     return (
-        <div className='signal-lab__empty'>
-            <h2>No active signals right now</h2>
-            <p>New signals appear as soon as an admin publishes them.</p>
+        <div className='signal-lab__gallery'>
             <div className='signal-lab__carousel' role='region' tabIndex={0}
                 aria-label='Explore Premium workspaces. Swipe or use the left and right arrow keys.'
                 onPointerEnter={event => { if (event.pointerType === 'mouse') setHovered(true); }}
@@ -209,6 +212,9 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
     const heading = useRef<HTMLHeadingElement>(null);
+    const setupHeading = useRef<HTMLHeadingElement>(null);
+    const directionName = useId();
+    const forceSyncDescription = useId();
     const sending = useRef(false);
     const requestIds = useRef<Record<string, Pending>>({});
     const [pendingId, setPendingId] = useState<string>();
@@ -293,7 +299,17 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
         message('action', '');
         void loadRuns(0, signal.id);
     };
-    const goBack = () => { setSelected(undefined); setNotice(''); message('action', ''); void loadRuns(); };
+    useEffect(() => {
+        if (selected?.id) setupHeading.current?.focus();
+    }, [selected?.id]);
+
+    const goBack = () => {
+        setSelected(undefined);
+        setNotice('');
+        message('action', '');
+        void loadRuns();
+        heading.current?.focus();
+    };
 
     const start = async () => {
         if (!selected || sending.current || (!pending && ((!account && !group) || Date.now() >= Date.parse(selected.closes_at)))) return;
@@ -406,94 +422,122 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
             </header>
             {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
             {notice && <p role='status' className='premium-alert premium-alert--info'>{notice}</p>}
-            {!selected ? (
-                <>
-                    {!cards && !errors.feed && <p role='status'>Loading signals…</p>}
-                    {cards?.length === 0 && !errors.feed && <EmptySignals active={active} onWorkspace={workspace => {
-                        if (workspace === 'signal-lab') heading.current?.focus();
-                        else onOpenWorkspace?.(workspace);
-                    }} />}
-                    <div className='signal-lab__cards'>
-                        {cards?.map(signal => (
-                            <button type='button' key={signal.id} className='premium-card signal-lab__card' onClick={() => open(signal)}>
-                                <strong>{signal.market_symbol} · {side(signal.direction)}</strong><span>{label(signal.contract_family)}</span>
-                                <span>First entry: {time(signal.entry_at)}</span><span>Enrollment closes: {time(signal.closes_at)}</span>
-                            </button>
-                        ))}
-                    </div>
-                    {page > 0 && <button type='button' onClick={() => void loadFeed(page - 1)}>Previous signals</button>}
-                    {more && <button type='button' onClick={() => void loadFeed(page + 1)}>More signals</button>}
-                </>
-            ) : (
-                <div className='signal-lab__cards'>
-                    <fieldset className='premium-card' disabled={busy || closed}>
-                        <legend>Market &amp; Contract</legend>
-                        <p><strong>{selected.market_symbol}</strong> · {label(selected.contract_family)}</p>
-                        <p>Purchase duration: {selected.duration_value} {selected.duration_unit} · Suggested direction: {side(selected.direction)}</p>
-                        <p>First entry: {time(selected.entry_at)} · Enrollment closes: {time(selected.closes_at)}</p>
-                        <label className='premium-field'>Your direction
-                            <select value={direction} onChange={e => setDirection(e.target.value as Direction)}>
-                                <option value='CALL'>Rise</option><option value='PUT'>Fall</option>
-                            </select>
-                        </label>
-                    </fieldset>
-                    <fieldset className='premium-card' disabled={busy || closed}>
-                        <legend>Trade Settings</legend>
-                        <div className='premium-grid-2'>
-                            {selectSetting('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
-                            {settings.stakeMode === 'percentage' ? num('percentageStake', 'Balance percentage') : num('baseStake', 'Basic stake')}
-                            {!group ? <>{num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}</>
-                                : <p>Shared limits: {group.trade_limit || 'No trade cap'} · TP {group.take_profit ?? 'Off'} · SL {group.stop_loss ?? 'Off'}</p>}
-                            {selectSetting('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
-                                ['percentage', 'Account %'], ['stake_list', 'Stake list'], ['compound_win', 'Compound Win + Stake'],
-                                ['compound_loss', 'Compound Loss + Stake'], ['cwr', 'Compound with Recovery']])}
-                            {num('mmParam', 'Multiplier / amount')}
-                            {selectSetting('activationTrigger', 'Apply on', [['', 'Always'], ['loss', 'Loss'], ['win', 'Win'],
-                                ['recovery_win', 'Recovery win'], ['drawdown', 'Drawdown'], ['total_trades', 'Total trades'], ['profit_target', 'Profit target']])}
-                            {num('activationCount', 'Apply after', '1')}
-                            <label className='premium-field'>Reset to base stake
-                                <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => update('resetStakeEnabled', e.target.checked)} />
+            <WorkspaceGallery active={active} onWorkspace={workspace => {
+                if (workspace === 'signal-lab') heading.current?.focus();
+                else onOpenWorkspace?.(workspace);
+            }} />
+            <section className='signal-lab__published' aria-label='Published signals'>
+                <h2>Published signals</h2>
+                {!cards && !errors.feed && <p role='status'>Loading signals…</p>}
+                {cards?.length === 0 && !errors.feed && <div className='premium-card signal-lab__no-signals'>
+                    <h3>No active signals right now</h3>
+                    <p>New signals appear as soon as an admin publishes them.</p>
+                </div>}
+                {Boolean(cards?.length) && <div className='signal-lab__cards'>
+                    {cards?.map(signal => (
+                        <button type='button' key={signal.id} aria-pressed={selected?.id === signal.id}
+                            className='premium-card signal-lab__card' disabled={busy}
+                            onClick={() => {
+                                if (selected?.id !== signal.id) open(signal);
+                                else setupHeading.current?.focus();
+                            }}>
+                            <strong>{signal.market_symbol} · {side(signal.direction)}</strong>
+                            <span>{label(signal.contract_family)} · {timeframe(signal.duration_value, signal.duration_unit)}</span>
+                            <span>First entry: {time(signal.entry_at)}</span><span>Enrollment closes: {time(signal.closes_at)}</span>
+                        </button>
+                    ))}
+                </div>}
+                {(page > 0 || more) && <div className='signal-lab__actions'>
+                    {page > 0 && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void loadFeed(page - 1)}>Previous signals</button>}
+                    {more && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void loadFeed(page + 1)}>More signals</button>}
+                </div>}
+            </section>
+            {selected && (
+                <section className='signal-lab__setup' aria-label='Signal setup'>
+                    <h2 tabIndex={-1} ref={setupHeading}>Configure {selected.market_symbol}</h2>
+                    <div className='signal-lab__setup-grid'>
+                        <fieldset className='premium-card signal-lab__setup-card' disabled={busy || closed}>
+                            <legend>Market &amp; Contract</legend>
+                            <p><strong>{selected.market_symbol}</strong> · {label(selected.contract_family)}</p>
+                            <p>Purchase duration: <strong>{timeframe(selected.duration_value, selected.duration_unit)}</strong> · Suggested direction: {side(selected.direction)}</p>
+                            <p>First entry: {time(selected.entry_at)} · Enrollment closes: {time(selected.closes_at)}</p>
+                            <fieldset className='signal-lab__direction'>
+                                <legend>Your direction</legend>
+                                <div className='signal-lab__directions'>
+                                    {(['CALL', 'PUT'] as const).map(choice => (
+                                        <label key={choice} className={'signal-lab__direction-choice signal-lab__direction-choice--' + choice.toLowerCase()}>
+                                            <input type='radio' name={directionName} checked={direction === choice} onChange={() => setDirection(choice)} />
+                                            <span><span aria-hidden='true'>{choice === 'CALL' ? '↗' : '↘'}</span> {side(choice)}</span>
+                                        </label>
+                                    ))}
+                                </div>
+                            </fieldset>
+                        </fieldset>
+                        <fieldset className='premium-card signal-lab__setup-card signal-lab__force' disabled={busy || closed}>
+                            <legend>Force Sync</legend>
+                            <label className='signal-lab__force-toggle'>
+                                <input type='checkbox' role='switch' checked={mode === 'force_sync'} aria-describedby={forceSyncDescription}
+                                    onChange={event => setMode(event.target.checked ? 'force_sync' : 'synchronized')} />
+                                Match expiry to the timeframe boundary
                             </label>
-                            {selectSetting('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
-                            {num('resetStakeCount', 'Reset after', '1')}
-                            {settings.mmType === 'stake_list' && <label className='premium-field'>Stake list
-                                <input value={String(settings.stakeList ?? '')} onChange={e => update('stakeList', e.target.value)} />
-                            </label>}
-                            {settings.mmType === 'cwr' && <>
-                                {selectSetting('cwrRecoveryMode', 'Recovery method', [['none', 'None'], ['martingale', 'Martingale'],
-                                    ['add_fixed', 'Add Fixed'], ['percentage_balance', 'Account %']])}
-                                {num('cwrRecoveryMultiplier', 'Recovery amount')}
-                            </>}
-                            {settings.resetStakeTrigger === 'profit_gte' && <>
-                                {selectSetting('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
-                                {settings.resetStakeProfitMode === 'custom' && num('resetStakeProfitThreshold', 'Reset threshold')}
-                            </>}
-                        </div>
-                        <p>Tick speed: Normal</p>
-                    </fieldset>
-                    <fieldset className='premium-card' disabled={busy || closed}>
-                        <legend>Force Sync</legend>
-                        <label><input type='checkbox' checked={mode === 'force_sync'} onChange={e => setMode(e.target.checked ? 'force_sync' : 'synchronized')} /> Match the contract expiry to the timeframe boundary</label>
-                    </fieldset>
-                    <fieldset className='premium-card' disabled={busy || closed}>
-                        <legend>Start / Stop</legend>
-                        <p>{mode === 'synchronized' ? 'Start waits for the applicable synchronized entry.' : 'Force Sync will not enter before the signal opens.'}</p>
-                        <label className='premium-field'>Linked Deriv account
-                            <select disabled={Boolean(group)} value={group?.connection_id ?? account} onChange={e => setAccount(e.target.value)}>
-                                <option value=''>Select account</option>
-                                {connections.map(connection => <option key={connection.id} value={connection.id}>
-                                    {connection.is_virtual ? 'Demo' : 'Real'} · {connection.loginid} · {connection.currency}
-                                </option>)}
-                            </select>
-                        </label>
-                        {group?.stop_reason && <p>{messageByReason[group.stop_reason] ?? 'Shared limits reached.'}</p>}
-                        <button type='button' className='premium-btn premium-btn--primary' onClick={() => void start()}
-                            disabled={Boolean(pending) || Boolean(group?.stop_reason) || (!group && !account)}>{group ? 'Add layer' : 'Start signal'}</button>
-                    </fieldset>
+                            <p id={forceSyncDescription}>
+                                Force Sync follows the signal’s entry rules. The selected timeframe stays at {timeframe(selected.duration_value, selected.duration_unit)} for the next trade.
+                            </p>
+                        </fieldset>
+                        <fieldset className='premium-card signal-lab__setup-card signal-lab__settings' disabled={busy || closed}>
+                            <legend>Trade Settings</legend>
+                            <div className='premium-grid-2'>
+                                {selectSetting('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
+                                {settings.stakeMode === 'percentage' ? num('percentageStake', 'Balance percentage') : num('baseStake', 'Basic stake')}
+                                {!group ? <>{num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}</>
+                                    : <p>Shared limits: {group.trade_limit || 'No trade cap'} · TP {group.take_profit ?? 'Off'} · SL {group.stop_loss ?? 'Off'}</p>}
+                                {selectSetting('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
+                                    ['percentage', 'Account %'], ['stake_list', 'Stake list'], ['compound_win', 'Compound Win + Stake'],
+                                    ['compound_loss', 'Compound Loss + Stake'], ['cwr', 'Compound with Recovery']])}
+                                {num('mmParam', 'Multiplier / amount')}
+                                {selectSetting('activationTrigger', 'Apply on', [['', 'Always'], ['loss', 'Loss'], ['win', 'Win'],
+                                    ['recovery_win', 'Recovery win'], ['drawdown', 'Drawdown'], ['total_trades', 'Total trades'], ['profit_target', 'Profit target']])}
+                                {num('activationCount', 'Apply after', '1')}
+                                <label className='premium-field'>Reset to base stake
+                                    <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => update('resetStakeEnabled', e.target.checked)} />
+                                </label>
+                                {selectSetting('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
+                                {num('resetStakeCount', 'Reset after', '1')}
+                                {settings.mmType === 'stake_list' && <label className='premium-field'>Stake list
+                                    <input value={String(settings.stakeList ?? '')} onChange={e => update('stakeList', e.target.value)} />
+                                </label>}
+                                {settings.mmType === 'cwr' && <>
+                                    {selectSetting('cwrRecoveryMode', 'Recovery method', [['none', 'None'], ['martingale', 'Martingale'],
+                                        ['add_fixed', 'Add Fixed'], ['percentage_balance', 'Account %']])}
+                                    {num('cwrRecoveryMultiplier', 'Recovery amount')}
+                                </>}
+                                {settings.resetStakeTrigger === 'profit_gte' && <>
+                                    {selectSetting('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
+                                    {settings.resetStakeProfitMode === 'custom' && num('resetStakeProfitThreshold', 'Reset threshold')}
+                                </>}
+                            </div>
+                            <p>Tick speed: Normal</p>
+                        </fieldset>
+                        <fieldset className='premium-card signal-lab__setup-card signal-lab__start' disabled={busy || closed}>
+                            <legend>Start / Stop</legend>
+                            <p>{mode === 'synchronized' ? 'Start waits for the applicable synchronized entry.' : 'Force Sync will not enter before the signal opens.'}</p>
+                            <label className='premium-field'>Linked Deriv account
+                                <select disabled={Boolean(group)} value={group?.connection_id ?? account} onChange={e => setAccount(e.target.value)}>
+                                    <option value=''>Select account</option>
+                                    {connections.map(connection => <option key={connection.id} value={connection.id}>
+                                        {connection.is_virtual ? 'Demo' : 'Real'} · {connection.loginid} · {connection.currency}
+                                    </option>)}
+                                </select>
+                            </label>
+                            {group?.stop_reason && <p>{messageByReason[group.stop_reason] ?? 'Shared limits reached.'}</p>}
+                            <button type='button' className='premium-btn premium-btn--primary signal-lab__start-action' onClick={() => void start()}
+                                disabled={Boolean(pending) || Boolean(group?.stop_reason) || (!group && !account)}>{group ? 'Add layer' : 'Start signal'}</button>
+                        </fieldset>
+                    </div>
                     {pending && <button type='button' className='premium-btn premium-btn--ghost'
                         onClick={() => void start()} disabled={busy}>Retry unconfirmed start</button>}
                     {closed && <p>Enrollment has closed. Runs you already started remain in Live Trades.</p>}
-                </div>
+                </section>
             )}
             <section className='premium-card signal-lab__live' aria-label='Live Trades'>
                 <h2>Live Trades</h2>
@@ -508,11 +552,13 @@ export default function SignalLab({ active = true, onOpenWorkspace }: { active?:
                             {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
                             {layer.session.last_error && messageByReason[layer.session.last_error] && <p>{messageByReason[layer.session.last_error]}</p>}
                         </div>
-                        {!isTerminal(layer.session.status) && !layer.open_contract && layer.arm_confirmed === false &&
-                            <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
-                                onClick={() => void retrySaved(layer)}>Retry saved entry</button>}
-                        {!isTerminal(layer.session.status) && <button type='button' className='premium-btn premium-btn--ghost'
-                            disabled={busy} onClick={() => void stop(layer.session_id)}>Stop layer</button>}
+                        {!isTerminal(layer.session.status) && <div className='signal-lab__layer-actions'>
+                            {!layer.open_contract && layer.arm_confirmed === false &&
+                                <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                                    onClick={() => void retrySaved(layer)}>Retry saved entry</button>}
+                            <button type='button' className='premium-btn premium-btn--ghost signal-lab__stop-action'
+                                disabled={busy} onClick={() => void stop(layer.session_id)}>Stop layer</button>
+                        </div>}
                     </div>
                 ))}
                 {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1, selected?.id)}>Previous runs</button>}

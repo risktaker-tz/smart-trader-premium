@@ -105,10 +105,11 @@ const getCredsForSession = async (supabase, session) => {
 };
 
 const checkStopsAndEntitlement = async (supabase, session, settings) => {
-    const [{ data: profile }, { data: subOk }, { data: permission }, { data: sessionNow }] =
+    const [{ data: profile }, { data: subOk }, { data: tradeOk }, { data: permission }, { data: sessionNow }] =
         await Promise.all([
             supabase.from('profiles').select('status').eq('id', session.user_id).maybeSingle(),
             supabase.rpc('fn_has_active_subscription', { p_user_id: session.user_id }),
+            supabase.rpc('fn_is_trading_enabled', { p_user_id: session.user_id }),
             supabase.from('trading_permissions').select('revocation_epoch').eq('user_id', session.user_id).maybeSingle(),
             supabase.from('bot_sessions').select('status,generation,permission_epoch,stop_reason').eq('id', session.id).maybeSingle(),
         ]);
@@ -117,8 +118,8 @@ const checkStopsAndEntitlement = async (supabase, session, settings) => {
         fresh,
         profileApproved: profile?.status === 'approved',
         subscriptionActive: subOk === true,
-        tradingEnabled: subOk === true,
-        epochChanged: (permission?.revocation_epoch || 0) !== (fresh?.permission_epoch ?? session.permission_epoch),
+        tradingEnabled: tradeOk === true,
+        epochChanged: !permission || (permission.revocation_epoch || 0) !== (fresh?.permission_epoch ?? session.permission_epoch),
         stopRequested: fresh?.status === 'stop_requested' || fresh?.status === 'stopped',
         generation: fresh?.generation ?? session.generation,
         globalNewBuysEnabled: settings.globalNewBuysEnabled,
@@ -528,7 +529,13 @@ const processSession = async (supabase, session, settings) => {
     if (fence.stopRequested) {
         // Stop requested: reconcile outstanding contracts only; never buy.
         const creds = await getCredsForSession(supabase, session);
-        await reconcileOpenContracts(supabase, { ...session, status: 'stop_requested' }, creds);
+        const stillOpen = await reconcileOpenContracts(supabase, { ...session, status: 'stop_requested' }, creds);
+        if (stillOpen && ['client_access_pause', 'client_access_revoke'].includes(fresh.stop_reason)) {
+            await supabase.from('bot_sessions').update({ next_check_at: new Date(Date.now() + 60_000).toISOString() })
+                .eq('id', session.id).eq('status', 'stop_requested');
+            outcome.actions.push('stop_waiting_settlement');
+            return outcome;
+        }
         await supabase
             .from('bot_sessions')
             .update({ status: 'stopped', stopped_at: new Date().toISOString(), stop_reason: fresh.stop_reason || 'manual_stop', updated_at: new Date().toISOString() })

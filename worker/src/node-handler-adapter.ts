@@ -4,6 +4,7 @@ import derivToken from '../../api/deriv-token.js';
 import tradingLabConfig from '../../api/trading-lab-config.js';
 import userActivity from '../../api/user-activity.js';
 import signalLab from '../../api/_premium_handlers/signal-lab.js';
+import materials from '../../api/_premium_handlers/materials.js';
 
 const directHandlers = new Map([
     ['admin-login', adminLogin],
@@ -11,6 +12,7 @@ const directHandlers = new Map([
     ['trading-lab-config', tradingLabConfig],
     ['user-activity', userActivity],
     ['signal-lab', signalLab],
+    ['materials', materials],
 ]);
 
 export interface RangeScheduler {
@@ -53,13 +55,16 @@ export async function runPremiumHandler(request: Request, action: string, rangeS
     };
 
     const headers = new Headers();
-    let responseBody: string | null = null;
+    const payload: { body: BodyInit | null } = { body: null };
     const legacyResponse = {
         statusCode: 200,
         setHeader: (name: string, value: string) => headers.set(name, value),
-        end: (body?: string) => { responseBody = body ?? null; },
+        end: (body?: string | Uint8Array) => {
+            // Copy a Node Buffer/byte view into an ArrayBuffer-backed body.
+            payload.body = typeof body === 'string' ? body : body ? new Uint8Array(body) : null;
+        },
     };
     const handler = directHandlers.get(action) ?? dispatch;
     await handler(legacyRequest, legacyResponse);
-    return new Response(responseBody, { status: legacyResponse.statusCode, headers });
+    return new Response(payload.body, { status: legacyResponse.statusCode, headers });
 }

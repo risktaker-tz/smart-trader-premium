@@ -1,6 +1,5 @@
 const {
     consumeRateLimit,
-    getProfile,
     getUserFromRequest,
     isAdminSession,
     prepareCors,
@@ -54,13 +53,9 @@ const listPosts = async (supabase, page, type) => {
 const handleMember = async (req, res, supabase) => {
     const user = await getUserFromRequest(req);
     if (!user) return sendJson(res, 401, { error: 'Authentication required' });
-    const profile = await getProfile(supabase, user.id);
-    if (profile?.status !== 'approved') return sendJson(res, 403, { error: 'Active Premium membership required' });
-    const now = new Date().toISOString();
-    const { data, error } = await supabase.from('subscriptions').select('id').eq('user_id', user.id)
-        .eq('status', 'active').lte('starts_at', now).gt('expires_at', now).limit(1);
+    const { data: entitled, error } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
     if (error) throw error;
-    if (!data.length) return sendJson(res, 403, { error: 'Active Premium membership required' });
+    if (entitled !== true) return sendJson(res, 403, { error: 'Active Premium membership required' });
 
     const { searchParams } = new URL(req.url || '/', 'https://localhost');
     const type = searchParams.get('type');

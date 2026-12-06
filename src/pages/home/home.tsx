@@ -3,6 +3,7 @@ import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
 import { Link, useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
+import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { useStore } from '@/hooks/useStore';
 import { fetchPremiumPosts, TPremiumPost } from '@/utils/premium/posts';
@@ -36,6 +37,7 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
     const { me: premiumMe } = usePremiumAccess();
     const navigate = useNavigate();
     const profileId = premiumMe?.profile.id || 'guest';
+    const showLearningMaterials = useMaterialsVisibility(premiumMe?.profile.id || '');
     const balance = Number((client as { balance?: number | string }).balance || 0).toLocaleString(undefined, {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
@@ -149,6 +151,11 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
             caption: localize('Read updates'),
             action: () => navigate('/guides'),
         },
+        ...(showLearningMaterials ? [{
+            title: localize('Extra Learning Materials'),
+            caption: localize('Explore illustrated lessons'),
+            action: () => navigate('/materials'),
+        }] : []),
     ];
 
     return (

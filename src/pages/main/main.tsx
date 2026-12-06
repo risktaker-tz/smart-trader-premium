@@ -490,6 +490,9 @@ const AppWrapper = observer(() => {
         [handleTabChange]
     );
 
+    // Signal Lab uses its own per-run controls. Hide the shared drawer only here,
+    // without unmounting it or losing an existing Trading Lab/Bot Builder session.
+    const hideSharedRunPanel = active_tab === DBOT_TABS.SIGNAL_LAB;
     const handleLoginGeneration = async () => {
         const oauthUrl = await generateDerivOAuthUrl();
         window.location.replace(oauthUrl);
@@ -671,9 +674,9 @@ const AppWrapper = observer(() => {
             </div>
             <DesktopWrapper>
                 {!is_smart_trader_focused && !is_home_focused && !is_dashboard_focused && !is_payments_focused && (
-                    <div className='main__run-strategy-wrapper'>
+                    <div className='main__run-strategy-wrapper' style={hideSharedRunPanel ? { display: 'none' } : undefined}>
                         {is_drawer_open && <RunStrategy />}
-                        <RunPanel />
+                        <RunPanel hidePresentation={hideSharedRunPanel} />
                     </div>
                 )}
                 <ChartModal />
@@ -684,7 +687,7 @@ const AppWrapper = observer(() => {
                     !is_smart_trader_focused &&
                     !is_home_focused &&
                     !is_dashboard_focused &&
-                    !is_payments_focused && <RunPanel />}
+                    !is_payments_focused && <RunPanel hidePresentation={hideSharedRunPanel} />}
             </MobileWrapper>
             <Dialog
                 cancel_button_text={cancel_button_text || localize('Cancel')}

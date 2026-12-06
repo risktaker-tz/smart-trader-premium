@@ -2,7 +2,6 @@ const { Readable } = require('node:stream');
 
 jest.mock('../_premium_handlers/_prem', () => ({
     consumeRateLimit: jest.fn(() => ({ allowed: true })),
-    getProfile: jest.fn(),
     getUserFromRequest: jest.fn(),
     isAdminSession: jest.fn(),
     prepareCors: jest.fn(() => ({ handled: false })),
@@ -29,24 +28,24 @@ const request = (method, url = '/', body) => Object.assign(
 const post = { id: 'ef7f9af6-2d59-47df-b41d-4fe2782c2bc7', title: 'Welcome', version: 1 };
 const draft = { title: '', content: 'Premium update', post_type: 'notification', priority: 'urgent', is_published: false };
 
-let subscriptions;
+let rpc;
 let posts;
 let from;
 beforeEach(() => {
     jest.clearAllMocks();
-    subscriptions = createQuery([{ id: 'active' }]);
+    rpc = jest.fn(async () => ({ data: true }));
     posts = createQuery([post]);
-    from = jest.fn(table => ({ subscriptions, premium_posts: posts })[table]);
-    helpers.serviceClient.mockReturnValue({ from });
+    from = jest.fn(table => ({ premium_posts: posts })[table]);
+    helpers.serviceClient.mockReturnValue({ from, rpc });
     helpers.getUserFromRequest.mockResolvedValue({ id: 'member' });
-    helpers.getProfile.mockResolvedValue({ status: 'approved' });
     helpers.isAdminSession.mockResolvedValue(true);
 });
 
 test('requires an active Premium subscription before reading posts', async () => {
-    subscriptions = createQuery([]);
+    rpc.mockResolvedValue({ data: false });
     await expect(handler(request('GET', '/?type=guide'), {})).resolves.toMatchObject({ status: 403 });
-    expect(from.mock.calls).toEqual([['subscriptions']]);
+    expect(rpc).toHaveBeenCalledWith('fn_has_active_subscription', { p_user_id: 'member' });
+    expect(from).not.toHaveBeenCalled();
 });
 
 test('queries only published, unexpired posts in the requested category', async () => {

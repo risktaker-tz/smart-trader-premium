@@ -471,31 +471,33 @@ export class RiseFallSession extends DurableObject {
             }
             checked(await client.from('bot_sessions').update({ current_stake: stake, last_error: null })
                 .eq('id', session.id).eq('generation', session.generation));
-            // Stop also works while a quote or buy call is being prepared.
-            const final = await this.load(session.id);
-            if (!final || final.generation !== session.generation || !RUNNING.includes(final.status)) {
+            // The final status read also checks fresh member authority and the previous
+            // epoch. No additional round trip on the offline purchase fast path.
+            const authorization = await client.rpc('fn_premium_existing_bot_dispatch_allowed', {
+                p_session_id: session.id, p_expected_generation: session.generation, p_signal_lab: this.signalLab,
+            });
+            if (authorization.error || authorization.data !== true) {
                 checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
                     .eq('id', intent.id).eq('status', 'in_flight'));
-                await this.storage.deleteAlarm();
+                // Preserve immediate settlement-limit status for a shared Signal Lab stop.
+                // The additional lookup happens only on denial, not on the purchase path.
+                if (!authorization.error && this.signalLab) {
+                    const reason = await this.signalLabStopReason(session.id);
+                    if (reason) {
+                        await this.stop(session, reason);
+                        await this.storage.deleteAlarm();
+                    }
+                }
+                // Otherwise the installed wake reconciles the stopped/denied run or
+                // revalidates authorization after a temporary database failure.
                 return;
             }
             if (syncDeadline !== null && Date.now() >= syncDeadline) {
                 checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
                     .eq('id', intent.id).eq('status', 'in_flight'));
-                await this.stop(final, 'rise_fall_start_expired');
+                await this.stop(session, 'rise_fall_start_expired');
                 await this.storage.deleteAlarm();
                 return;
-            }
-            if (this.signalLab) {
-                const stopped = await this.signalLabStopReason(session.id);
-                const missed = syncDeadline !== null && Date.now() >= syncDeadline;
-                if (stopped || missed) {
-                    checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
-                        .eq('id', intent.id).eq('status', 'in_flight'));
-                    await this.stop(final, stopped ?? 'rise_fall_start_expired');
-                    await this.storage.deleteAlarm();
-                    return;
-                }
             }
             let purchase: BrokerPurchase;
             try {

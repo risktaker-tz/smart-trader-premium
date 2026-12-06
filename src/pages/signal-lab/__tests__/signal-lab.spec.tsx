@@ -37,7 +37,7 @@ test('never starts a trade while opening a card; lets user flip the direction an
     render(<SignalLab />);
     fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
     expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
-    fireEvent.change(screen.getByLabelText('Your direction'), { target: { value: 'PUT' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Fall' }));
     fireEvent.change(screen.getByLabelText('Linked Deriv account'), { target: { value: 'demo-account' } });
     fireEvent.click(screen.getByRole('button', { name: 'Start signal' }));
     await screen.findByText('Not confirmed yet');
@@ -72,7 +72,7 @@ test('offers recovery from Live Trades after reloading an expired signal without
     ]);
 });
 
-test('rotates one workspace at a time only in the empty state and opens the chosen workspace', async () => {
+test('rotates one workspace at a time and opens the chosen workspace', async () => {
     request.mockImplementation(async path => {
         if (path === '/signal-lab') return { ok: true, data: { signals: [], has_more: false } };
         if (path === '/connections') return { ok: true, data: { connections: [] } };
@@ -153,4 +153,88 @@ test('horizontal swipe advances or reverses without opening a card, while vertic
     pointer('pointerdown', region, 80, 170);
     pointer('pointerup', region, 200, 175);
     expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
+});
+
+
+test('keeps the Gallery Turn first with published signals and keeps Live Trades last as settings open', async () => {
+    request.mockImplementation(async path => ({
+        ok: true,
+        data: path === '/signal-lab' ? { signals: [signal], has_more: false } :
+            path === '/connections' ? { connections: [connection] } : { groups: [], layers: [], has_more: false },
+    }));
+    render(<SignalLab />);
+    const gallery = carousel();
+    const published = screen.getByRole('region', { name: 'Published signals' });
+    const live = screen.getByRole('region', { name: 'Live Trades' });
+    const signalCard = await screen.findByRole('button', { name: /R_50 · Rise/ });
+    const precedes = (first: HTMLElement, second: HTMLElement) =>
+        Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(precedes(gallery, published)).toBe(true);
+    expect(precedes(published, live)).toBe(true);
+    expect(screen.queryByText('No active signals right now')).toBeNull();
+    fireEvent.keyDown(gallery, { key: 'ArrowRight' });
+    expect(screen.getByRole('button', { name: 'Open Bot Builder' })).toBeTruthy();
+    await act(async () => { fireEvent.click(signalCard); });
+    const setup = screen.getByRole('region', { name: 'Signal setup' });
+    expect(precedes(published, setup)).toBe(true);
+    expect(precedes(setup, live)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Open Bot Builder' })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Configure R_50' }));
+    expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+});
+
+test('Force Sync is independent, keeps the selected signal duration, and never starts by toggling', async () => {
+    const hourlySignal = { ...signal, id: 'hourly-signal', revision: 5, market_symbol: 'R_100', duration_value: 1, duration_unit: 'h' };
+    request.mockImplementation(async (path, opts) => ({
+        ok: true,
+        data: path === '/signal-lab' ? { signals: [signal, hourlySignal], has_more: false } :
+            path === '/connections' ? { connections: [connection] } :
+                opts?.method === 'POST' ? { id: 'started-layer' } : { groups: [], layers: [], has_more: false },
+    }));
+    render(<SignalLab />);
+    fireEvent.click(await screen.findByRole('button', { name: /R_100 · Rise/ }));
+    const forceCard = screen.getByRole('group', { name: 'Force Sync' });
+    const toggle = screen.getByRole('switch', { name: /Match expiry/ }) as HTMLInputElement;
+    expect(forceCard.contains(toggle)).toBe(true);
+    expect(forceCard.textContent).toContain('timeframe stays at 1 hour');
+    expect(toggle.checked).toBe(false);
+    expect((screen.getByRole('radio', { name: 'Rise' }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole('radio', { name: 'Fall' }));
+    expect(toggle.checked).toBe(true);
+    expect(forceCard.textContent).toContain('timeframe stays at 1 hour');
+    expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+    fireEvent.change(screen.getByLabelText('Linked Deriv account'), { target: { value: 'demo-account' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start signal' }));
+    await screen.findByText('Run started. It will wait for its eligible entry.');
+    const writes = request.mock.calls.filter(([, opts]) => opts?.method === 'POST');
+    expect(writes).toHaveLength(1);
+    expect(writes[0][1].body).toMatchObject({ signal_id: 'hourly-signal', revision: 5, mode: 'force_sync', direction: 'PUT' });
+    expect(writes[0][1].body.settings).not.toHaveProperty('duration');
+    expect(writes[0][1].body.settings).not.toHaveProperty('unit');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /R_50 · Rise/ })); });
+    expect((screen.getByRole('switch', { name: /Match expiry/ }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole('group', { name: 'Force Sync' }).textContent).toContain('timeframe stays at 15 minutes');
+});
+
+test('Stop targets only the chosen live layer and does not stop its neighbour', async () => {
+    const layers = ['first', 'second'].map((id, i) => ({
+        session_id: id, group_id: 'group', arm_confirmed: true,
+        session: { symbol: ['R_50', 'R_100'][i], contract_type: 'CALL', status: 'ready',
+            is_virtual: true, trade_count: 0, scheduled_entry: '2099-01-01T02:00:00Z' }, open_contract: null,
+    }));
+    request.mockImplementation(async (path, opts) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (opts?.method === 'POST') { layers[1].session.status = 'stopped'; return { ok: true, data: {} }; }
+        return { ok: true, data: { groups: [], has_more: false, layers: [...layers] } };
+    });
+    render(<SignalLab />);
+    const stop = await screen.findAllByRole('button', { name: 'Stop layer' });
+    fireEvent.click(stop[1]);
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Stop layer' })).toHaveLength(1));
+    expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
+        { action: 'stop', id: 'second' },
+    ]);
 });

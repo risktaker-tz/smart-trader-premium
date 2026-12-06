@@ -60,6 +60,9 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
     }
     const client = serviceClient();
     if (request.method === 'GET') {
+        const membership = await client.rpc('fn_has_active_subscription', { p_user_id: user.id });
+        if (membership.error) return fail('Premium access could not be verified.', 503);
+        if (membership.data !== true) return fail('Active Premium membership required.', 403);
         const signalId = url.searchParams.get('signal_id');
         const page = Number(url.searchParams.get('page') ?? 0);
         if ((signalId && !UUID.test(signalId)) || !Number.isInteger(page) || page < 0 || page > 10_000) return fail('Invalid signal or page.', 400);
@@ -104,6 +107,11 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
             p_session_id: layer.session_id, p_actor: 'signal_lab', p_reason: 'manual_stop', p_fencing_user: user.id,
         });
         return !result.error && result.data?.success ? ok({ stopped: true }) : fail('Could not confirm Stop.', 503);
+    }
+    if (['start', 'arm_saved'].includes(input.action as string)) {
+        const { data, error } = await client.rpc('fn_is_trading_enabled', { p_user_id: user.id });
+        if (error) return fail('Trading permission could not be verified.', 503);
+        if (data !== true) return fail('Active Premium trading permission is required.', 403);
     }
     if (input.action === 'arm_saved') {
         if (!uuid('id')) return fail('Invalid layer.', 400);

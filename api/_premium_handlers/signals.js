@@ -11,7 +11,6 @@ const {
     consumeRateLimit,
     getUserFromRequest,
     getEntitlement,
-    getProfile,
     prepareCors,
     readJsonBody,
     sendJson,
@@ -30,19 +29,9 @@ const MEMBER_COLUMNS =
 
 /** Active membership gate — identical rule to the /me endpoint. */
 const requireActiveMember = async (supabase, user) => {
-    const profile = await getProfile(supabase, user.id);
-    if (!profile || profile.status !== 'approved') return null;
-    const nowIso = new Date().toISOString();
-    const { data: subscriptions } = await supabase
-        .from('subscriptions')
-        .select('status,starts_at,expires_at')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false })
-        .limit(5);
-    const active = (subscriptions || []).find(
-        s => s.status === 'active' && s.starts_at <= nowIso && s.expires_at > nowIso
-    );
-    return active ? profile : null;
+    const { data, error } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
+    if (error) throw error;
+    return data === true;
 };
 
 const toMemberDto = (row, followState, now = Date.now()) => {

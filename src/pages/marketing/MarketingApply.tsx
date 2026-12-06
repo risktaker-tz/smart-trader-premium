@@ -334,7 +334,20 @@ const MarketingApply = () => {
                     </div>
                 )}
 
-                {!checking && me && !approved && !['removed', 'banned'].includes(status || '') && (
+                {!checking && me?.access_revoked && !['removed', 'banned'].includes(status || '') && (
+                    <div className='mkt-form-card' style={{ maxWidth: 640 }}>
+                        <h2>Premium access revoked</h2>
+                        <p role='status'>An administrator must reapprove your access. Any open broker contracts can still settle.</p>
+                        <button className='mkt-btn mkt-btn--primary' type='button' onClick={() => void refresh()}>
+                            <RefreshCw size={14} /> Refresh status
+                        </button>
+                        <button className='mkt-btn mkt-btn--ghost' type='button' onClick={async () => { await signOutPremium(); await refresh(); }}>
+                            Sign out
+                        </button>
+                    </div>
+                )}
+
+                {!checking && me && !approved && !me.access_revoked && !['removed', 'banned'].includes(status || '') && (
                     <div className='mkt-form-card' style={{ maxWidth: 640 }}>
                         <h2 style={{ margin: '0 0 4px', fontSize: '1.2rem' }}>Membership status</h2>
                         <p className='mkt-muted' style={{ margin: 0, fontSize: '0.9rem' }}>{me.profile.email}</p>

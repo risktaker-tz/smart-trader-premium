@@ -50,6 +50,9 @@ module.exports = async (req, res) => {
         const supabase = serviceClient();
 
         if (req.method === 'GET') {
+            const { data: entitled, error } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
+            if (error) return sendJson(res, 503, { error: 'Premium access could not be verified' });
+            if (entitled !== true) return sendJson(res, 403, { error: 'Premium access required' });
             const sessions = await listSessions(supabase, user.id);
             return sendJson(res, 200, { sessions, server_time: new Date().toISOString() });
         }
@@ -63,9 +66,9 @@ module.exports = async (req, res) => {
             const settings = await getEntitlement(supabase);
 
             // --- Server-side entitlement gate (every start) ---
-            const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
+            const { data: entitled } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
             if (entitled !== true) {
-                return sendJson(res, 403, { error: 'Premium access required (active subscription + approval)' });
+                return sendJson(res, 403, { error: 'Active Premium trading permission is required' });
             }
 
             if (!settings.globalNewBuysEnabled) {

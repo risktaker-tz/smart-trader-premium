@@ -26,6 +26,7 @@ import './app-root.scss';
 const Layout = lazy(() => import('../components/layout'));
 const AppRoot = lazy(() => import('./app-root'));
 const GuidesPage = lazy(() => import('../pages/guides/guides-page'));
+const LearningMaterials = lazy(() => import('../components/premium/materials/LearningMaterials'));
 const TutorialsPage = lazy(() => import('../pages/tutorials/tutorials-page'));
 
 const { TRANSLATIONS_CDN_URL, R2_PROJECT_NAME, CROWDIN_BRANCH_NAME } = process.env;
@@ -69,6 +70,7 @@ const router = createBrowserRouter(
                 <Route path='home' element={<AppRoot />} />
                 <Route path='tutorials' element={<TutorialsPage />} />
                 <Route path='guides' element={<GuidesPage />} />
+                <Route path='materials' element={<LearningMaterials />} />
                 <Route path='endpoint' element={<Endpoint />} />
             </Route>
             <Route path='callback' element={<CallbackPage />} />

@@ -21,6 +21,7 @@ try {
         config: require('../_premium_handlers/config'),
         contacts: require('../_premium_handlers/contacts'),
         posts: require('../_premium_handlers/posts'),
+        materials: require('../_premium_handlers/materials'),
         connections: require('../_premium_handlers/connections'),
         me: require('../_premium_handlers/me'),
         monitor: require('../_premium_handlers/monitor'),

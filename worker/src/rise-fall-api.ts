@@ -30,7 +30,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         const loginid = url.searchParams.get('loginid');
         const [control, membership, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
-            supabase.rpc('fn_has_active_subscription', { p_user_id: user.id }),
+            supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id }),
             supabase.from('bot_sessions').select(SESSION_FIELDS)
                 .eq('user_id', user.id).eq('strategy_key', STRATEGY).in('status', ACTIVE)
                 .order('created_at', { ascending: false }),
@@ -41,6 +41,12 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         ]);
         if (membership.error || sessionsResult.error || positionsResult.error || unresolvedResult.error) {
             return response({ error: 'Live Trades could not be loaded.' }, 503);
+        }
+        if (membership.data !== true) {
+            const controls = await supabase.from('premium_client_access_controls')
+                .select('access_revoked_at').eq('user_id', user.id).maybeSingle();
+            if (controls.error) return response({ error: 'Live Trades could not be loaded.' }, 503);
+            if (controls.data?.access_revoked_at) return response({ error: 'Premium access required.' }, 403);
         }
         const positions = new Map((positionsResult.data ?? []).map(row => [row.session_id, {
             id: row.id, broker_contract_id: row.broker_contract_id, stake: row.stake, expiry_time: row.expiry_time,
@@ -98,6 +104,9 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
     if (!input || typeof input !== 'object') return response({ error: 'Invalid request.' }, 400);
     if (input.action === 'start') {
         if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return response({ error: 'Premium access required.' }, 403);
+        const { data: tradingAllowed, error: tradingError } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id });
+        if (tradingError) return response({ error: 'Trading permission could not be verified.' }, 503);
+        if (tradingAllowed !== true) return response({ error: 'Active Premium trading permission is required.' }, 403);
         const config = validStart(input);
         if (!config) return response({ error: 'Invalid Rise/Fall settings.' }, 400);
         const { data: connection, error: connectionError } = await supabase.from('deriv_connections').select('id')

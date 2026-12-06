@@ -8,6 +8,28 @@ const READY_STATE = {
     CLOSED: 3,
 };
 
+const PREMIUM_BUY_DENIED = {
+    code: 'PremiumPurchaseNotPermitted',
+    message: 'New Premium trades are not permitted or trading permission could not be verified.',
+};
+
+const needsPremiumBuyCheck = request => {
+    if (!request?.buy || typeof window === 'undefined') return false;
+    const base = (process.env.PREMIUM_BASE_PATH || '/premium').replace(/\/$/, '');
+    const path = window.location.pathname;
+    return path === base || path.startsWith(`${base}/`);
+};
+
+const premiumBuyAllowed = async () => {
+    try {
+        const { fetchPremiumPurchasePermission } = await import('@/utils/premium/api');
+        const result = await fetchPremiumPurchasePermission();
+        return result.ok && result.data?.trading_enabled === true;
+    } catch {
+        return false;
+    }
+};
+
 const TICKS_HISTORY_QUEUE_CONCURRENCY = 3;
 const TICKS_HISTORY_QUEUE_INTERVAL_MS = 180;
 
@@ -564,11 +586,17 @@ class DerivV1CompatibilityClient {
         if (normalized_request?.buy && this.copyPurchaseRouter) {
             const parameters = normalized_request.parameters
                 || this.copyProposalParameters?.get(String(normalized_request.buy));
-            beforeSubmit?.();
-            return this.copyPurchaseRouter(parameters).catch(error => {
-                const message = error?.message || 'Shared purchase was not confirmed. Check Deriv history before restarting; no fallback buy was sent.';
-                throw Object.assign(new Error(message), { error: { code: 'SharedPurchaseUncertain', message },
-                    msg_type: 'buy', echo_req: request });
+            const check = needsPremiumBuyCheck(normalized_request) ? premiumBuyAllowed() : Promise.resolve(true);
+            return check.then(allowed => {
+                if (!allowed) throw Object.assign(new Error(PREMIUM_BUY_DENIED.message), {
+                    error: PREMIUM_BUY_DENIED, msg_type: 'buy', echo_req: request,
+                });
+                beforeSubmit?.();
+                return this.copyPurchaseRouter(parameters).catch(error => {
+                    const message = error?.message || 'Shared purchase was not confirmed. Check Deriv history before restarting; no fallback buy was sent.';
+                    throw Object.assign(new Error(message), { error: { code: 'SharedPurchaseUncertain', message },
+                        msg_type: 'buy', echo_req: request });
+                });
             }).then(shared => {
                 if (shared) {
                     const receipt = { ...normalizeResponse(shared), echo_req: request };
@@ -792,6 +820,12 @@ class DerivV1CompatibilityClient {
     }
 
     sendLegacyRequest(app_id, request, { authorize = false } = {}) {
+        const dispatch = async socket => {
+            if (needsPremiumBuyCheck(request) && !(await premiumBuyAllowed())) return false;
+            if (socket.readyState !== READY_STATE.OPEN) return false;
+            socket.send(JSON.stringify(toLegacyOptionsRequest(request)));
+            return true;
+        };
         return new Promise(resolve => {
             if (!app_id) {
                 resolve(null);
@@ -814,7 +848,12 @@ class DerivV1CompatibilityClient {
                 if (authorize) {
                     socket.send(JSON.stringify({ authorize: this.token }));
                 } else {
-                    socket.send(JSON.stringify(toLegacyOptionsRequest(request)));
+                    void dispatch(socket).then(sent => {
+                        if (sent) return;
+                        clearTimeout(timeout);
+                        resolve({ error: PREMIUM_BUY_DENIED });
+                        socket.close();
+                    }).catch(() => { clearTimeout(timeout); resolve(null); socket.close(); });
                 }
             });
 
@@ -845,7 +884,12 @@ class DerivV1CompatibilityClient {
                         }
                         return;
                     }
-                    socket.send(JSON.stringify(toLegacyOptionsRequest(request)));
+                    void dispatch(socket).then(sent => {
+                        if (sent) return;
+                        clearTimeout(timeout);
+                        resolve({ error: PREMIUM_BUY_DENIED });
+                        socket.close();
+                    }).catch(() => { clearTimeout(timeout); resolve(null); socket.close(); });
                     return;
                 }
 
@@ -867,6 +911,16 @@ class DerivV1CompatibilityClient {
 
     async sendRaw(request, expectedSocket) {
         await this.ensureOpen();
+        if (needsPremiumBuyCheck(request)) {
+            const socket = this.socket;
+            const account = this.accountId;
+            const token = this.token;
+            if (!(await premiumBuyAllowed())) return { error: PREMIUM_BUY_DENIED };
+            if (socket !== this.socket || account !== this.accountId || token !== this.token ||
+                socket?.readyState !== READY_STATE.OPEN) {
+                return { error: { code: 'DerivReconnectRequired', message: 'The Deriv account connection changed before the purchase.' } };
+            }
+        }
         if (expectedSocket && (expectedSocket !== this.socket || expectedSocket.readyState !== READY_STATE.OPEN)) {
             return { error: { code: 'DerivReconnectRequired', message: 'The Deriv account connection changed before the purchase.' } };
         }
@@ -962,6 +1016,10 @@ class DerivV1CompatibilityClient {
 
         try {
             const socket = await this.getLegacySocket(app_id);
+            if (needsPremiumBuyCheck(request)) {
+                if (!(await premiumBuyAllowed())) return null;
+                if (socket?.readyState !== READY_STATE.OPEN) return null;
+            }
             const req_id = request.req_id || this.nextReqId++;
             const request_with_id = { ...toLegacyOptionsRequest(request), req_id };
 

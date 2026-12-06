@@ -53,7 +53,7 @@ export const restoreLocalStorageAfterEachTest = () => {
     Object.defineProperty(global, 'localStorage', { value: originalLocalStorage });
 };
 
-Object.defineProperty(window, 'matchMedia', {
+if (typeof window !== 'undefined') Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: jest.fn().mockImplementation(query => ({
         matches: false,

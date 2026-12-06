@@ -24,7 +24,7 @@ const {
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'client_remove', 'client_ban', 'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
-    'set_incident_status', 'admin_set_setting', 'strategy_publish',
+    'client_change_access', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
 ]);
 
 module.exports = async (req, res) => {
@@ -119,7 +119,8 @@ module.exports = async (req, res) => {
                 let query = supabase
                     .from('profiles')
                     .select(`id,email,display_name,status,rejection_reason,email:email,created_at,approved_at,last_login_at,
-                             subscriptions(plan_name,expires_at,status,starts_at)`,
+                             subscriptions(plan_name,expires_at,status,starts_at),
+                             access_controls:premium_client_access_controls(trading_paused_at,access_revoked_at)`,
                         { count: 'exact' })
                     .order('created_at', { ascending: false })
                     .range((page - 1) * pageSize, page * pageSize - 1);
@@ -133,18 +134,22 @@ module.exports = async (req, res) => {
             case 'client_detail': {
                 const id = String(args.user_id || '');
                 if (!id) return sendJson(res, 400, { error: 'Missing user_id' });
-                const [profile, subs, claims, sessions, contracts, commands] = await Promise.all([
+                const [profile, subs, claims, sessions, contracts, commands, accessControls, trading] = await Promise.all([
                     supabase.from('profiles').select('*').eq('id', id).maybeSingle(),
                     supabase.from('subscriptions').select('*').eq('user_id', id).order('created_at', { ascending: false }),
                     supabase.from('payment_claims').select('id,method,reference,note,status,claimed_at,reviewed_at,reviewed_by,reject_reason').eq('user_id', id).order('claimed_at', { ascending: false }),
                     supabase.from('bot_sessions').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(20),
                     supabase.from('broker_contracts').select('id,broker_contract_id,symbol,contract_type,stake,payout,status,purchase_time,expiry_time,sell_price').eq('user_id', id).order('created_at', { ascending: false }).limit(50),
                     supabase.from('session_commands').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(30),
+                    supabase.from('premium_client_access_controls').select('trading_paused_at,access_revoked_at').eq('user_id', id).maybeSingle(),
+                    supabase.rpc('fn_is_trading_enabled', { p_user_id: id }),
                 ]);
-                const { data: tradingEnabled } = await supabase.rpc('fn_is_trading_enabled', { p_user_id: id });
+                if (profile.error || accessControls.error || trading.error) throw profile.error || accessControls.error || trading.error;
+                if (!profile.data) return sendJson(res, 404, { error: 'Client not found' });
                 return sendJson(res, 200, {
                     profile: profile.data,
-                    trading_enabled: tradingEnabled === true,
+                    trading_enabled: trading.data === true,
+                    access_controls: accessControls.data || null,
                     subscriptions: subs.data || [],
                     payment_claims: claims.data || [],
                     sessions: sessions.data || [],
@@ -222,6 +227,20 @@ module.exports = async (req, res) => {
                     p_user_id: userId,
                     p_action: banning ? 'ban' : 'remove',
                     p_verified_email: verifiedEmail,
+                });
+                return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
+            }
+
+            case 'client_change_access': {
+                const id = String(args.user_id || '');
+                if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)
+                    || !['pause', 'resume', 'revoke', 'reapprove'].includes(args.change)) {
+                    return sendJson(res, 400, { error: 'Invalid client access action' });
+                }
+                const result = await callRpc('fn_premium_change_client_access', {
+                    p_user_id: id, p_action: args.change,
+                    p_reason: typeof args.reason === 'string' ? args.reason.trim().slice(0, 500) : null,
+                    p_request_id: typeof args.request_id === 'string' ? args.request_id.slice(0, 128) : null,
                 });
                 return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
             }

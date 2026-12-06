@@ -1,0 +1,52 @@
+.learning-materials {
+    --materials-surface: #fcf8ec;
+    --materials-ink: #272013;
+    --materials-gold: #9e741e;
+    max-width: 90rem;
+    margin: 0 auto;
+    padding: clamp(1.4rem, 4vw, 3.2rem);
+    color: var(--text-prominent);
+    &__back { display: inline-block; margin-bottom: 1.6rem; }
+    h1 { margin-bottom: 1.5rem; }
+    h2 { margin-top: 1.4rem; }
+    &__hint { margin-top: .8rem; }
+    &__gallery { max-width: 78rem; margin-top: 1.5rem; }
+    &__track {
+        display: flex;
+        overflow: hidden;
+        border: 1px solid var(--materials-gold);
+        border-radius: 1.4rem;
+        background: var(--materials-surface);
+    }
+    &__slide {
+        flex: 0 0 100%;
+        display: grid;
+        place-items: center;
+        min-width: 0;
+        aspect-ratio: 16 / 10;
+        padding: clamp(.4rem, 2vw, 1.5rem);
+        background: var(--materials-surface);
+        color: var(--materials-ink);
+        border: 0;
+        touch-action: pan-y pinch-zoom;
+        cursor: pointer;
+        img { display: block; width: 100%; object-fit: contain; max-height: min(65vh, 56rem); user-select: none; }
+        &:focus-visible { outline: 2px solid var(--materials-gold); outline-offset: -3px; }
+    }
+    &__controls { display: flex; align-items: center; justify-content: space-between; gap: .8rem; text-align: center; margin-top: 1rem; }
+    &__controls button { font-size: 2.4rem; line-height: 1; border: 1px solid var(--materials-gold); border-radius: .8rem; min-width: 4.4rem; min-height: 4.4rem; color: var(--materials-ink); background: var(--materials-surface); }
+    &[data-theme='dark'] {
+        --materials-surface: #181511;
+        --materials-ink: #f7e7c5;
+        --materials-gold: #c9a454;
+    }
+}
+.learning-materials-admin {
+    display: grid;
+    gap: 1.4rem;
+    max-width: 85rem;
+    label { display: grid; gap: .4rem; }
+    input:not([type='checkbox']), textarea, select { max-width: 100%; padding: .6rem; }
+    .learning-materials-admin__check { display: flex; align-items: center; gap: .7rem; }
+    &__topic-controls { display: flex; flex-wrap: wrap; gap: .7rem; }
+}

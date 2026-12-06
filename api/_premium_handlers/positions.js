@@ -25,7 +25,7 @@ module.exports = async (req, res) => {
         if (!user) return sendJson(res, 401, { error: 'Authentication required' });
         const supabase = serviceClient();
         const { data: entitled } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
-        if (entitled !== true) {
+        if (req.method === 'GET' && entitled !== true) {
             return sendJson(res, 403, { error: 'Premium access required' });
         }
 
@@ -59,6 +59,16 @@ module.exports = async (req, res) => {
         }
         const body = await readJsonBody(req);
         const action = String(body?.action || '');
+        if (!['quote', 'sell'].includes(action)) {
+            return sendJson(res, 400, { error: 'Invalid contract action' });
+        }
+        // Risk reduction remains possible for the owner's existing open position.
+        if (entitled !== true) {
+            const controls = await supabase.from('premium_client_access_controls')
+                .select('access_revoked_at').eq('user_id', user.id).maybeSingle();
+            if (controls.error || !controls.data?.access_revoked_at)
+                return sendJson(res, 403, { error: 'Premium access required' });
+        }
         const rowId = String(body?.contract_row_id || '');
         if (!rowId) return sendJson(res, 400, { error: 'Missing contract_row_id' });
 
