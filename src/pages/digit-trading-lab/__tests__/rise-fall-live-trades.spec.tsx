@@ -136,3 +136,25 @@ it('submits a new layer while the original Start is still in flight', async () =
     expect(await screen.findByRole('button', { name: 'Verify pending Start' })).toBeInTheDocument();
     expect(JSON.parse(sessionStorage.getItem(pendingRiseFallStart)!).request_id).toBe('request-1');
 });
+
+it('counts down locally to confirmed Deriv expiry and hides unrelated history', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-06T10:24:57Z'));
+    try {
+        request.mockResolvedValue({ ok: true, status: 200, data: { enabled: true, sessions: [{
+            ...first, duration_seconds: 1800, force_sync: true,
+            open_contract: { ...first.open_contract, expiry_time: '2026-12-06T10:24:59Z' },
+        }], latest_settlement: { broker_contract_id: 'old-unrelated-contract' } } });
+        render(<Harness />);
+        await act(async () => undefined);
+        expect(screen.getByRole('timer')).toHaveTextContent('00:02 remaining');
+        expect(screen.getByText('30m timeframe · Force Sync on')).toBeInTheDocument();
+        expect(screen.queryByText(/Latest settlement/)).not.toBeInTheDocument();
+        const calls = request.mock.calls.length;
+        await act(async () => { await jest.advanceTimersByTimeAsync(2000); });
+        expect(screen.getByRole('timer')).toHaveTextContent('Awaiting settlement');
+        expect(request.mock.calls.length).toBe(calls);
+        expect(screen.queryByRole('button', { name: 'Check resale' })).not.toBeInTheDocument();
+    } finally {
+        jest.useRealTimers();
+    }
+});

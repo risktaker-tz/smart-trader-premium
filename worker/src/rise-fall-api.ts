@@ -5,7 +5,7 @@ import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/tr
 
 const STRATEGY = 'rise_fall_settlement';
 const ACTIVE = ['ready', 'scheduled', 'running', 'waiting_contract', 'stop_requested'];
-const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason';
+const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason,duration_seconds,last_error,strategy_config';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -28,14 +28,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         const receiptId = url.searchParams.get('session_id');
         if (receiptId !== null && !UUID.test(receiptId)) return response({ error: 'Invalid session ID.' }, 400);
         const loginid = url.searchParams.get('loginid');
-        const latestSettlement = loginid && /^[a-z0-9]{6,20}$/i.test(loginid)
-            ? supabase.from('trade_settlements').select(
-                'loginid,broker_contract_id,profit,settled_at,broker_contracts!inner(symbol,contract_type,bot_sessions!inner(currency,strategy_key))'
-            ).eq('user_id', user.id).eq('loginid', loginid)
-                .eq('broker_contracts.bot_sessions.strategy_key', STRATEGY)
-                .order('settled_at', { ascending: false }).limit(1).maybeSingle()
-            : Promise.resolve({ data: null });
-        const [control, membership, sessionsResult, positionsResult, unresolvedResult, latest] = await Promise.all([
+        const [control, membership, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
             supabase.rpc('fn_has_active_subscription', { p_user_id: user.id }),
             supabase.from('bot_sessions').select(SESSION_FIELDS)
@@ -45,7 +38,6 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).eq('status', 'open'),
             supabase.from('trade_intents').select('session_id,status,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).in('status', ['in_flight', 'unknown']),
-            latestSettlement,
         ]);
         if (membership.error || sessionsResult.error || positionsResult.error || unresolvedResult.error) {
             return response({ error: 'Live Trades could not be loaded.' }, 503);
@@ -69,8 +61,8 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             if (extra.error) return response({ error: 'Open contracts could not be loaded.' }, 503);
             active.push(...(extra.data ?? []));
         }
-        const withPosition = (row: (typeof active)[number]) => ({
-            ...row, open_contract: positions.get(row.id) ?? null, unresolved: purchaseStates.has(row.id),
+        const withPosition = ({ strategy_config, ...row }: (typeof active)[number]) => ({
+            ...row, force_sync: strategy_config?.forceSync === true, open_contract: positions.get(row.id) ?? null, unresolved: purchaseStates.has(row.id),
             purchase_state: purchaseStates.get(row.id) ?? null,
         });
         let receipt = receiptId ? active.find(row => row.id === receiptId) : undefined;
@@ -80,6 +72,11 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             if (result.error) return response({ error: 'Start status could not be loaded.' }, 503);
             receipt = result.data ?? undefined;
         }
+        const receiptSettlement = receipt && receipt.trade_count > 0
+            ? await supabase.from('trade_settlements').select('broker_contract_id,profit,settled_at')
+                .eq('user_id', user.id).eq('session_id', receipt.id).eq('loginid', receipt.loginid)
+                .order('settled_at', { ascending: false }).limit(1).maybeSingle()
+            : null;
         if (url.searchParams.get('reconcile') === '1' && loginid) {
             const overdue = active.filter(row => {
                 const expiry = positions.get(row.id)?.expiry_time;
@@ -90,8 +87,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         return response({
             enabled: control.enabled && membership.data === true && !['removed', 'banned'].includes(user.premiumMembershipStatus),
             sessions: active.map(withPosition),
-            latest_settlement: latest.data,
-            ...(receiptId ? { receipt: receipt ? withPosition(receipt) : null } : {}),
+            ...(receiptId ? { receipt: receipt ? { ...withPosition(receipt), last_settlement: receiptSettlement?.data ?? null } : null } : {}),
         });
     }
     if (request.method !== 'POST') return response({ error: 'Method not allowed.' }, 405);
@@ -174,3 +170,4 @@ function validStart(input: Record<string, any>): (TradingLabStakeConfig & {
         resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold,
         duration: input.duration, unit, forceSync: input.force_sync === true };
 }
+

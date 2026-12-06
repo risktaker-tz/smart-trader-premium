@@ -10,6 +10,8 @@ import type { SessionState } from '../../src/pages/digit-trading-lab/digit-tradi
 const STRATEGY = 'rise_fall_settlement';
 const RUNNING = ['ready', 'running', 'waiting_contract'];
 const RECOVERY_DELAY = 30_000;
+const INITIAL_SYNC_DEADLINE = 60_000;
+const ENTRY_RETRY_DELAY = 3_000;
 const SETTLEMENT_RETRY_DELAY = 2_000;
 const MAX_SETTLEMENT_RETRY_DELAY = 15_000;
 type ContractStatus = Awaited<ReturnType<typeof deriv.getContractStatus>> |
@@ -22,6 +24,10 @@ function checked<T>(result: { data: T; error: unknown }): T {
     if (result.error) throw new Error('Could not persist or load Rise/Fall state.');
     return result.data;
 }
+
+type EntryStage = 'rise_fall_link' | 'rise_fall_connection' | 'rise_fall_quote';
+const entryFailure = (cause: unknown, entryStage: EntryStage) =>
+    Object.assign(new Error('Rise/Fall failed before sending a purchase.'), cause, { entryStage });
 
 type BrokerPurchase = Awaited<ReturnType<typeof deriv.buyContract>>;
 type Acknowledgement = { intentId: string; purchase: BrokerPurchase; quotedExpiry: number | null };
@@ -42,6 +48,7 @@ type Session = {
     contract_type: 'CALL' | 'PUT';
     generation: number;
     trade_count: number;
+    created_at?: string;
     session_end: string | null;
     base_stake: number;
     duration_seconds: number;
@@ -134,7 +141,31 @@ export class RiseFallSession extends DurableObject {
                 await this.storage.put('retries', attempts);
                 // Alarms are scoped to one active or unresolved session. Delay
                 // recovery during broker or database outages.
-                const failure = error as { retryAtMs?: number; settlement?: boolean; brokerStage?: string; derivCode?: string };
+                const failure = error as { retryAtMs?: number; settlement?: boolean; brokerStage?: string; derivCode?: string;
+                    entryStage?: EntryStage; statusCode?: number };
+                const session = failure.entryStage ? await this.load(id).catch(() => null) : null;
+                if (session && RUNNING.includes(session.status)) {
+                    const relink = failure.statusCode === 401;
+                    if (relink) {
+                        await this.stop(session, 'rise_fall_relink');
+                        return;
+                    }
+                    const time = Math.max(Date.now() + ENTRY_RETRY_DELAY, Number(failure.retryAtMs) || 0);
+                    const deadline = this.initialSyncDeadline(session);
+                    if (deadline !== null && time >= deadline) {
+                        await this.stop(session, 'rise_fall_start_expired');
+                        return;
+                    }
+                    await serviceClient().from('bot_sessions').update({ last_error: failure.entryStage, next_check_at: iso(time) })
+                        .eq('id', session.id).eq('generation', session.generation).in('status', RUNNING);
+                    console.warn('Rise/Fall failed before purchase; retry scheduled', {
+                        stage: failure.entryStage,
+                        brokerStage: failure.brokerStage,
+                        code: /^[a-z0-9_]+$/i.test(failure.derivCode ?? '') ? failure.derivCode : undefined,
+                    });
+                    await this.storage.setAlarm(time);
+                    return;
+                }
                 const delay = failure?.settlement
                     ? Math.min(MAX_SETTLEMENT_RETRY_DELAY, SETTLEMENT_RETRY_DELAY * 2 ** (attempts - 1))
                     : Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
@@ -152,7 +183,7 @@ export class RiseFallSession extends DurableObject {
     }
 
     private async load(id: string): Promise<Session | null> {
-        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end')
+        return checked(await serviceClient().from('bot_sessions').select('id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end,created_at')
             .eq('id', id).eq('strategy_key', STRATEGY).maybeSingle());
     }
 
@@ -233,6 +264,13 @@ export class RiseFallSession extends DurableObject {
         }
     }
 
+    private initialSyncDeadline(session: Session): number | null {
+        const started = Date.parse(session.created_at ?? '');
+        if (!session.strategy_config.forceSync || session.trade_count !== 0 || !Number.isFinite(started)) return null;
+        const period = session.duration_seconds * 1000;
+        return Math.min(started + INITIAL_SYNC_DEADLINE, (Math.floor(started / period) + 1) * period);
+    }
+
     private async advance(initial: Session) {
         const client = serviceClient();
         let session = initial;
@@ -283,10 +321,15 @@ export class RiseFallSession extends DurableObject {
             return;
         }
         const config = session.strategy_config;
-        const creds = await this.credentials(session);
-        const socket = deriv.connectAuthenticatedSocket(creds);
+        const syncDeadline = this.initialSyncDeadline(session);
+        if (syncDeadline !== null && Date.now() >= syncDeadline) {
+            await this.stop(session, 'rise_fall_start_expired');
+            return;
+        }
+        const creds = await this.credentials(session).catch(error => { throw entryFailure(error, 'rise_fall_link'); });
+        const socket = deriv.connectAuthenticatedSocket({ ...creds, otpTimeoutMs: 8_000 });
         try {
-            const balance = await deriv.getBalance(creds, socket);
+            const balance = await deriv.getBalance(creds, socket).catch(error => { throw entryFailure(error, 'rise_fall_connection'); });
             const state = await this.recoverMoneyManagement(session, balance);
             if (state.stopReason) {
                 await this.stop(session, state.stopReason);
@@ -300,8 +343,10 @@ export class RiseFallSession extends DurableObject {
             const params = {
                 symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
                 basis: 'stake',
-                ...(config.forceSync ? { force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]) }
-                    : { duration: config.duration, duration_unit: config.unit }),
+                ...(config.forceSync ? {
+                    force_sync_period_seconds: config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]),
+                    ...(syncDeadline !== null ? { force_sync_start_ms: Date.parse(session.created_at!) } : {}),
+                } : { duration: config.duration, duration_unit: config.unit }),
             };
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;
             try {
@@ -309,10 +354,14 @@ export class RiseFallSession extends DurableObject {
             } catch (error) {
                 if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode &&
                     !('brokerRateLimited' in error)) {
-                    await this.stop(session, 'deriv_proposal_rejected');
+                    await this.stop(session, config.forceSync ? 'rise_fall_sync_rejected' : 'rise_fall_quote_rejected');
                     return;
                 }
-                throw error;
+                throw entryFailure(error, 'rise_fall_quote');
+            }
+            if (syncDeadline !== null && Date.now() >= syncDeadline) {
+                await this.stop(session, 'rise_fall_start_expired');
+                return;
             }
             if (!quote.id || quote.ask_price == null || quote.ask_price > stake) {
                 await this.stop(session, 'invalid_deriv_quote');
@@ -329,13 +378,20 @@ export class RiseFallSession extends DurableObject {
                 await this.storage.deleteAlarm();
                 return;
             }
-            checked(await client.from('bot_sessions').update({ current_stake: stake })
+            checked(await client.from('bot_sessions').update({ current_stake: stake, last_error: null })
                 .eq('id', session.id).eq('generation', session.generation));
             // Stop also works while a quote or buy call is being prepared.
             const final = await this.load(session.id);
             if (!final || final.generation !== session.generation || !RUNNING.includes(final.status)) {
                 checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
                     .eq('id', intent.id).eq('status', 'in_flight'));
+                await this.storage.deleteAlarm();
+                return;
+            }
+            if (syncDeadline !== null && Date.now() >= syncDeadline) {
+                checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
+                    .eq('id', intent.id).eq('status', 'in_flight'));
+                await this.stop(final, 'rise_fall_start_expired');
                 await this.storage.deleteAlarm();
                 return;
             }
@@ -379,3 +435,4 @@ export class RiseFallSession extends DurableObject {
         return state;
     }
 }
+

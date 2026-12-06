@@ -85,10 +85,11 @@ function setup() {
     const contractStatuses = new Map();
     const settledHistory = new Map();
     let lostAck = false;
+    let balanceError;
     const proposals = [];
     const deriv = {
         connectAuthenticatedSocket: async () => ({close(){}}),
-        getBalance: async () => 200,
+        getBalance: async () => { if (balanceError) throw balanceError; return 200; },
         getProposal: async (creds, input) => {
             proposals.push(input);
             return { id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 };
@@ -132,7 +133,7 @@ function setup() {
         const data = {
             id, user_id: 'tester', deriv_connection_id: 'connection-' + id, loginid, is_virtual: isVirtual,
             status: 'ready', strategy_key: 'rise_fall_settlement', currency: 'USD', symbol: 'TEST', contract_type: 'CALL', generation: 0,
-            trade_count: 0, base_stake: 5, max_trades: 2, strategy_config: config,
+            trade_count: 0, base_stake: 5, duration_seconds: 1800, max_trades: 2, strategy_config: config,
         };
         db.tables.bot_sessions.push(data);
         db.tables.deriv_connections.push({
@@ -153,7 +154,7 @@ function setup() {
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
-    return { db, session, buys, contractStatuses, settledHistory, proposals, setLostAck(value) { lostAck = value; } };
+    return { db, session, buys, contractStatuses, settledHistory, proposals, setBalanceError(e) { balanceError = e; }, setLostAck(value) { lostAck = value; } };
 }
 
 test('Rise/Fall Worker isolates settlements and stops and blocks a second buy when the first outcome is unknown', async () => {
@@ -329,4 +330,69 @@ test('settlement history uses actual resale proceeds and the exact broker contra
     assert.equal(result.payout, 0);
     assert.equal(result.status, 'lost');
     assert.equal(await getSettledContract({}, '103', timing, socket), null);
+});
+
+
+test.each([
+ ['take profit', { takeProfit: 6 }, [3, 3]],
+ ['stop loss', { stopLoss: 8 }, [-4, -4]],
+ ['trade cap', { tradeLimit: 2 }, [1, -1]],
+])('continues server-side below the %s threshold, then stops when it is reached', async (_name, thresholds, profits) => {
+ const env = setup();
+ const layer = env.session('threshold', true);
+ layer.state.strategy_config = { ...layer.state.strategy_config, ...thresholds };
+ layer.state.max_trades = thresholds.tradeLimit ?? 0;
+ await layer.command('arm');
+ await layer.tick();
+ assert.equal(env.buys.length, 1);
+ for (let i = 0; i < profits.length; i++) {
+   const id = env.buys[i].id;
+   now = layer.alarm;
+   env.contractStatuses.set(id, {contract_id:id, status:profits[i] > 0 ? 'won' : 'lost', profit:profits[i], is_settled:true});
+   layer.restart();
+   await layer.tick();
+   assert.equal(layer.state.trade_count, i + 1);
+   assert.equal(env.buys.length, 2);
+ }
+ assert.equal(layer.state.status, 'stopped');
+ assert.equal(env.db.tables.trade_settlements.length, 2);
+});
+
+test('a stale unbought Force Sync Start cannot enter a later candle', async () => {
+    const env = setup();
+    const layer = env.session('late', true);
+    layer.state.created_at = new Date(now - 61_000).toISOString();
+    layer.state.strategy_config = { ...layer.state.strategy_config, forceSync: true };
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(layer.state.status, 'stopped');
+    assert.equal(env.buys.length, 0);
+    assert.equal(env.proposals.length, 0);
+});
+test('an in-window first Force Sync quote is anchored to the accepted Start time', async () => {
+    const env = setup();
+    const layer = env.session('current', true);
+    layer.state.created_at = new Date(now - 500).toISOString();
+    layer.state.strategy_config = { ...layer.state.strategy_config, forceSync: true };
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(env.proposals[0].force_sync_start_ms, now - 500);
+    assert.equal(env.buys.length, 1);
+});
+test('a transient pre-buy failure exposes the connection stage and retries within the original window', async () => {
+    const env = setup();
+    const layer = env.session('retry-entry', true);
+    layer.state.created_at = new Date(now).toISOString();
+    layer.state.strategy_config = { ...layer.state.strategy_config, forceSync: true };
+    env.setBalanceError(Object.assign(new Error('network fixture'), { brokerStage: 'deriv_websocket' }));
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(layer.state.last_error, 'rise_fall_connection');
+    assert.equal(layer.alarm, now + 3000);
+    assert.equal(env.buys.length, 0);
+    env.setBalanceError(null);
+    now = layer.alarm;
+    await layer.tick();
+    assert.equal(env.buys.length, 1);
+    assert.equal(layer.state.last_error, null);
 });

@@ -16,7 +16,7 @@ env:
   APP_ID: '3558zVCzEQFe4ptsXiUHR'
   SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
   SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
-  LIVE_BASELINE: 'bfecd8ec9990d1c266cffa6939b7d8f0ac2a90d2'
+  LIVE_BASELINE: '249a5a6129ca0426c55f314b6dbab166a5005551'
 
 jobs:
   release:
@@ -116,3 +116,4 @@ jobs:
             sleep 5
           done
           exit 1
+

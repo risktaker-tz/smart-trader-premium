@@ -95,11 +95,12 @@ const openDerivSocket = async websocketUrl => {
     return response.webSocket;
 };
 
-const getAuthenticatedWebSocketUrl = async ({ token, loginid }) => {
+const getAuthenticatedWebSocketUrl = async ({ token, loginid, otpTimeoutMs }) => {
     const response = await fetch(
         `${DERIV_REST_BASE_URL}/trading/v1/options/accounts/${encodeURIComponent(loginid)}/otp`,
         {
             method: 'POST',
+            ...(otpTimeoutMs ? { signal: AbortSignal.timeout(otpTimeoutMs) } : {}),
             headers: {
                 Authorization: `Bearer ${token}`,
                 'Deriv-App-ID': DERIV_APP_ID,
@@ -238,7 +239,14 @@ const getProposal = async (creds, input, socketPromise) =>
                 throw new Error('Deriv did not provide a valid server time for Force Sync.');
             }
             // At an exact boundary, a complete interval remains.
-            expiry = time - (time % forceSyncPeriod) + forceSyncPeriod;
+            const anchor = Number.isSafeInteger(input.force_sync_start_ms)
+                ? Math.floor(input.force_sync_start_ms / 1000) : time;
+            expiry = anchor - (anchor % forceSyncPeriod) + forceSyncPeriod;
+            if (expiry <= time) {
+                throw Object.assign(new Error('The requested Force Sync expiry has already passed.'), {
+                    derivCode: 'ForceSyncExpiryPassed',
+                });
+            }
         }
 
         const hasFixedExpiry = expiry != null;
@@ -420,3 +428,4 @@ module.exports = {
     listRecentOpenContracts,
     listRecentSettledContracts,
 };
+

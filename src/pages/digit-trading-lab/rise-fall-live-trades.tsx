@@ -22,6 +22,9 @@ type Position = { id: string; broker_contract_id: string; stake: number; expiry_
 type Session = {
     id: string; loginid: string; symbol: string; contract_type: string; currency: string;
     status: string; trade_count: number; open_contract: Position | null; unresolved: boolean;
+    duration_seconds?: number; force_sync?: boolean; last_error?: string | null; stop_reason?: string | null;
+    last_settlement?: { broker_contract_id: string; profit: number; settled_at: string } | null;
+    cumulative_pl?: number;
     purchase_state?: 'in_flight' | 'unknown' | null;
 };
 type Quote = { sell_price: number | null };
@@ -30,11 +33,7 @@ type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type'> & {
     id?: string;
     error?: string;
 };
-type Settlement = {
-    loginid: string; broker_contract_id: string; profit: number; settled_at: string;
-    broker_contracts: { symbol: string; contract_type: string; bot_sessions: { currency: string } };
-};
-type Snapshot = { sessions: Session[]; receipt?: Session | null; latest_settlement?: Settlement | null };
+type Snapshot = { sessions: Session[]; receipt?: Session | null };
 type LiveTradesResponse = Snapshot & { enabled: boolean };
 
 export type RiseFallAvailability = { enabled: boolean };
@@ -57,23 +56,43 @@ const layerName = (layer: Pick<Session, 'symbol' | 'contract_type'>) =>
     `${layer.symbol} · ${layer.contract_type === 'CALL' ? 'Rise' : 'Fall'}`;
 const layerId = (id: string) => `Layer ${id.slice(-8)}`;
 
-const awaitingSettlement = (position?: Session['open_contract']) =>
-    Boolean(position?.expiry_time && Date.parse(position.expiry_time) <= Date.now());
+const awaitingSettlement = (position?: Session['open_contract'], now = Date.now()) =>
+    Boolean(position?.expiry_time && Date.parse(position.expiry_time) <= now);
 
-function layerStatus(row: Session) {
+const entryMessages: Record<string, string> = {
+    rise_fall_link: 'Checking the linked Deriv account',
+    rise_fall_relink: 'Deriv authorization failed · reconnect this account',
+    rise_fall_connection: 'Deriv connection unavailable · retrying before purchase',
+    rise_fall_quote: 'Deriv quote unavailable · retrying before purchase',
+    rise_fall_quote_rejected: 'Deriv rejected the requested quote',
+    rise_fall_sync_rejected: 'Deriv did not accept the requested Force Sync expiry',
+    rise_fall_start_expired: 'Force Sync entry window expired · no order sent',
+};
+const timeframe = (s: number) => s % 86400 === 0 ? `${s / 86400}d`
+    : s % 3600 === 0 ? `${s / 3600}h` : s % 60 === 0 ? `${s / 60}m` : `${s}s`;
+const countdown = (expiry: number, now: number) => {
+    const seconds = Math.max(0, Math.ceil((expiry - now) / 1000));
+    const hh = Math.floor(seconds / 3600);
+    const mm = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+    const ss = String(seconds % 60).padStart(2, '0');
+    return hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
+};
+
+function layerStatus(row: Session, now = Date.now()) {
     if (row.open_contract) {
-        if (awaitingSettlement(row.open_contract)) return 'Expired · awaiting Deriv settlement';
+        if (awaitingSettlement(row.open_contract, now)) return 'Expired · awaiting Deriv settlement';
         return ['stopped', 'stop_requested'].includes(row.status)
             ? 'Open · stopping after settlement'
             : 'Open · confirmed by Deriv';
     }
     if (row.purchase_state === 'in_flight') return 'Order processing · awaiting Deriv confirmation';
     if (row.unresolved) return 'Purchase outcome unverified';
-    if (row.status === 'stopped') return row.trade_count > 0 ? 'Stopped · settled' : 'Stopped before purchase';
+    if (row.status === 'stopped') return entryMessages[row.stop_reason || ''] || (row.trade_count > 0 ? 'Stopped · settled' : 'Stopped before purchase');
     if (row.status === 'stop_requested') return 'Stopping';
+    if (row.last_error && entryMessages[row.last_error]) return entryMessages[row.last_error];
     if (row.trade_count > 0) return 'Previous contract settled · awaiting next entry';
     if (row.status === 'scheduled') return 'Scheduled · awaiting entry';
-    return 'Awaiting Deriv confirmation';
+    return 'Preparing order · not sent to Deriv';
 }
 
 function riseFallStartMessage(receipt: Receipt, row?: Session | null) {
@@ -81,7 +100,7 @@ function riseFallStartMessage(receipt: Receipt, row?: Session | null) {
     if (receipt.status === 'unconfirmed') return [receipt.error, 'Start unconfirmed. Use Verify pending Start in Live Trades.']
         .filter(Boolean).join(' ');
     if (receipt.status === 'rejected') return receipt.error || 'Start rejected.';
-    if (!row) return 'Start accepted by server · awaiting Deriv confirmation';
+    if (!row) return 'Start accepted · preparing order';
     return layerStatus(row);
 }
 
@@ -180,7 +199,7 @@ export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
 
     const rows = snapshot.sessions;
     const receiptRow = receipt?.id
-        ? rows.find(row => row.id === receipt.id) ?? (snapshot.receipt?.id === receipt.id ? snapshot.receipt : null)
+        ? (snapshot.receipt?.id === receipt.id ? snapshot.receipt : null) ?? rows.find(row => row.id === receipt.id) ?? null
         : null;
     useEffect(() => {
         const waitingForRow = receipt?.status === 'accepted' && !receiptRow;
@@ -205,21 +224,31 @@ export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
         };
     }, [receipt?.status, receiptRow, rows, refresh]);
 
-    const latestSettlement = snapshot.latest_settlement?.loginid === loginid ? snapshot.latest_settlement : null;
-    return { availability, latestSettlement, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
+    return { availability, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
 }
 
-function LayerDetails({ row }: { row: Session }) {
+function LayerDetails({ row, now }: { row: Session; now: number }) {
     const position = row.open_contract;
+    const expiry = Date.parse(position?.expiry_time ?? '');
     return (
         <div className='dtl__rise-fall-layer-details'>
-            <strong>{layerName(row)}</strong>
-            <span>{layerId(row.id)} · {layerStatus(row)}</span>
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.6rem' }}>
+                <strong>{layerName(row)}</strong>
+                {Number.isFinite(expiry) && (
+                    <span style={{ fontVariantNumeric: 'tabular-nums' }} role='timer' aria-label='Time until Deriv contract expiry'>
+                        {expiry > now ? `${countdown(expiry, now)} remaining` : 'Awaiting settlement'}
+                    </span>
+                )}
+            </div>
+            <span>{layerId(row.id)} · {layerStatus(row, now)}</span>
+            {Boolean(row.duration_seconds) && (
+                <span>{timeframe(row.duration_seconds!)} timeframe · Force Sync {row.force_sync ? 'on' : 'off'}</span>
+            )}
             {position && <span>Stake {position.stake} {row.currency} · Contract #{position.broker_contract_id}</span>}
             {position?.expiry_time && (
                 <span>Expires <time dateTime={position.expiry_time}>{new Date(position.expiry_time).toLocaleString()}</time></span>
             )}
-            {row.trade_count > 0 && <span>Settled trades in this layer: {row.trade_count}</span>}
+            {row.trade_count > 0 && <span>Settled trades in this layer: {row.trade_count}{row.cumulative_pl != null ? ` · ${riseFallResalePL(row.cumulative_pl, 0, row.currency)} total` : ''}</span>}
         </div>
     );
 }
@@ -236,6 +265,7 @@ function StartReceipt({ receipt, receiptRow }: Pick<LayerView, 'receipt' | 'rece
         <p>
             {layerName(receipt)}{receipt.id && ` · ${layerId(receipt.id)}`} · {riseFallStartMessage(receipt, receiptRow)}
             {receiptRow?.open_contract && ` · Contract #${receiptRow.open_contract.broker_contract_id}`}
+            {receiptRow?.last_settlement && ` · This layer’s latest result: ${riseFallResalePL(receiptRow.last_settlement.profit, 0, receiptRow.currency)}`}
         </p>
     );
 }
@@ -256,13 +286,29 @@ export function RiseFallStartFeedback({ rows, receipt, receiptRow, loadError, on
     );
 }
 
-export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, latestSettlement, wrapCard }: LayerView & Pick<
+export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard }: LayerView & Pick<
     ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit' | 'pendingStarts'
 > & {
-    latestSettlement?: Settlement | null;
     wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode;
 }) {
     const [error, setError] = useState('');
+    const [now, setNow] = useState(Date.now);
+    const lastExpiry = rows.reduce((end, row) => Math.max(end, Date.parse(row.open_contract?.expiry_time ?? '') || 0), 0);
+    useEffect(() => {
+        setNow(Date.now());
+        if (lastExpiry <= Date.now()) return;
+        const updateClock = () => {
+            const time = Date.now();
+            setNow(time);
+            if (time >= lastExpiry) window.clearInterval(timer);
+        };
+        const timer = window.setInterval(updateClock, 1000);
+        document.addEventListener('visibilitychange', updateClock);
+        return () => {
+            window.clearInterval(timer);
+            document.removeEventListener('visibilitychange', updateClock);
+        };
+    }, [lastExpiry]);
     const [busy, setBusy] = useState<Record<string, boolean>>({});
     const [quotes, setQuotes] = useState<Record<string, Quote>>({});
 
@@ -306,21 +352,13 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
             ))}
             {(error || loadError) && <p role='alert'>{error || loadError}</p>}
             {ready && !rows.length && <p>No active server-side Rise/Fall sessions.</p>}
-            {latestSettlement && (
-                <div className='dtl__rise-fall-layer-details'>
-                    <strong>Latest settlement · {layerName(latestSettlement.broker_contracts)}</strong>
-                    <span>{riseFallResalePL(latestSettlement.profit, 0, latestSettlement.broker_contracts.bot_sessions.currency)}
-                        {' · '}Contract #{latestSettlement.broker_contract_id}</span>
-                    <time dateTime={latestSettlement.settled_at}>{new Date(latestSettlement.settled_at).toLocaleString()}</time>
-                </div>
-            )}
             {rows.map(row => {
                 const position = row.open_contract;
-                const canResell = position && !awaitingSettlement(position);
+                const canResell = position && !awaitingSettlement(position, now);
                 const price = position ? quotes[position.id]?.sell_price : null;
                 return (
                     <div key={row.id} className='dtl__rise-fall-layer'>
-                        <LayerDetails row={row} />
+                        <LayerDetails row={row} now={now} />
                         {row.unresolved && row.purchase_state !== 'in_flight' && !position && (
                             <p>Check your Deriv transactions before starting this layer again.</p>
                         )}
@@ -350,3 +388,4 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
     );
     return wrapCard ? <>{wrapCard(card, 'premium_live_trades')}</> : card;
 }
+
