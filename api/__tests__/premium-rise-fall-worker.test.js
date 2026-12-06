@@ -17,6 +17,7 @@ const config = {
 let now = 1796450000000;
 function TestDate(value) { return new Date(value ?? now); }
 TestDate.now = () => now;
+TestDate.parse = Date.parse;
 
 function Model() {
     const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [] };
@@ -82,6 +83,7 @@ function setup() {
     const db = Model();
     const buys = [];
     const contractStatuses = new Map();
+    const settledHistory = new Map();
     let lostAck = false;
     const proposals = [];
     const deriv = {
@@ -98,7 +100,12 @@ function setup() {
             contractStatuses.set(id, { contract_id: id, status: 'open', profit: null, expiry_time: now + 1800000 });
             return { contract_id: id, buy_price: input.max_price, purchase_time: now };
         },
-        getContractStatus: async (_, id) => contractStatuses.get(id),
+        getContractStatus: async (_, id) => {
+            const value = contractStatuses.get(id);
+            if (!value) throw new Error('Unknown broker contract');
+            return value;
+        },
+        getSettledContract: async (_, id) => settledHistory.get(id) ?? null,
         quoteEarlySale: async (_creds, _id, { useOpenBid }) => {
             assert.equal(useOpenBid, true);
             return { sell_price: 2 };
@@ -146,7 +153,7 @@ function setup() {
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
-    return { db, session, buys, contractStatuses, proposals, setLostAck(value) { lostAck = value; } };
+    return { db, session, buys, contractStatuses, settledHistory, proposals, setLostAck(value) { lostAck = value; } };
 }
 
 test('Rise/Fall Worker isolates settlements and stops and blocks a second buy when the first outcome is unknown', async () => {
@@ -269,4 +276,57 @@ test('Force Sync aligns an eligible re-entry after a win', async () => {
     assert.equal(env.buys.length, 2);
     assert.equal(env.proposals[1].force_sync_period_seconds, 1800);
     assert.equal(env.buys[1].stake, 5);
+});
+
+test('an expired contract missing from open-contract status settles once from exact broker history', async () => {
+    const env = setup();
+    const layer = env.session('overdue', true);
+    layer.state.strategy_config = { ...layer.state.strategy_config, tradeLimit: 1 };
+    await layer.command('arm');
+    await layer.tick();
+    const id = env.buys[0].id;
+    const expiry = layer.alarm;
+    env.contractStatuses.delete(id);
+    env.settledHistory.set('different-contract', { status: 'won', is_settled: true, profit: 4 });
+    now = expiry;
+    await layer.tick();
+    assert.equal(layer.state.trade_count, 0);
+    assert.equal(layer.alarm, expiry + 2000);
+    now = layer.alarm;
+    env.settledHistory.set(id, { contract_id: id, status: 'lost', is_settled: true, profit: -5, sell_price: 0, sell_time: expiry });
+    await layer.tick();
+    assert.equal(env.db.tables.trade_settlements[0].profit, -5);
+    assert.equal(layer.state.trade_count, 1);
+    assert.equal(layer.state.status, 'stopped');
+    assert.equal(env.buys.length, 1);
+    await layer.tick();
+    assert.equal(env.db.tables.trade_settlements.length, 1);
+});
+
+test('settlement history uses actual resale proceeds and the exact broker contract ID', async () => {
+    const context = { module: { exports: {} }, process: { env: {} }, URL, setTimeout, clearTimeout };
+    vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
+    const { getSettledContract } = context.module.exports;
+    class FixtureSocket extends EventTarget {
+        send(payload) {
+            const request = JSON.parse(payload);
+            assert.equal(request.profit_table, 1);
+            assert.equal(request.sort, 'DESC');
+            assert.equal(request.date_from, '1796449999');
+            queueMicrotask(() => this.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({
+                req_id: request.req_id,
+                profit_table: { transactions: [
+                    { contract_id: 101, buy_price: 5, sell_price: 10, payout: 10 },
+                    { contract_id: 102, buy_price: '5', sell_price: '0', payout: 10, sell_time: 1796450300 },
+                ] },
+            }) })));
+        }
+    }
+    const socket = new FixtureSocket();
+    const timing = { purchaseTime: 1796450000000, expiryTime: 1796450300000 };
+    const result = await getSettledContract({}, '102', timing, socket);
+    assert.equal(result.profit, -5);
+    assert.equal(result.payout, 0);
+    assert.equal(result.status, 'lost');
+    assert.equal(await getSettledContract({}, '103', timing, socket), null);
 });

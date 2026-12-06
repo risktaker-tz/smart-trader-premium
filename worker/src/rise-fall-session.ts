@@ -10,7 +10,11 @@ import type { SessionState } from '../../src/pages/digit-trading-lab/digit-tradi
 const STRATEGY = 'rise_fall_settlement';
 const RUNNING = ['ready', 'running', 'waiting_contract'];
 const RECOVERY_DELAY = 30_000;
-const terminal = (status: Awaited<ReturnType<typeof deriv.getContractStatus>>) =>
+const SETTLEMENT_RETRY_DELAY = 2_000;
+const MAX_SETTLEMENT_RETRY_DELAY = 15_000;
+type ContractStatus = Awaited<ReturnType<typeof deriv.getContractStatus>> |
+    NonNullable<Awaited<ReturnType<typeof deriv.getSettledContract>>>;
+const terminal = (status: ContractStatus) =>
     ['won', 'lost', 'sold'].includes(status.status) || status.is_settled === true;
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -65,7 +69,7 @@ export class RiseFallSession extends DurableObject {
 
     async fetch(request: Request) {
         const input = await request.json() as {
-            id: string; action: 'arm' | 'quote' | 'sell'; contract?: string; price?: number;
+            id: string; action: 'arm' | 'reconcile' | 'quote' | 'sell'; contract?: string; price?: number;
         };
         return this.exclusive(async () => {
             const session = await this.load(input.id);
@@ -76,6 +80,20 @@ export class RiseFallSession extends DurableObject {
                 return Response.json({ armed: true });
             }
             const position = await this.openPosition(session);
+            if (input.action === 'reconcile') {
+                const now = Date.now();
+                const expiry = Date.parse(position?.expiry_time ?? '');
+                if (expiry <= now) {
+                    const cooldown = (await this.storage.get<number>('brokerRetryAt')) ?? 0;
+                    const alarm = await this.storage.getAlarm();
+                    const next = Math.max(now, cooldown);
+                    if (alarm == null || alarm > next + MAX_SETTLEMENT_RETRY_DELAY) {
+                        await this.storage.put('session', session.id);
+                        await this.storage.setAlarm(next);
+                    }
+                }
+                return Response.json({ scheduled: true });
+            }
             if (!position || position.id !== input.contract) {
                 return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
             }
@@ -110,13 +128,25 @@ export class RiseFallSession extends DurableObject {
                 const session = await this.load(id);
                 if (session) await this.advance(session);
                 await this.storage.delete('retries');
+                await this.storage.delete('brokerRetryAt');
             } catch (error) {
                 const attempts = (await this.storage.get<number>('retries') ?? 0) + 1;
                 await this.storage.put('retries', attempts);
                 // Alarms are scoped to one active or unresolved session. Delay
                 // recovery during broker or database outages.
-                const backoff = Date.now() + Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
-                await this.storage.setAlarm(Math.max(backoff, Number((error as { retryAtMs?: number })?.retryAtMs) || 0));
+                const failure = error as { retryAtMs?: number; settlement?: boolean; brokerStage?: string; derivCode?: string };
+                const delay = failure?.settlement
+                    ? Math.min(MAX_SETTLEMENT_RETRY_DELAY, SETTLEMENT_RETRY_DELAY * 2 ** (attempts - 1))
+                    : Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
+                if (failure?.settlement && attempts === 1) {
+                    console.warn('Rise/Fall settlement lookup will retry', {
+                        stage: failure.brokerStage,
+                        code: /^[a-z0-9_]+$/i.test(failure.derivCode ?? '') ? failure.derivCode : undefined,
+                    });
+                }
+                const brokerRetryAt = Number(failure?.retryAtMs) || 0;
+                if (brokerRetryAt > Date.now()) await this.storage.put('brokerRetryAt', brokerRetryAt);
+                await this.storage.setAlarm(Math.max(Date.now() + delay, brokerRetryAt));
             }
         });
     }
@@ -177,6 +207,32 @@ export class RiseFallSession extends DurableObject {
         await this.storage.setAlarm(Math.max(Date.now(), expiry ?? Date.now() + 1_000));
     }
 
+    private async contractStatus(session: Session, open: Position): Promise<ContractStatus | null> {
+        const purchaseTime = Date.parse(open.purchase_time ?? '');
+        const recordedExpiry = Date.parse(open.expiry_time ?? '');
+        const expiryTime = Number.isFinite(recordedExpiry) ? recordedExpiry
+            : purchaseTime + session.duration_seconds * 1_000;
+        const expired = expiryTime <= Date.now();
+        const creds = await this.credentials(session);
+        const socket = await deriv.connectAuthenticatedSocket(creds);
+        try {
+            try {
+                const status = await deriv.getContractStatus(creds, open.broker_contract_id, socket);
+                if (String(status.contract_id) !== open.broker_contract_id) {
+                    throw new Error('Deriv returned a mismatched contract.');
+                }
+                if ((terminal(status) && status.profit != null && Number.isFinite(status.profit)) || !expired) {
+                    return status;
+                }
+            } catch (error) {
+                if (!expired || (error as { brokerRateLimited?: boolean })?.brokerRateLimited) throw error;
+            }
+            return await deriv.getSettledContract(creds, open.broker_contract_id, { purchaseTime, expiryTime }, socket);
+        } finally {
+            try { socket.close(); } catch { /* already closed */ }
+        }
+    }
+
     private async advance(initial: Session) {
         const client = serviceClient();
         let session = initial;
@@ -188,22 +244,23 @@ export class RiseFallSession extends DurableObject {
 
         const open = await this.openPosition(session);
         if (open) {
-            const status = await deriv.getContractStatus(await this.credentials(session), open.broker_contract_id);
-            if (String(status.contract_id) !== open.broker_contract_id) throw new Error('Deriv returned a mismatched contract.');
-            if (!terminal(status) || status.profit == null || !Number.isFinite(status.profit)) {
-                if (!open.expiry_time && status.expiry_time) {
+            const status = await this.contractStatus(session, open).catch(error => {
+                throw Object.assign(new Error('Could not check Rise/Fall settlement.'), error, { settlement: true });
+            });
+            if (!status || !terminal(status) || status.profit == null || !Number.isFinite(status.profit)) {
+                if (!open.expiry_time && status?.expiry_time) {
                     checked(await client.from('broker_contracts').update({ expiry_time: iso(status.expiry_time) })
                         .eq('id', open.id).eq('status', 'open'));
                 }
                 const expected = (Date.parse(open.purchase_time ?? '') || 0) + session.duration_seconds * 1_000;
-                const due = status.expiry_time ?? (Date.parse(open.expiry_time ?? '') || expected);
-                await this.storage.setAlarm(Math.max(Date.now() + 5_000, due || Date.now() + RECOVERY_DELAY));
+                const due = status?.expiry_time ?? (Date.parse(open.expiry_time ?? '') || expected);
+                await this.storage.setAlarm(Math.max(Date.now() + SETTLEMENT_RETRY_DELAY, due || Date.now() + RECOVERY_DELAY));
                 return;
             }
             checked(await client.rpc('fn_settle_premium_rise_fall', {
                 p_session_id: session.id, p_loginid: session.loginid, p_broker_contract_id: open.broker_contract_id,
                 p_profit: status.profit, p_settled_at: iso(status.sell_time ?? Date.now()),
-                p_payout: status.payout ?? status.sell_price,
+                p_payout: status.sell_price ?? Math.max(0, open.stake + status.profit),
                 p_sold: status.status === 'sold',
                 p_sell_price: status.sell_price,
             }));

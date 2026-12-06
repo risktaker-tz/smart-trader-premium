@@ -366,6 +366,43 @@ const listRecentSettledContracts = async (creds, socketPromise) =>
         }));
     }, socketPromise);
 
+// An expired contract can disappear from the open-contract endpoint before
+// the account history is visible. Match the exact contract in that history.
+const getSettledContract = async (creds, contractId, { purchaseTime, expiryTime }, socketPromise) =>
+    withSocket(creds, async socket => {
+        const limit = 100;
+        const dateFrom = Number.isFinite(purchaseTime) ? String(Math.max(0, Math.floor(purchaseTime / 1000) - 1)) : null;
+        for (let offset = 0; ; offset += limit) {
+            const response = await sendDeriv(socket, {
+                profit_table: 1, limit, offset, sort: 'DESC',
+                ...(dateFrom ? { date_from: dateFrom } : {}),
+            });
+            const transactions = response.profit_table?.transactions;
+            if (!Array.isArray(transactions)) throw new Error('Deriv settlement history is unavailable.');
+            const transaction = transactions.find(row => String(row.contract_id) === String(contractId));
+            if (transaction) {
+                const stake = toNumber(transaction.buy_price);
+                const proceeds = toNumber(transaction.sell_price);
+                const sellTime = toNumber(transaction.sell_time);
+                const profit = stake == null || proceeds == null ? null : proceeds - stake;
+                if (profit == null || !Number.isFinite(profit) || stake < 0 || proceeds < 0) return null;
+                const sellTimeMs = sellTime == null ? null : sellTime * 1000;
+                return {
+                    contract_id: transaction.contract_id,
+                    status: sellTimeMs != null && Number.isFinite(expiryTime) && sellTimeMs < expiryTime ? 'sold'
+                        : profit > 0 ? 'won' : 'lost',
+                    is_settled: true,
+                    profit,
+                    payout: proceeds,
+                    sell_price: proceeds,
+                    sell_time: sellTimeMs,
+                    expiry_time: Number.isFinite(expiryTime) ? expiryTime : null,
+                };
+            }
+            if (transactions.length < limit) return null;
+        }
+    }, socketPromise);
+
 module.exports = {
     DERIV_APP_ID,
     getAuthenticatedWebSocketUrl,
@@ -375,6 +412,7 @@ module.exports = {
     withSocket,
     connectAuthenticatedSocket,
     getContractStatus,
+    getSettledContract,
     getProposal,
     buyContract,
     quoteEarlySale,

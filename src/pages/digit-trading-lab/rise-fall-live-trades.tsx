@@ -30,7 +30,11 @@ type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type'> & {
     id?: string;
     error?: string;
 };
-type Snapshot = { sessions: Session[]; receipt?: Session | null };
+type Settlement = {
+    loginid: string; broker_contract_id: string; profit: number; settled_at: string;
+    broker_contracts: { symbol: string; contract_type: string; bot_sessions: { currency: string } };
+};
+type Snapshot = { sessions: Session[]; receipt?: Session | null; latest_settlement?: Settlement | null };
 type LiveTradesResponse = Snapshot & { enabled: boolean };
 
 export type RiseFallAvailability = { enabled: boolean };
@@ -53,8 +57,12 @@ const layerName = (layer: Pick<Session, 'symbol' | 'contract_type'>) =>
     `${layer.symbol} · ${layer.contract_type === 'CALL' ? 'Rise' : 'Fall'}`;
 const layerId = (id: string) => `Layer ${id.slice(-8)}`;
 
+const awaitingSettlement = (position?: Session['open_contract']) =>
+    Boolean(position?.expiry_time && Date.parse(position.expiry_time) <= Date.now());
+
 function layerStatus(row: Session) {
     if (row.open_contract) {
+        if (awaitingSettlement(row.open_contract)) return 'Expired · awaiting Deriv settlement';
         return ['stopped', 'stop_requested'].includes(row.status)
             ? 'Open · stopping after settlement'
             : 'Open · confirmed by Deriv';
@@ -83,7 +91,7 @@ function riseFallResalePL(price: number, stake: number, currency: string) {
     }).format(price === stake ? 0 : price - stake);
 }
 
-export function useRiseFallLiveTrades(enabled: boolean) {
+export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
     const [availability, setAvailability] = useState<RiseFallAvailability>({ enabled: false });
     const [snapshot, setSnapshot] = useState<Snapshot>({ sessions: [] });
     const [ready, setReady] = useState(false);
@@ -99,11 +107,15 @@ export function useRiseFallLiveTrades(enabled: boolean) {
     const submitting = useRef(new Set<string>());
     const latestStartId = useRef(pendingStarts[pendingStarts.length - 1]?.request_id);
 
-    const refresh = useCallback(async () => {
+    const refresh = useCallback(async (reconcile = false) => {
         if (!enabled) return;
         const serial = ++revision.current;
         const result = await premiumRequest<LiveTradesResponse>('/rise-fall', {
-            query: receiptId.current ? { session_id: receiptId.current } : undefined,
+            query: {
+                ...(receiptId.current ? { session_id: receiptId.current } : {}),
+                ...(loginid ? { loginid } : {}),
+                ...(reconcile ? { reconcile: '1' } : {}),
+            },
         });
         if (serial !== revision.current) return;
         if (!result.ok || !result.data) {
@@ -114,7 +126,7 @@ export function useRiseFallLiveTrades(enabled: boolean) {
         setAvailability({ enabled: result.data.enabled });
         setSnapshot(result.data);
         setReady(true);
-    }, [enabled]);
+    }, [enabled, loginid]);
 
     const submit = useCallback(async (input: RiseFallStart) => {
         const requestId = input.request_id;
@@ -176,7 +188,7 @@ export function useRiseFallLiveTrades(enabled: boolean) {
         const next = rows.reduce((delay, row) => {
             if (row.open_contract?.expiry_time) {
                 const remaining = Date.parse(row.open_contract.expiry_time) - Date.now();
-                return Math.min(delay, Math.max(5_000, remaining + 1_000));
+                return Math.min(delay, Math.max(2_000, remaining + 500));
             }
             return row.status === 'stopped' && !row.unresolved ? delay : Math.min(delay, 5_000);
         }, waitingForRow ? 5_000 : 120_000);
@@ -193,7 +205,8 @@ export function useRiseFallLiveTrades(enabled: boolean) {
         };
     }, [receipt?.status, receiptRow, rows, refresh]);
 
-    return { availability, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
+    const latestSettlement = snapshot.latest_settlement?.loginid === loginid ? snapshot.latest_settlement : null;
+    return { availability, latestSettlement, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
 }
 
 function LayerDetails({ row }: { row: Session }) {
@@ -231,7 +244,7 @@ export function RiseFallStartFeedback({ rows, receipt, receiptRow, loadError, on
     loadError: string;
     onOpenWatch: () => void;
 }) {
-    const open = rows.filter(row => row.open_contract).length;
+    const open = rows.filter(row => row.open_contract && !awaitingSettlement(row.open_contract)).length;
     return (
         <div className='dtl__rise-fall-feedback'>
             <div role='status' aria-atomic='true'>
@@ -243,9 +256,12 @@ export function RiseFallStartFeedback({ rows, receipt, receiptRow, loadError, on
     );
 }
 
-export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard }: LayerView & Pick<
+export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, latestSettlement, wrapCard }: LayerView & Pick<
     ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit' | 'pendingStarts'
-> & { wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode }) {
+> & {
+    latestSettlement?: Settlement | null;
+    wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode;
+}) {
     const [error, setError] = useState('');
     const [busy, setBusy] = useState<Record<string, boolean>>({});
     const [quotes, setQuotes] = useState<Record<string, Quote>>({});
@@ -282,7 +298,7 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
     const card = (
         <CollapsibleCard title='Live Trades' ariaLabel='Live Trades' subtitle='Manage active layers and Deriv resale offers'
             persistenceKey='digit_trading_lab_rise_fall_live_trades'>
-            <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); void refresh(); }}>Refresh</button>
+            <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); void refresh(true); }}>Refresh</button>
             {pendingStarts.map(start => (
                 <button key={start.request_id} type='button' className='dtl__start-btn' onClick={() => void submit(start)}>
                     {pendingStarts.length === 1 ? 'Verify pending Start' : `Verify ${layerName(start)} Start`}
@@ -290,8 +306,17 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
             ))}
             {(error || loadError) && <p role='alert'>{error || loadError}</p>}
             {ready && !rows.length && <p>No active server-side Rise/Fall sessions.</p>}
+            {latestSettlement && (
+                <div className='dtl__rise-fall-layer-details'>
+                    <strong>Latest settlement · {layerName(latestSettlement.broker_contracts)}</strong>
+                    <span>{riseFallResalePL(latestSettlement.profit, 0, latestSettlement.broker_contracts.bot_sessions.currency)}
+                        {' · '}Contract #{latestSettlement.broker_contract_id}</span>
+                    <time dateTime={latestSettlement.settled_at}>{new Date(latestSettlement.settled_at).toLocaleString()}</time>
+                </div>
+            )}
             {rows.map(row => {
                 const position = row.open_contract;
+                const canResell = position && !awaitingSettlement(position);
                 const price = position ? quotes[position.id]?.sell_price : null;
                 return (
                     <div key={row.id} className='dtl__rise-fall-layer'>
@@ -303,12 +328,12 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
                             {!['stopped', 'stop_requested'].includes(row.status) && (
                                 <button type='button' className='dtl__stop-btn' disabled={busy[row.id]} onClick={() => void control(row, 'stop')}>Stop</button>
                             )}
-                            {position && (
+                            {canResell && (
                                 <button type='button' className='dtl__reset-btn' disabled={busy[row.id]}
                                     onClick={() => void control(row, 'quote')}>{price == null ? 'Check resale' : 'Refresh resale offer'}</button>
                             )}
                         </div>
-                        {position && price != null && (
+                        {canResell && price != null && (
                             <div className='dtl__rise-fall-layer-details'>
                                 <span>Deriv resale offer: {price} {row.currency}</span>
                                 <strong>Profit/loss at this offer: {riseFallResalePL(price, position.stake, row.currency)}</strong>

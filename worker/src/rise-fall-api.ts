@@ -22,10 +22,20 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
     if (!consumeRateLimit(rateRequest, `premium:rise-fall:${user.id}:${request.method}`, 60, 60_000).allowed) {
         return response({ error: 'Too many requests.' }, 429);
     }
+    const worker = (id: string, action: string, extra = {}) => namespace.get(namespace.idFromName(id)).fetch(
+        'https://rise-fall.internal/command', { method: 'POST', body: JSON.stringify({ id, action, ...extra }) });
     if (request.method === 'GET') {
         const receiptId = url.searchParams.get('session_id');
         if (receiptId !== null && !UUID.test(receiptId)) return response({ error: 'Invalid session ID.' }, 400);
-        const [control, membership, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
+        const loginid = url.searchParams.get('loginid');
+        const latestSettlement = loginid && /^[a-z0-9]{6,20}$/i.test(loginid)
+            ? supabase.from('trade_settlements').select(
+                'loginid,broker_contract_id,profit,settled_at,broker_contracts!inner(symbol,contract_type,bot_sessions!inner(currency,strategy_key))'
+            ).eq('user_id', user.id).eq('loginid', loginid)
+                .eq('broker_contracts.bot_sessions.strategy_key', STRATEGY)
+                .order('settled_at', { ascending: false }).limit(1).maybeSingle()
+            : Promise.resolve({ data: null });
+        const [control, membership, sessionsResult, positionsResult, unresolvedResult, latest] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
             supabase.rpc('fn_has_active_subscription', { p_user_id: user.id }),
             supabase.from('bot_sessions').select(SESSION_FIELDS)
@@ -35,6 +45,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).eq('status', 'open'),
             supabase.from('trade_intents').select('session_id,status,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).in('status', ['in_flight', 'unknown']),
+            latestSettlement,
         ]);
         if (membership.error || sessionsResult.error || positionsResult.error || unresolvedResult.error) {
             return response({ error: 'Live Trades could not be loaded.' }, 503);
@@ -69,9 +80,17 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             if (result.error) return response({ error: 'Start status could not be loaded.' }, 503);
             receipt = result.data ?? undefined;
         }
+        if (url.searchParams.get('reconcile') === '1' && loginid) {
+            const overdue = active.filter(row => {
+                const expiry = positions.get(row.id)?.expiry_time;
+                return row.loginid === loginid && expiry && Date.parse(expiry) <= Date.now();
+            });
+            await Promise.allSettled(overdue.map(row => worker(row.id, 'reconcile')));
+        }
         return response({
             enabled: control.enabled && membership.data === true && !['removed', 'banned'].includes(user.premiumMembershipStatus),
             sessions: active.map(withPosition),
+            latest_settlement: latest.data,
             ...(receiptId ? { receipt: receipt ? withPosition(receipt) : null } : {}),
         });
     }
@@ -81,8 +100,6 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
     let input;
     try { input = JSON.parse(text); } catch { return response({ error: 'Invalid request.' }, 400); }
     if (!input || typeof input !== 'object') return response({ error: 'Invalid request.' }, 400);
-    const worker = (id: string, action: string, extra = {}) => namespace.get(namespace.idFromName(id)).fetch(
-        'https://rise-fall.internal/command', { method: 'POST', body: JSON.stringify({ id, action, ...extra }) });
     if (input.action === 'start') {
         if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return response({ error: 'Premium access required.' }, 403);
         const config = validStart(input);

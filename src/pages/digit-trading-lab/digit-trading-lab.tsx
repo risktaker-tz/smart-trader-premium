@@ -1096,7 +1096,7 @@ const DigitTradingLabInner = () => {
     } = useDigitAnalysisContext();
     const { client, chart_store, run_panel, summary_card, transactions, common } = useStore();
     const premiumRiseFall = typeof window !== 'undefined' && /^\/premium(?:\/|$)/.test(window.location.pathname);
-    const riseFallLive = useRiseFallLiveTrades(premiumRiseFall);
+    const riseFallLive = useRiseFallLiveTrades(premiumRiseFall, client.loginid);
     const { availability: riseFallAvailability, submit: submitRiseFallStart } = riseFallLive;
     const riseFallLiveTradesCard = useRef<HTMLDivElement | null>(null);
     const openRiseFallLiveTrades = useCallback(() => {
