@@ -1,0 +1,59 @@
+.premium-posts {
+    display: grid;
+    gap: 1.4rem;
+    max-width: 76rem;
+    margin-inline: auto;
+    padding: 1.6rem;
+    color: var(--text-general);
+    font-size: 1.4rem;
+
+    fieldset,
+    article {
+        display: grid;
+        gap: 1rem;
+        min-width: 0;
+        padding: 1.4rem;
+        border: 1px solid var(--border-normal);
+        border-radius: 0.8rem;
+        background: var(--general-main-1);
+    }
+
+    label {
+        display: grid;
+        gap: 0.4rem;
+    }
+
+    input:not([type='checkbox']),
+    select,
+    textarea,
+    button {
+        padding: 0.7rem;
+        border: 1px solid var(--border-normal);
+        border-radius: 0.4rem;
+        background: var(--general-main-1);
+        color: inherit;
+        font: inherit;
+    }
+
+    button:disabled {
+        opacity: 0.55;
+    }
+
+    label.premium-posts__checkbox,
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.8rem;
+    }
+
+    &__content {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+}
+
+nav.premium-posts__actions {
+    display: flex;
+    align-items: center;
+}
