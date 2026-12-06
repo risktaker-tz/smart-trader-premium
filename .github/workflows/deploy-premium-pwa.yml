@@ -34,10 +34,10 @@ jobs:
       - run: git merge-base --is-ancestor "$LIVE_BASELINE" HEAD
       - run: npm ci
       - run: npx --no-install tsc --noEmit
+      - run: node --test scripts/test-premium-pwa.cjs
       - name: Verify release regressions
         run: >-
           npx --no-install jest --runInBand --ci --coverage=false
-          api/__tests__/premium-pwa.test.js
           src/pages/marketing/__tests__/premium-install-action.spec.tsx
           api/__tests__/premium-rise-fall-access.test.js
           api/__tests__/premium-rise-fall-worker.test.js
