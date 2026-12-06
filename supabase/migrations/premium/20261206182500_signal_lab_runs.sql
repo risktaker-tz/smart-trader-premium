@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS public.premium_signal_lab_layers (
     signal_revision INTEGER NOT NULL CHECK (signal_revision > 0),
     enrollment JSONB NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT statement_timestamp(),
+    armed_at TIMESTAMPTZ,
     UNIQUE (user_id, request_id)
 );
 CREATE INDEX IF NOT EXISTS ix_signal_lab_layers_group ON public.premium_signal_lab_layers(group_id);
@@ -29,6 +30,7 @@ ALTER TABLE public.premium_signal_lab_layers ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.premium_signal_lab_groups, public.premium_signal_lab_layers FROM PUBLIC, anon, authenticated;
 GRANT SELECT, INSERT, UPDATE ON public.premium_signal_lab_groups TO service_role;
 GRANT SELECT, INSERT ON public.premium_signal_lab_layers TO service_role;
+GRANT UPDATE (armed_at) ON public.premium_signal_lab_layers TO service_role;
 
 CREATE OR REPLACE FUNCTION public.fn_enroll_premium_signal_lab(
     p_user_id UUID, p_signal_id UUID, p_signal_revision INTEGER, p_request_id UUID, p_connection_id UUID,

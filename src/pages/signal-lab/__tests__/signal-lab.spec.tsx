@@ -42,3 +42,26 @@ test('never starts a trade while opening a card; lets user flip the direction an
     expect(writes[0][1].body).toMatchObject({ direction: 'PUT', mode: 'synchronized', add_layer: false });
     expect(writes[1][1].body).toEqual(writes[0][1].body);
 });
+
+test('offers recovery from Live Trades after reloading an expired signal without a stored Start', async () => {
+    let armed = false;
+    request.mockImplementation(async (path, options) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (options?.method === 'POST') { armed = true; return { ok: true, data: { id: 'saved-layer' } }; }
+        return { ok: true, data: { groups: [], has_more: false, layers: [{
+            session_id: 'saved-layer', group_id: 'group', arm_confirmed: armed,
+            session: { symbol: 'R_50', contract_type: 'CALL', status: 'ready', is_virtual: true, trade_count: 0,
+                scheduled_entry: '2099-01-01T02:00:00Z' }, open_contract: null,
+        }] } };
+    });
+    render(<SignalLab />);
+    await screen.findByText('No active signals right now');
+    expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry saved entry' }));
+    await screen.findByText('Confirmed the saved layer. Its original entry rules still apply.');
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Retry saved entry' })).toBeNull());
+    expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
+        { action: 'arm_saved', id: 'saved-layer' },
+    ]);
+});

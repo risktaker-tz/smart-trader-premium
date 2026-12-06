@@ -1,6 +1,8 @@
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
+const { TextDecoder, TextEncoder } = require('node:util');
+const { URL } = require('node:url');
 const ts = require('typescript');
 const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS };
 const compile = path => ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: options }).outputText;
@@ -27,7 +29,7 @@ function Model() {
         let change, isInsert = false, range = null, list = false;
         const query = {
             select: () => query,
-            eq: (key, value) => { filters.push(row => row[key] === value); return query; },
+            eq: (key, value) => { filters.push(row => key.split('.').reduce((item, column) => item?.[column], row) === value); return query; },
             is: (key, value) => query.eq(key, value),
             in: (key, values) => { filters.push(row => values.includes(row[key])); return query; },
             upsert: record => { isInsert = true; change = record; return query; },
@@ -512,4 +514,63 @@ test('Signal Lab cancels an unsubmitted claim if another layer reaches the share
     expect(env.buys).toHaveLength(0);
     expect(env.db.tables.trade_intents[0].status).toBe('cancelled');
     expect(layer.state.stop_reason).toBe('take_profit');
+});
+
+test('an authorized member can recover exactly the saved layer after closing without another enrollment', async () => {
+    const env = setup();
+    const id = '00000000-0000-4000-8000-000000000001';
+    const id2 = '00000000-0000-4000-8000-000000000002';
+    const due = now + 300_000, closes = now + 60_000;
+    const layer = env.session(id, true, due);
+    const saved = env.db.tables.premium_signal_lab_layers[0];
+    Object.assign(saved, { bot_sessions: layer.state, user_id: 'tester', armed_at: null });
+    const rpc = env.db.rpc.bind(env.db);
+    let enrollments = 0, armCalls = 0, member = 'tester';
+    env.db.rpc = (name, args) => {
+        if (name !== 'fn_enroll_premium_signal_lab') return rpc(name, args);
+        enrollments++;
+        return now >= closes ? { error: { code: '55000' } } : { data: { id } };
+    };
+    const api = {
+        exports: {}, TextDecoder, URL, Date: TestDate,
+        Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400 }) },
+        require: path => path.endsWith('_prem.js') ? {
+            consumeRateLimit: () => ({ allowed: true }), getUserFromRequest: async () => ({ id: member }), serviceClient: () => env.db,
+        } : { normalizeSignalLabSettings: () => ({}) },
+    };
+    vm.runInNewContext(compile('worker/src/signal-lab-runs-api.ts'), api);
+    const namespace = { idFromName: value => value, get: key => ({ fetch: async () => {
+        expect(key).toBe(id);
+        if (++armCalls === 1) throw new Error('unavailable before persisting alarm');
+        return layer.command('arm');
+    } }) };
+    const post = body => api.exports.handleSignalLabRuns({
+        url: 'https://test.invalid/premium/api/premium/signal-lab-runs', method: 'POST', headers: { get: () => null },
+        body: { getReader: () => {
+            let sent = false;
+            return { read: async () => {
+                if (sent) return { done: true };
+                sent = true;
+                return { value: new TextEncoder().encode(JSON.stringify(body)), done: false };
+            }, releaseLock() {} };
+        } },
+    }, namespace);
+    expect((await post({ action: 'start', signal_id: id2, connection_id: id2, request_id: id2,
+        revision: 1, direction: 'CALL', mode: 'synchronized', add_layer: false })).status).toBe(503);
+    expect(layer.alarm).toBeNull();
+    expect(saved.armed_at).toBeNull();
+    now = closes + 1;
+    layer.restart();
+    member = 'another-member';
+    expect((await post({ action: 'arm_saved', id })).status).toBe(404);
+    member = 'tester';
+    expect((await post({ action: 'arm_saved', id })).status).toBe(202);
+    expect((await post({ action: 'arm_saved', id })).status).toBe(200);
+    expect([enrollments, armCalls, layer.alarm]).toEqual([1, 2, due]);
+    expect(saved.armed_at).toBeTruthy();
+    expect(env.buys).toHaveLength(0);
+    now = due;
+    await layer.tick();
+    await layer.tick();
+    expect(env.buys).toHaveLength(1);
 });

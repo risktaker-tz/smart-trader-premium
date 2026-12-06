@@ -18,6 +18,7 @@ type Group = {
 };
 type Layer = {
     session_id: string; group_id: string;
+    request_id: string; arm_confirmed: boolean;
     session: { loginid: string; is_virtual: boolean; symbol: string; contract_type: string; status: string;
         scheduled_entry: string | null; trade_count: number; cumulative_pl: number; currency: string; stop_reason: string | null; last_error: string | null; };
     open_contract: { expiry_time: string | null; stake: number } | null;
@@ -61,6 +62,7 @@ const layerState = (layer: Layer) => {
     if (layer.open_contract) return layer.open_contract.expiry_time && Date.parse(layer.open_contract.expiry_time) <= Date.now()
         ? 'Awaiting settlement' : 'Open';
     if (isTerminal(layer.session.status)) return layer.session.status === 'error' ? 'Failed' : layer.session.trade_count ? 'Settled' : 'Stopped';
+    if (layer.arm_confirmed === false) return 'Entry not confirmed';
     if (layer.session.status === 'waiting_contract') return 'Waiting for Deriv';
     return 'Waiting for entry';
 };
@@ -224,11 +226,40 @@ export default function SignalLab() {
             if (!result.ok) {
                 if ([400, 401, 403, 409].includes(result.status)) clearPending();
                 message('action', result.error ?? 'Start was not confirmed. Retry the same Start.');
+                if (result.status === 503) await loadRuns(0, selected.id);
                 return;
             }
             clearPending();
             setNotice(group ? 'Layer started. It will wait for its eligible entry.' : 'Run started. It will wait for its eligible entry.');
             await loadRuns(0, selected.id);
+        } finally { sending.current = false; setBusy(false); }
+    };
+
+    const retrySaved = async (layer: Layer) => {
+        if (sending.current) return;
+        sending.current = true;
+        setBusy(true);
+        message('action', '');
+        setNotice('');
+        try {
+            const result = await premiumRequest('/signal-lab-runs', {
+                method: 'POST', body: { action: 'arm_saved', id: layer.session_id },
+            });
+            if (!result.ok) {
+                message('action', result.error ?? 'The saved entry was not confirmed.');
+                if (result.status === 409) await loadRuns(runsPage, selected?.id);
+                return;
+            }
+            const signalId = runs.groups.find(item => item.id === layer.group_id)?.signal_id;
+            const key = 'premium-signal-lab-start:' + signalId;
+            const stored = requestIds.current[key] ?? readPending(key);
+            if (signalId && stored?.id === layer.request_id) {
+                delete requestIds.current[key];
+                setPendingId(current => current === signalId ? undefined : current);
+                try { sessionStorage.removeItem(key); } catch { /* None stored. */ }
+            }
+            setNotice('Confirmed the saved layer. Its original entry rules still apply.');
+            await loadRuns(runsPage, selected?.id);
         } finally { sending.current = false; setBusy(false); }
     };
 
@@ -372,6 +403,9 @@ export default function SignalLab() {
                             {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
                             {layer.session.last_error && messageByReason[layer.session.last_error] && <p>{messageByReason[layer.session.last_error]}</p>}
                         </div>
+                        {!isTerminal(layer.session.status) && !layer.open_contract && layer.arm_confirmed === false &&
+                            <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                                onClick={() => void retrySaved(layer)}>Retry saved entry</button>}
                         {!isTerminal(layer.session.status) && <button type='button' className='premium-btn premium-btn--ghost'
                             disabled={busy} onClick={() => void stop(layer.session_id)}>Stop layer</button>}
                     </div>

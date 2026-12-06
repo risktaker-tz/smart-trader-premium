@@ -7,6 +7,20 @@ const ok = (body: unknown, status = 200) => Response.json(body, {
 });
 const fail = (error: string, status: number) => ok({ error }, status);
 const STRATEGY = 'signal_lab_rise_fall';
+const ACTIVE_LAYER = ['ready', 'running', 'waiting_contract'];
+
+async function confirmArm(namespace: DurableObjectNamespace, id: string, userId: string) {
+    try {
+        const stub = namespace.get(namespace.idFromName(id));
+        const armed = await stub.fetch('https://signal-lab.internal/command', {
+            method: 'POST', body: JSON.stringify({ id, action: 'arm' }),
+        });
+        if (!armed.ok) return false;
+        const marker = await serviceClient().from('premium_signal_lab_layers')
+            .update({ armed_at: new Date().toISOString() }).eq('session_id', id).eq('user_id', userId).is('armed_at', null);
+        return !marker.error;
+    } catch { return false; }
+}
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
     const stream = request.body?.getReader();
@@ -60,7 +74,7 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         if (!groups.length) return ok({ groups: [], layers: [], has_more: false });
         const groupIds = groups.slice(0, 20).map(row => row.id);
         const layersResult = await client.from('premium_signal_lab_layers')
-            .select('session_id,group_id,signal_revision,bot_sessions!inner(id,loginid,is_virtual,symbol,contract_type,status,scheduled_entry,trade_count,cumulative_pl,stop_reason,last_error,currency)')
+            .select('session_id,group_id,signal_revision,request_id,armed_at,bot_sessions!inner(id,loginid,is_virtual,symbol,contract_type,status,scheduled_entry,trade_count,cumulative_pl,stop_reason,last_error,currency)')
             .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY)
             .in('group_id', groupIds).order('created_at', { ascending: false }).limit(500);
         if (layersResult.error) return fail('Could not load your Signal Lab layers.', 503);
@@ -73,6 +87,7 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         const positions = new Map((result.data ?? []).map(row => [row.session_id, row]));
         return ok({ groups: groups.slice(0, 20), layers: layers.map(row => ({
             session_id: row.session_id, group_id: row.group_id, signal_revision: row.signal_revision,
+            request_id: row.request_id, arm_confirmed: Boolean(row.armed_at),
             session: row.bot_sessions, open_contract: positions.get(row.session_id) ?? null,
         })), has_more: groups.length > 20 });
     }
@@ -89,6 +104,20 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
             p_session_id: layer.session_id, p_actor: 'signal_lab', p_reason: 'manual_stop', p_fencing_user: user.id,
         });
         return !result.error && result.data?.success ? ok({ stopped: true }) : fail('Could not confirm Stop.', 503);
+    }
+    if (input.action === 'arm_saved') {
+        if (!uuid('id')) return fail('Invalid layer.', 400);
+        if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return fail('Active Premium membership required.', 403);
+        const { data: layer, error } = await client.from('premium_signal_lab_layers')
+            .select('session_id,armed_at,bot_sessions!inner(status)').eq('session_id', input.id)
+            .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).maybeSingle();
+        if (error) return fail('Could not verify the layer.', 503);
+        if (!layer) return fail('Layer not found.', 404);
+        const session = layer.bot_sessions as unknown as { status: string };
+        if (!ACTIVE_LAYER.includes(session.status)) return fail('This layer is no longer active.', 409);
+        if (layer.armed_at) return ok({ id: layer.session_id, armed: true });
+        return await confirmArm(namespace, layer.session_id, user.id)
+            ? ok({ id: layer.session_id, armed: true }, 202) : fail('The saved layer was not confirmed. You can retry this layer.', 503);
     }
     if (input.action !== 'start' || !['signal_id', 'connection_id', 'request_id'].every(uuid) ||
         typeof input.revision !== 'number' || !Number.isSafeInteger(input.revision) || input.revision < 1 ||
@@ -111,14 +140,6 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
     if (error?.code === '55000') return fail('This enrollment or layer is no longer available. Refresh the signal and check your shared limits.', 409);
     if (error?.code === '22023') return fail('Check your linked account and Start settings.', 400);
     if (error || !data?.id) return fail('Could not confirm Start. Retry the same request.', 503);
-    try {
-        const stub = namespace.get(namespace.idFromName(data.id));
-        const armed = await stub.fetch('https://signal-lab.internal/command', {
-            method: 'POST', body: JSON.stringify({ id: data.id, action: 'arm' }),
-        });
-        if (!armed.ok) return fail('Layer saved but not confirmed armed. Retry the same request.', 503);
-    } catch {
-        return fail('Layer saved but not confirmed armed. Retry the same request.', 503);
-    }
+    if (!await confirmArm(namespace, data.id, user.id)) return fail('Layer saved but not confirmed armed. Retry the same request.', 503);
     return ok({ id: data.id, group_id: data.group_id, armed: true }, 202);
 }
