@@ -24,10 +24,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          export ANDROID_HOME="$RUNNER_TEMP/premium-android-sdk"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          mkdir -p "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$RUNNER_TEMP/premium-sdk-unpack"
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/platform-35.zip" https://dl.google.com/android/repository/platform-35_r02.zip
+          curl --fail --silent --show-error --location --retry 3 -o "$RUNNER_TEMP/build-tools-35.zip" https://dl.google.com/android/repository/build-tools_r35_linux.zip
+          printf '%s  %s\n' '0bb560a90a7a2cbd0dd8348224d518b638fe7949' "$RUNNER_TEMP/platform-35.zip" '2cfaa0bbb2336e9ec18ed3ecea84fa2e2af607bc' "$RUNNER_TEMP/build-tools-35.zip" | sha1sum -c -
+          unzip -q "$RUNNER_TEMP/platform-35.zip" -d "$RUNNER_TEMP/premium-sdk-unpack"
+          unzip -q "$RUNNER_TEMP/build-tools-35.zip" -d "$RUNNER_TEMP/premium-sdk-unpack"
+          mv "$RUNNER_TEMP/premium-sdk-unpack/android-35" "$ANDROID_HOME/platforms/android-35"
+          mv "$RUNNER_TEMP/premium-sdk-unpack/android-15" "$ANDROID_HOME/build-tools/35.0.0"
           target=android/premium/app/src/main/res/drawable-nodpi
           mkdir -p "$target"
-          install -m 644 public/custom-logos/champagne-rim-512.png "$target/premium_icon.png"
+          install -m 644 public/custom-logos/gilded-porcelain-512.png "$target/premium_icon.png"
           gradle -p android/premium --no-daemon assembleRelease
           apk=android/premium/app/build/outputs/apk/release/app-release-unsigned.apk
           tools="$ANDROID_HOME/build-tools/35.0.0"
