@@ -164,7 +164,7 @@ it('keeps the full Members mark, distinctive badges and four concise icon-led be
     const card = screen.getByRole('article', { name: 'Smart Traders Premium membership benefits' });
     expect(card.querySelector('img.mkt-cinema__logo')).toHaveAttribute(
         'src',
-        '/premium/custom-logos/gilded-porcelain-gold-rim.png'
+        '/premium/custom-logos/gilded-porcelain-full-transparent.png'
     );
     expect(within(card).getByText('Members')).toHaveClass('mkt-cinema__seal');
     const benefits = within(card).getAllByRole('listitem');

@@ -3,7 +3,7 @@ import { BadgeCheck, ChartNoAxesCombined, CloudLightning, ShieldCheck, UserRound
 import './premium-cinema.scss';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
-const TRANSPARENT_MARK = `${BASE}/custom-logos/gilded-porcelain-gold-rim.png`;
+const TRANSPARENT_MARK = `${BASE}/custom-logos/gilded-porcelain-full-transparent.png`;
 
 const BENEFITS = [
     { label: 'Approved strategy tools', Icon: ChartNoAxesCombined },

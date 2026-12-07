@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
 import CtaSection from './components/cta-section';
@@ -10,6 +10,10 @@ import StatsSection from './components/stats-section';
 import WhyChooseSection from './components/why-choose-section';
 import WithdrawalBubbles from './components/withdrawal-bubbles';
 import './landing-page.scss';
+import './landing-premium-finish.scss';
+
+const LANDING_CARDS =
+    '.features-section__card, .stats-section__card, .why-choose-section__card, .cta-section__band, .risk-disclaimer-section__panel';
 
 /**
  * Second-layer sign-in page (approved Premium member without a Deriv
@@ -20,6 +24,7 @@ import './landing-page.scss';
  * bubbles overlay is retained from the premium page.
  */
 const LandingPage = () => {
+    const landingRef = useRef<HTMLDivElement>(null);
     const store = useStore();
     const { isAuthorized } = useApiBase();
 
@@ -34,13 +39,61 @@ const LandingPage = () => {
         };
     }, []);
 
+    // Start the visual cycle only while its surface is visible.
+    useEffect(() => {
+        const page = landingRef.current;
+        if (isLoggedIn || !page) return;
+        const surfaces = Array.from(page.querySelectorAll<HTMLElement>('[data-landing-cinema]'));
+        const cards = Array.from(page.querySelectorAll<HTMLElement>(LANDING_CARDS));
+        const visible = new Set<HTMLElement>();
+        const update = () => {
+            for (const surface of surfaces) {
+                const inView = visible.has(surface);
+                if (inView) surface.dataset.cinemaStarted = 'true';
+                surface.dataset.cinemaPlaying = inView && document.visibilityState !== 'hidden' ? 'true' : 'false';
+            }
+        };
+        const observer =
+            'IntersectionObserver' in window
+                ? new IntersectionObserver(
+                      (entries, observer) => {
+                          for (const { target, isIntersecting } of entries) {
+                              const surface = target as HTMLElement;
+                              if (!surface.hasAttribute('data-landing-cinema')) {
+                                  if (isIntersecting) {
+                                      surface.dataset.goldRevealed = 'true';
+                                      observer.unobserve(surface);
+                                  }
+                                  continue;
+                              }
+                              if (isIntersecting) visible.add(surface);
+                              else visible.delete(surface);
+                          }
+                          update();
+                      },
+                      { threshold: 0.15 }
+                  )
+                : null;
+        for (const surface of surfaces) {
+            if (observer) observer.observe(surface);
+            else visible.add(surface);
+        }
+        for (const card of cards) observer?.observe(card);
+        document.addEventListener('visibilitychange', update);
+        update();
+        return () => {
+            observer?.disconnect();
+            document.removeEventListener('visibilitychange', update);
+        };
+    }, [isLoggedIn]);
+
     // If user is logged in, don't show landing page
     if (isLoggedIn) {
         return null;
     }
 
     return (
-        <div className="landing-page">
+        <div className="landing-page" ref={landingRef}>
             <WithdrawalBubbles />
             <LandingHeader />
             <main className="landing-page__main">
