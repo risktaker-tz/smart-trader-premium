@@ -212,13 +212,30 @@ module.exports = async (req, res) => {
                     return data;
                 })());
 
-            case 'approve_user':
-                return sendJson(res, 200, await callRpc('fn_approve_user', {
-                    p_user_id: args.user_id, p_actor: 'admin',
+            case 'approve_user': {
+                const userId = args.user_id;
+                if (typeof userId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(userId)) {
+                    return sendJson(res, 400, { error: 'Invalid client ID' });
+                }
+                const profile = await supabase.from('profiles').select('status').eq('id', userId).maybeSingle();
+                if (profile.error) throw profile.error;
+                if (!profile.data || profile.data.status === 'removed') {
+                    return sendJson(res, 404, { error: 'Client not found; a removed member must reapply.' });
+                }
+                if (profile.data.status === 'banned') {
+                    return sendJson(res, 403, { error: 'This member is permanently banned.' });
+                }
+                if (profile.data.status === 'approved') {
+                    return sendJson(res, 409, { error: 'Already approved. For an expired term, use a verified paid renewal.' });
+                }
+                const result = await callRpc('fn_approve_user', {
+                    p_user_id: userId, p_actor: 'admin',
                     p_plan_id: args.plan_id || null,
                     p_start_mode: args.start_mode === 'scheduled' ? 'scheduled' : 'now',
                     p_start_at: args.start_at || null,
-                }));
+                });
+                return sendJson(res, result.success ? 200 : 409, result);
+            }
 
             case 'set_status':
                 return sendJson(res, 200, await callRpc('fn_set_profile_status', {

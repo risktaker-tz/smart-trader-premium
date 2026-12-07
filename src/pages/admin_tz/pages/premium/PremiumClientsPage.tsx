@@ -504,7 +504,7 @@ const PremiumClientsPage = () => {
                                                     () => premiumAdminAction('review_claim', { claim_id: claim.id, outcome: 'verified' }),
                                                     'Payment marked verified. Choose the paid term to renew an expired membership.'
                                                 );
-                                            }
+                                            }}
                                         >
                                             {localize('Verify')}
                                         </button>

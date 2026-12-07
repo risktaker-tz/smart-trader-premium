@@ -67,6 +67,19 @@ test('renewal and expired legacy extension soft failures become rejected request
     assert.equal((await handler.invoke('extend_subscription', { subscription_id: userId })).status, 409);
 });
 
+test('initial applicant approval cannot be used to bypass renewal for an approved or removed profile', async () => {
+    for (const [status, expected] of [['approved', 409], ['removed', 404], ['banned', 403], ['pending_approval', 200]]) {
+        const profile = { select: () => profile, eq: () => profile, maybeSingle: async () => ({ data: { status } }) };
+        let rpcCalls = 0;
+        const handler = loadHandler({
+            from: table => { assert.equal(table, 'profiles'); return profile; },
+            rpc: async name => { rpcCalls += 1; assert.equal(name, 'fn_approve_user'); return { data: { success: true } }; },
+        });
+        assert.equal((await handler.invoke('approve_user', { user_id: userId })).status, expected);
+        assert.equal(rpcCalls, expected === 200 ? 1 : 0);
+    }
+});
+
 test('client list always hides removed rows and has stable order for selected sorting', async () => {
     const calls = [];
     const box = { then: resolve => Promise.resolve({ data: [], count: 0 }).then(resolve) };
