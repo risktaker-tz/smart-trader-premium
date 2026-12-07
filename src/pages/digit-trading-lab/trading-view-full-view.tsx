@@ -27,6 +27,8 @@ import {
     subscribeTradingViewFullViewOpen,
 } from '@/components/trading-view-chart/full-view-bus';
 import TradingViewComponent from '@/components/trading-view-chart/trading-view';
+import TradingViewEscapeRoute from '@/components/layout/header/trading-view-escape-route';
+import './trading-view-full-view.scss';
 
 const TV_VIEW_OPEN_CLASS = 'dtl-tv-view-open';
 
@@ -53,14 +55,17 @@ const TradingViewFullView = () => {
     useEffect(() => {
         if (!isOpen) return undefined;
         document.body.classList.add(TV_VIEW_OPEN_CLASS);
+        const header = document.querySelector('.app-header, .deriv-header');
         const positionBelowHeader = () => {
-            const header = document.querySelector('.app-header, .deriv-header');
             const top = header ? header.getBoundingClientRect().bottom : 78;
             layerRef.current?.style.setProperty('--dtl-tv-top', `${Math.max(0, top)}px`);
         };
         positionBelowHeader();
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(positionBelowHeader) : null;
+        if (header) observer?.observe(header);
         window.addEventListener('resize', positionBelowHeader);
         return () => {
+            observer?.disconnect();
             document.body.classList.remove(TV_VIEW_OPEN_CLASS);
             window.removeEventListener('resize', positionBelowHeader);
         };
@@ -71,9 +76,14 @@ const TradingViewFullView = () => {
     // Body-level portal: immune to any stacking context inside the lab page,
     // positioned relative to the viewport.
     return createPortal(
-        <div ref={layerRef} className='dtl__tv-view' role='dialog' aria-modal='true' aria-label='Trading View'>
-            <TradingViewComponent />
-        </div>,
+        <section ref={layerRef} className='dtl__tv-view' aria-label='Trading View'>
+            <div className='dtl__tv-toolbar'>
+                <TradingViewEscapeRoute />
+            </div>
+            <div className='dtl__tv-frame'>
+                <TradingViewComponent />
+            </div>
+        </section>,
         document.body
     );
 };

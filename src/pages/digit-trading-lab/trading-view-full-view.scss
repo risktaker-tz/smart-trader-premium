@@ -1,0 +1,39 @@
+.dtl__tv-view {
+    display: flex;
+    flex-direction: column;
+}
+
+.dtl__tv-toolbar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    min-block-size: 3.6rem;
+    padding: .3rem 1rem;
+    border-block-end: 1px solid var(--border-normal, #666);
+
+    .trading-view-escape-route {
+        margin-inline-start: 0;
+        min-block-size: 2.8rem;
+        max-inline-size: 100%;
+        white-space: normal;
+    }
+}
+
+.dtl__tv-frame {
+    flex: 1 1 0;
+    min-block-size: 0;
+    overflow: hidden;
+}
+
+// The full-chart header is positioned above the chart. Keep its drawer
+// anchored to the viewport rather than confined to the short header box.
+body.dtl-tv-view-open .app-header .mobile-menu {
+    .deriv-drawer__container,
+    .deriv-drawer__overlay {
+        position: fixed;
+    }
+
+    .deriv-drawer__container {
+        max-inline-size: 100vw;
+    }
+}

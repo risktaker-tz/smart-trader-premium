@@ -17,7 +17,6 @@ import AccountsInfoLoader from './account-info-loader';
 import MenuItems from './menu-items';
 import MobileMenu from './mobile-menu';
 import PriceDisplay from './price-display';
-import TradingViewEscapeRoute from './trading-view-escape-route';
 import './header.scss';
 
 // Default fallback affiliate link
@@ -325,7 +324,6 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
                     <AppLogo />
                     {isDesktop && <MenuItems />}
                     <PriceDisplay />
-                    <TradingViewEscapeRoute />
                 </Wrapper>
                 <Wrapper variant='right'>{renderAccountSection()}</Wrapper>
             </Header>
