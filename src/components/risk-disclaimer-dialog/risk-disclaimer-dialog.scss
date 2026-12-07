@@ -88,3 +88,95 @@
     }
   }
 }
+// Decorative Cinema Rows accents. The legal copy and acknowledgement never move.
+.risk-disclaimer-dialog {
+  .dc-dialog__dialog {
+    background:
+      radial-gradient(ellipse at 97% 0%, #a06c3233, transparent 49%),
+      radial-gradient(ellipse at 0% 0%, #302333, #181922 66%);
+    box-shadow:
+      inset 0 0 0 1px #ddb87b45,
+      inset 0 0 0 5px #1b152398,
+      inset 0 0 0 6px #ddb87b25,
+      0 2rem 5rem #0806069e;
+  }
+
+  .dc-dialog__content__header {
+    position: relative;
+    border-color: #ddb87b3d;
+
+    &::after {
+      content: "";
+      position: absolute;
+      inset: auto 0 -1px;
+      height: 1px;
+      background: linear-gradient(90deg, #efc681, #ffe6b9 41%, #ddb87b00);
+      pointer-events: none;
+      transform-origin: left;
+    }
+  }
+
+  &__crest {
+    box-shadow:
+      inset 0 0 0 1px #ffdc9244,
+      0 0 0.9rem #edb55d20;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .risk-disclaimer-dialog {
+    .dc-dialog__dialog {
+      animation: premium-risk-gold-frame 3.8s ease-in-out both;
+    }
+
+    .dc-dialog__content__header::after {
+      animation: premium-risk-gold-sweep 1.2s cubic-bezier(0.26, 0.76, 0.3, 1)
+        both;
+    }
+
+    &__crest {
+      animation: premium-risk-crest-depth 1.3s cubic-bezier(0.35, 0.69, 0.26, 1)
+        1.04s both;
+    }
+  }
+}
+
+@keyframes premium-risk-gold-sweep {
+  from {
+    opacity: 0.35;
+    transform: scaleX(0.24);
+  }
+  64% {
+    opacity: 1;
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes premium-risk-crest-depth {
+  0%,
+  100% {
+    transform: none;
+    filter: none;
+  }
+  32% {
+    transform: perspective(140px) translateY(-1px) rotateY(-10deg);
+    filter: brightness(1.28);
+  }
+  66% {
+    transform: perspective(140px) rotateY(6deg);
+  }
+}
+
+@keyframes premium-risk-gold-frame {
+  0%,
+  57%,
+  100% {
+    border-color: #ddb87b;
+  }
+  76% {
+    border-color: #fff0c9;
+  }
+}
