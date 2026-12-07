@@ -239,6 +239,9 @@ test('Stop targets only the chosen live layer and does not stop its neighbour', 
     });
     render(<SignalLab />);
     const stop = await screen.findAllByRole('button', { name: 'Stop layer' });
+    const liveTrades = screen.getByRole('region', { name: 'Live Trades' });
+    expect(liveTrades.textContent).toContain('0 settled');
+    expect(liveTrades.textContent).not.toMatch(/\b(?:Demo|Real)\b/);
     fireEvent.click(stop[1]);
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Stop layer' })).toHaveLength(1));
     expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
@@ -308,7 +311,8 @@ test('uses only the exact header account and sends a valid, edited full purchase
     expect(start.disabled).toBe(true);
     await act(async () => { view.rerender(<SignalLab headerAccountLoginId={real.loginid} />); });
     expect(start.disabled).toBe(false);
-    expect(screen.getByText('Real · CR909')).toBeTruthy();
+    expect(screen.queryByText(/Header account:/)).toBeNull();
+    expect(screen.queryByText(/Real · CR909/)).toBeNull();
     fireEvent.change(duration, { target: { value: '4' } });
     expect(start.disabled).toBe(true);
     expect(screen.getByText('Purchase duration must be at least 5 minutes.')).toBeTruthy();

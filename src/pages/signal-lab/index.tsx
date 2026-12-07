@@ -606,7 +606,6 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         </fieldset>
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__start' disabled={busy || closed}>
                             <legend>Start / Stop</legend>
-                            {connection && <p>Header account: <strong>{connection.is_virtual ? 'Demo' : 'Real'} · {connection.loginid}</strong></p>}
                             {accountProblem && <p className='signal-lab__constraint' role='status'>{accountProblem}</p>}
                             {group?.stop_reason && <p>{messageByReason[group.stop_reason] ?? 'Shared limits reached.'}</p>}
                             <button type='button' className='premium-btn premium-btn--primary signal-lab__start-action' onClick={() => void start()}
@@ -628,7 +627,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 {runs.layers.map(layer => (
                     <div key={layer.session_id} className='signal-lab__layer'>
                         <div><strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
-                            <p>{layerState(layer)} · {layer.session.is_virtual ? 'Demo' : 'Real'} · {layer.session.trade_count} settled</p>
+                            <p>{layerState(layer)} · {layer.session.trade_count} settled</p>
                             {layer.open_contract?.expiry_time && <p>Contract expiry: {time(layer.open_contract.expiry_time)}</p>}
                             {!layer.open_contract && !isTerminal(layer.session.status) && layer.session.scheduled_entry && <p>Entry: {time(layer.session.scheduled_entry)}</p>}
                             {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
