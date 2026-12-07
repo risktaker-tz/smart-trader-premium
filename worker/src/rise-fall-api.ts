@@ -1,5 +1,6 @@
-import { getUserFromRequest, serviceClient, consumeRateLimit } from '../../api/_premium_handlers/_prem.js';
+import { getUserFromRequest, serviceClient, consumeRateLimit, getAppSettings } from '../../api/_premium_handlers/_prem.js';
 import { readRiseFallPurchaseControl } from '../../api/_premium_handlers/_rise_fall_control.js';
+import { GOLD_MIN_SETTING, GOLD_MIN_SECONDS, GOLD_SYMBOL, goldMinimum } from '../../src/lib/range-trader/gold-rise-fall.js';
 import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/trading-lab-money-management';
 
 
@@ -68,7 +69,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             active.push(...(extra.data ?? []));
         }
         const withPosition = ({ strategy_config, ...row }: (typeof active)[number]) => ({
-            ...row, force_sync: strategy_config?.forceSync === true, open_contract: positions.get(row.id) ?? null, unresolved: purchaseStates.has(row.id),
+            ...row, gold_rise_fall: strategy_config?.goldRiseFall === true, force_sync: strategy_config?.forceSync === true, open_contract: positions.get(row.id) ?? null, unresolved: purchaseStates.has(row.id),
             purchase_state: purchaseStates.get(row.id) ?? null,
         });
         let receipt = receiptId ? active.find(row => row.id === receiptId) : undefined;
@@ -108,6 +109,12 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         if (tradingError) return response({ error: 'Trading permission could not be verified.' }, 503);
         if (tradingAllowed !== true) return response({ error: 'Active Premium trading permission is required.' }, 403);
         const config = validStart(input);
+        if (config?.goldRiseFall) {
+            const minimum = goldMinimum((await getAppSettings(supabase))[GOLD_MIN_SETTING]);
+            if (config.duration * UNITS[config.unit] < minimum) {
+                return response({ error: `Gold autonomous trades require at least ${minimum} seconds.` }, 400);
+            }
+        }
         if (!config) return response({ error: 'Invalid Rise/Fall settings.' }, 400);
         const { data: connection, error: connectionError } = await supabase.from('deriv_connections').select('id')
             .eq('user_id', user.id).eq('loginid', input.loginid).eq('is_virtual', input.is_virtual)
@@ -122,6 +129,9 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             p_max_trades: config.tradeLimit, p_session_end: null,
         });
         if (error?.code === '42501') return response({ error: 'Active Premium membership is required.' }, 403);
+        if (config.goldRiseFall && error?.code === '22023') {
+            return response({ error: 'The Gold duration or Start settings are no longer eligible. Refresh and try again.' }, 400);
+        }
         if (error?.code === '55000') return response({ error: 'Server-side Rise/Fall purchases are paused.' }, 409);
         if (error || !session?.id) return response({ error: 'Could not confirm the Rise/Fall session. Retry the same Start.' }, 503);
         const armed = await worker(session.id, 'arm');
@@ -148,15 +158,17 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
 }
 
 function validStart(input: Record<string, any>): (TradingLabStakeConfig & {
-    duration: number; unit: keyof typeof UNITS; forceSync: boolean;
+    duration: number; unit: keyof typeof UNITS; forceSync: boolean; goldRiseFall?: boolean;
 }) | null {
     const c = input.settings;
+    const gold = input.gold_rise_fall === true;
     const unit = input.unit as keyof typeof UNITS;
     if (!UUID.test(input.request_id ?? '') || typeof input.is_virtual !== 'boolean' ||
         !/^[a-z0-9]{6,20}$/i.test(input.loginid ?? '') || !/^[a-z0-9_]{1,40}$/i.test(input.symbol ?? '') ||
         !['CALL', 'PUT'].includes(input.contract_type) || !Object.prototype.hasOwnProperty.call(UNITS, unit) ||
         !Number.isSafeInteger(input.duration) || input.duration <= 0 ||
-        input.duration * UNITS[unit] < 1800 || input.duration * UNITS[unit] > 31_536_000 || !c) return null;
+        (gold && input.symbol !== GOLD_SYMBOL) ||
+        input.duration * UNITS[unit] < (gold ? GOLD_MIN_SECONDS : 1800) || input.duration * UNITS[unit] > 31_536_000 || !c) return null;
     const numeric = (value: unknown, min = 0, max = 1e10) =>
         typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
     if (!numeric(c.baseStake, 0.01) || !numeric(c.percentageStake, 0.01, 100) ||
@@ -177,6 +189,6 @@ function validStart(input: Record<string, any>): (TradingLabStakeConfig & {
     return { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType, mmParam, stakeList,
         cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount, resetStakeEnabled,
         resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold,
-        duration: input.duration, unit, forceSync: input.force_sync === true };
+        duration: input.duration, unit, forceSync: input.force_sync === true, ...(gold ? { goldRiseFall: true } : {}) };
 }
 

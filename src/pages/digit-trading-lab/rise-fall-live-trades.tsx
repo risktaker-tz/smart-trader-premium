@@ -15,6 +15,7 @@ export type RiseFallStart = {
     duration: number;
     unit: string;
     force_sync: boolean;
+    gold_rise_fall?: boolean;
     settings: TradingLabStakeConfig;
 };
 
@@ -22,13 +23,13 @@ type Position = { id: string; broker_contract_id: string; stake: number; expiry_
 type Session = {
     id: string; loginid: string; symbol: string; contract_type: string; currency: string;
     status: string; trade_count: number; open_contract: Position | null; unresolved: boolean;
-    duration_seconds?: number; force_sync?: boolean; last_error?: string | null; stop_reason?: string | null;
+    duration_seconds?: number; force_sync?: boolean; gold_rise_fall?: boolean; last_error?: string | null; stop_reason?: string | null;
     last_settlement?: { broker_contract_id: string; profit: number; settled_at: string } | null;
     cumulative_pl?: number;
     purchase_state?: 'in_flight' | 'unknown' | null;
 };
 type Quote = { sell_price: number | null };
-type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type'> & {
+type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type' | 'gold_rise_fall'> & {
     status: 'sending' | 'unconfirmed' | 'rejected' | 'accepted';
     id?: string;
     error?: string;
@@ -60,6 +61,8 @@ const awaitingSettlement = (position?: Session['open_contract'], now = Date.now(
     Boolean(position?.expiry_time && Date.parse(position.expiry_time) <= now);
 
 const entryMessages: Record<string, string> = {
+    gold_market_closed: 'Deriv Gold market closed or suspended · no order sent',
+    gold_duration_not_eligible: 'Gold duration no longer eligible · no order sent',
     rise_fall_link: 'Checking the linked Deriv account',
     rise_fall_relink: 'Deriv authorization failed · reconnect this account',
     rise_fall_connection: 'Deriv connection unavailable · retrying before purchase',
@@ -118,7 +121,7 @@ export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
     const [pendingStarts, setPendingStarts] = useState(() => enabled ? readPendingStarts() : []);
     const [receipt, setReceipt] = useState<Receipt | null>(() => {
         const pending = pendingStarts[pendingStarts.length - 1];
-        return pending ? { loginid: pending.loginid, symbol: pending.symbol, contract_type: pending.contract_type,
+        return pending ? { loginid: pending.loginid, symbol: pending.symbol, contract_type: pending.contract_type, gold_rise_fall: pending.gold_rise_fall,
             status: 'unconfirmed' } : null;
     });
     const receiptId = useRef<string | undefined>(undefined);
@@ -154,7 +157,7 @@ export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
         const saved = readPendingStarts();
         const verifying = saved.some(start => start.request_id === requestId);
         latestStartId.current = requestId;
-        const layer = { loginid: input.loginid, symbol: input.symbol, contract_type: input.contract_type };
+        const layer = { loginid: input.loginid, symbol: input.symbol, contract_type: input.contract_type, gold_rise_fall: input.gold_rise_fall };
         receiptId.current = undefined;
         setReceipt({ ...layer, status: 'sending' });
         setPendingStarts(saved.filter(start => !submitting.current.has(start.request_id)));
@@ -286,10 +289,12 @@ export function RiseFallStartFeedback({ rows, receipt, receiptRow, loadError, on
     );
 }
 
-export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard }: LayerView & Pick<
+export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard,
+    persistenceKey = 'digit_trading_lab_rise_fall_live_trades' }: LayerView & Pick<
     ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit' | 'pendingStarts'
 > & {
     wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode;
+    persistenceKey?: string;
 }) {
     const [error, setError] = useState('');
     const [now, setNow] = useState(Date.now);
@@ -385,7 +390,7 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
     if (!ready && !receipt && !loadError) return null;
     const card = (
         <CollapsibleCard title='Live Trades' ariaLabel='Live Trades' subtitle='Manage active layers and Deriv resale offers'
-            persistenceKey='digit_trading_lab_rise_fall_live_trades'>
+            persistenceKey={persistenceKey}>
             <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); void refresh(true); }}>Refresh</button>
             {pendingStarts.map(start => (
                 <button key={start.request_id} type='button' className='dtl__start-btn' onClick={() => void submit(start)}>

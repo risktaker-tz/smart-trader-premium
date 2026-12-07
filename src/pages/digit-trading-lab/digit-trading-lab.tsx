@@ -78,6 +78,8 @@ import {
     RISE_FALL_BOOM_CRASH,
 } from './rise-fall-boom-crash-engine';
 import { BoomCrashDurationFields, BoomCrashMarketSelector, useBoomCrashDiscovery } from './rise-fall-boom-crash';
+import { GOLD_SYMBOL, RISE_FALL_GOLD, RISE_FALL_GOLD_LABEL, GoldMarketStatus, goldDurationRanges, goldTradeProblem,
+    useGoldDiscovery, type GoldDiscovery } from './rise-fall-gold';
 import {
     buildBubbleLabBoomCrashMarketOptions,
     buildBubbleLabContractOptions,
@@ -588,7 +590,9 @@ import './digit-trading-lab.scss';
 // by the sanitizer, so older saved orders migrate automatically.
 
 // --------------- Types ---------------
-const CONTRACT_TYPES: { value: DigitContractType; label: string }[] = [...TRADING_LAB_CONTRACT_TYPE_OPTIONS];
+const CONTRACT_TYPES: { value: DigitContractType; label: string }[] = TRADING_LAB_CONTRACT_TYPE_OPTIONS.flatMap<{ value: DigitContractType; label: string }>(option =>
+    option.value === 'rise_fall' ? [option, { value: RISE_FALL_GOLD, label: RISE_FALL_GOLD_LABEL }] : [option]
+);
 const MATCHES_MARKET_GROUP_OPTIONS = [
     ...APD_MARKET_GROUP_OPTIONS.filter(option => option.value === 'continuous_indices'),
     ...APD_MARKET_GROUP_OPTIONS.filter(option => option.value === 'include_1s_indices').map(option => ({
@@ -1106,15 +1110,18 @@ const DigitTradingLabInner = () => {
         card?.scrollIntoView?.({ block: 'nearest' });
         toggle?.focus({ preventScroll: true });
     }, []);
-    const riseFallReceipt = riseFallLive.receipt?.loginid === client.loginid ? riseFallLive.receipt : null;
-    const riseFallLayers = {
-        rows: riseFallLive.rows.filter(row => row.loginid === client.loginid),
-        receipt: riseFallReceipt,
-        receiptRow: riseFallReceipt ? riseFallLive.receiptRow : null,
-    };
     const riseFallServerEnabled = riseFallAvailability.enabled;
     const [riseFallForceSync, setRiseFallForceSync] = useState(false);
-    const riseFallArmRef = useRef<{ generation: number; loginid: string; isVirtual: boolean; forceSync: boolean } | null>(null);
+    const [goldForceSync, setGoldForceSync] = useState(false);
+    type RiseFallArm = { generation: number; loginid: string; isVirtual: boolean; forceSync: boolean };
+    const riseFallArmRef = useRef<RiseFallArm | null>(null);
+    const goldArmRef = useRef<RiseFallArm | null>(null);
+    const goldRunAccountRef = useRef('');
+    const activeAccountRef = useRef(client.loginid);
+    activeAccountRef.current = client.loginid;
+    const goldStreamSymbolRef = useRef(streamSymbol);
+    goldStreamSymbolRef.current = streamSymbol;
+    const riseFallArmRefFor = useCallback((ct: DigitContractType) => ct === RISE_FALL_GOLD ? goldArmRef : riseFallArmRef, []);
 
     const publishHedgeContract = useMemo(
         () =>
@@ -1154,6 +1161,7 @@ const DigitTradingLabInner = () => {
         digit_trading_automation_v2: { expiryEpoch: null, isTicks: true },
         signal_seeker: { expiryEpoch: null, isTicks: true },
         rise_fall: { expiryEpoch: null, isTicks: true },
+        rise_fall_gold: { expiryEpoch: null, isTicks: true },
         rise_fall_boom_crash: { expiryEpoch: null, isTicks: true },
         rise_fall_tool: { expiryEpoch: null, isTicks: true },
         only_ups_downs: { expiryEpoch: null, isTicks: true },
@@ -1179,11 +1187,21 @@ const DigitTradingLabInner = () => {
             const stored = s ? JSON.parse(s).contractType : undefined;
             // Guard: a stored view that no longer exists (e.g. a removed
             // tool) falls back to Over/Under instead of rendering nothing.
-            return TRADING_LAB_CONTRACT_TYPE_OPTIONS.some(option => option.value === stored) ? stored : 'over_under';
+            return CONTRACT_TYPES.some(option => option.value === stored && (premiumRiseFall || stored !== RISE_FALL_GOLD))
+                ? stored : 'over_under';
         } catch {
             return 'over_under';
         }
     });
+    const goldSelected = contractType === RISE_FALL_GOLD;
+    const latestRiseFallReceipt = riseFallLive.receipt;
+    const riseFallReceipt = latestRiseFallReceipt && latestRiseFallReceipt.loginid === client.loginid &&
+        (latestRiseFallReceipt.gold_rise_fall === true) === goldSelected ? latestRiseFallReceipt : null;
+    const riseFallLayers = {
+        rows: riseFallLive.rows.filter(row => row.loginid === client.loginid && (row.gold_rise_fall === true) === goldSelected),
+        receipt: riseFallReceipt,
+        receiptRow: riseFallReceipt ? riseFallLive.receiptRow : null,
+    };
     const [tickCount, setTickCount] = useState<number>(() => {
         try {
             const s = localStorage.getItem(ANALYSIS_STORAGE_KEY);
@@ -1271,6 +1289,7 @@ const DigitTradingLabInner = () => {
         differs_tool: { ...DEFAULT_SESSION },
         signal_seeker: { ...DEFAULT_SESSION },
         rise_fall: { ...DEFAULT_SESSION },
+        rise_fall_gold: { ...DEFAULT_SESSION },
         rise_fall_boom_crash: { ...DEFAULT_SESSION },
         rise_fall_tool: { ...DEFAULT_SESSION },
         only_ups_downs: { ...DEFAULT_SESSION },
@@ -1380,6 +1399,7 @@ const DigitTradingLabInner = () => {
         differs_tool: -1,
         signal_seeker: -1,
         rise_fall: -1,
+        rise_fall_gold: -1,
         rise_fall_boom_crash: -1,
         rise_fall_tool: -1,
         only_ups_downs: -1,
@@ -1408,6 +1428,7 @@ const DigitTradingLabInner = () => {
         differs_tool: 0,
         signal_seeker: 0,
         rise_fall: 0,
+        rise_fall_gold: 0,
         rise_fall_boom_crash: 0,
         rise_fall_tool: 0,
         only_ups_downs: 0,
@@ -1469,6 +1490,7 @@ const DigitTradingLabInner = () => {
         differs_tool: false,
         signal_seeker: false,
         rise_fall: false,
+        rise_fall_gold: false,
         rise_fall_boom_crash: false,
         rise_fall_tool: false,
         only_ups_downs: false,
@@ -1497,6 +1519,7 @@ const DigitTradingLabInner = () => {
         differs_tool: false,
         signal_seeker: false,
         rise_fall: false,
+        rise_fall_gold: false,
         rise_fall_boom_crash: false,
         rise_fall_tool: false,
         only_ups_downs: false,
@@ -1525,6 +1548,7 @@ const DigitTradingLabInner = () => {
         differs_tool: -1,
         signal_seeker: -1,
         rise_fall: -1,
+        rise_fall_gold: -1,
         rise_fall_boom_crash: -1,
         rise_fall_tool: -1,
         only_ups_downs: -1,
@@ -1567,6 +1591,7 @@ const DigitTradingLabInner = () => {
         differs_tool: 0,
         signal_seeker: 0,
         rise_fall: 0,
+        rise_fall_gold: 0,
         rise_fall_boom_crash: 0,
         rise_fall_tool: 0,
         only_ups_downs: 0,
@@ -1601,9 +1626,11 @@ const DigitTradingLabInner = () => {
     // Rise/Fall Boom and Crash Indices keeps its own per-leg hedge state, so a
     // hedge cycle on one interface can never touch the other's legs.
     const boomCrashHedgeLegSessionsRef = useRef<RiseFallHedgeLegSessions | null>(null);
+    const goldHedgeLegSessionsRef = useRef<RiseFallHedgeLegSessions | null>(null);
     const riseFallLegSessionsRefFor = useCallback(
         (ct: DigitContractType) =>
-            ct === RISE_FALL_BOOM_CRASH ? boomCrashHedgeLegSessionsRef : riseFallHedgeLegSessionsRef,
+            ct === RISE_FALL_GOLD ? goldHedgeLegSessionsRef
+                : ct === RISE_FALL_BOOM_CRASH ? boomCrashHedgeLegSessionsRef : riseFallHedgeLegSessionsRef,
         []
     );
     // Over + Under Hedging — per-leg money-management state for the
@@ -1744,6 +1771,7 @@ const DigitTradingLabInner = () => {
         differs_tool: null,
         signal_seeker: null,
         rise_fall: null,
+        rise_fall_gold: null,
         rise_fall_boom_crash: null,
         rise_fall_tool: null,
         only_ups_downs: null,
@@ -1774,6 +1802,7 @@ const DigitTradingLabInner = () => {
         differs_tool: false,
         signal_seeker: false,
         rise_fall: false,
+        rise_fall_gold: false,
         rise_fall_boom_crash: false,
         rise_fall_tool: false,
         only_ups_downs: false,
@@ -1803,6 +1832,7 @@ const DigitTradingLabInner = () => {
         differs_tool: 0,
         signal_seeker: 0,
         rise_fall: 0,
+        rise_fall_gold: 0,
         rise_fall_boom_crash: 0,
         rise_fall_tool: 0,
         only_ups_downs: 0,
@@ -1832,6 +1862,7 @@ const DigitTradingLabInner = () => {
         differs_tool: null,
         signal_seeker: null,
         rise_fall: null,
+        rise_fall_gold: null,
         rise_fall_boom_crash: null,
         rise_fall_tool: null,
         only_ups_downs: null,
@@ -1864,6 +1895,7 @@ const DigitTradingLabInner = () => {
         differs_tool: false,
         signal_seeker: false,
         rise_fall: false,
+        rise_fall_gold: false,
         rise_fall_boom_crash: false,
         rise_fall_tool: false,
         only_ups_downs: false,
@@ -1918,6 +1950,7 @@ const DigitTradingLabInner = () => {
         differs_tool: null,
         signal_seeker: null,
         rise_fall: null,
+        rise_fall_gold: null,
         rise_fall_boom_crash: null,
         rise_fall_tool: null,
         only_ups_downs: null,
@@ -1946,6 +1979,7 @@ const DigitTradingLabInner = () => {
         differs_tool: null,
         signal_seeker: null,
         rise_fall: null,
+        rise_fall_gold: null,
         rise_fall_boom_crash: null,
         rise_fall_tool: null,
         only_ups_downs: null,
@@ -1974,6 +2008,7 @@ const DigitTradingLabInner = () => {
         differs_tool: new Set(),
         signal_seeker: new Set(),
         rise_fall: new Set(),
+        rise_fall_gold: new Set(),
         rise_fall_boom_crash: new Set(),
         rise_fall_tool: new Set(),
         only_ups_downs: new Set(),
@@ -2054,6 +2089,7 @@ const DigitTradingLabInner = () => {
         differs_tool: false,
         signal_seeker: false,
         rise_fall: false,
+        rise_fall_gold: false,
         rise_fall_boom_crash: false,
         rise_fall_tool: false,
         only_ups_downs: false,
@@ -2082,6 +2118,7 @@ const DigitTradingLabInner = () => {
         differs_tool: null,
         signal_seeker: null,
         rise_fall: null,
+        rise_fall_gold: null,
         rise_fall_boom_crash: null,
         rise_fall_tool: null,
         only_ups_downs: null,
@@ -2244,6 +2281,7 @@ const DigitTradingLabInner = () => {
         differs_tool: null,
         signal_seeker: null,
         rise_fall: null,
+        rise_fall_gold: null,
         rise_fall_boom_crash: null,
         rise_fall_tool: null,
         only_ups_downs: null,
@@ -6424,6 +6462,35 @@ const DigitTradingLabInner = () => {
         [switchMarketProgrammatically]
     );
 
+    const goldDiscovery = useGoldDiscovery(premiumRiseFall && (goldSelected || sessions.rise_fall_gold.isRunning), client.loginid);
+    const goldDiscoveryRef = useRef(goldDiscovery);
+    goldDiscoveryRef.current = goldDiscovery;
+    const goldRestoreMarketRef = useRef<string | null>(null);
+    const canRunGoldServer = useCallback((config: ContractTypeConfig) => premiumRiseFall && riseFallServerEnabled &&
+        config.executionMode === 'continuous' && !config.riseFallHedging && config.tickSpeed !== 'fast' &&
+        (config.prediction === 'rise' || config.prediction === 'fall') && Boolean(client.loginid),
+    [client.loginid, premiumRiseFall, riseFallServerEnabled]);
+    const goldGate = goldSelected
+        ? goldTradeProblem(goldDiscovery, configs.rise_fall_gold, canRunGoldServer(configs.rise_fall_gold) ? goldDiscovery.min : undefined)
+        : '';
+    const goldRanges = goldSelected ? goldDurationRanges(goldDiscovery, configs.rise_fall_gold) : null;
+    // Never change the market used by another active Trading Lab run.
+    useEffect(() => {
+        if (!goldSelected || boomCrashSwitchLocked) return;
+        const previous = selectedMarketSymbolRef.current || chart_store?.symbol || '';
+        if (previous === GOLD_SYMBOL) return;
+        goldRestoreMarketRef.current ??= previous || null;
+        applyBoomCrashMarket(GOLD_SYMBOL);
+    }, [applyBoomCrashMarket, boomCrashSwitchLocked, chart_store, goldSelected, selectedMarketSymbol]);
+    useEffect(() => {
+        if (goldSelected || boomCrashSwitchLocked) return;
+        const restore = goldRestoreMarketRef.current;
+        goldRestoreMarketRef.current = null;
+        if (contractType !== RISE_FALL_BOOM_CRASH && restore && selectedMarketSymbolRef.current === GOLD_SYMBOL) {
+            applyBoomCrashMarket(restore);
+        }
+    }, [applyBoomCrashMarket, boomCrashSwitchLocked, contractType, goldSelected]);
+
     // The user's choice: remembered for this interface, then applied.
     const selectBoomCrashMarket = useCallback(
         (symbol: string) => {
@@ -6463,7 +6530,7 @@ const DigitTradingLabInner = () => {
         boomCrashRestoreMarketRef.current = null;
         if (!restore || boomCrashSwitchLocked) return;
         const central = selectedMarketSymbolRef.current || chart_store?.symbol || '';
-        if (central !== configsRef.current[RISE_FALL_BOOM_CRASH].boomCrashMarketSymbol) return;
+        if (contractType === RISE_FALL_GOLD || central !== configsRef.current[RISE_FALL_BOOM_CRASH].boomCrashMarketSymbol) return;
         applyBoomCrashMarket(restore);
     }, [contractType, boomCrashSwitchLocked, applyBoomCrashMarket]);
 
@@ -8042,7 +8109,7 @@ const DigitTradingLabInner = () => {
             // Prefer manualSymbolRef (immune to updateSymbol() clobber) then
             // selectedMarketSymbolRef, then live store value. Auto-market modes
             // override tradeSymbol later via resolved.symbol.
-            let tradeSymbol =
+            let tradeSymbol = ct === RISE_FALL_GOLD ? GOLD_SYMBOL :
                 runConfig?.symbol ??
                 (manualSymbolRef.current || selectedMarketSymbolRef.current || chart_store?.symbol || 'R_100');
             let prediction = config.prediction;
@@ -8107,6 +8174,21 @@ const DigitTradingLabInner = () => {
             // Guard: check runningLoopRef (immediate) — the authoritative stop signal
             if (!hasExecutionPrediction(ct, config) || !isRunActive(ct, generation, runId)) return;
 
+            if (ct === RISE_FALL_GOLD) {
+                const verified = goldDiscoveryRef.current;
+                if (goldRunAccountRef.current !== activeAccountRef.current) {
+                    stopTradingRef.current(ct);
+                    return;
+                }
+                const isServer = riseFallArmRefFor(ct).current?.generation === generation;
+                const blocked = verified.account !== activeAccountRef.current ||
+                    goldTradeProblem(verified, config, isServer ? verified.min : undefined) ||
+                    goldStreamSymbolRef.current !== GOLD_SYMBOL;
+                if (blocked) {
+                    scheduleTrade(ct, generation, 15_000);
+                    return;
+                }
+            }
             if (!tradeSymbol && !(ct === 'strategy_builder' && config.strategyAutoMarkets)) {
                 emitError('Trading Lab is waiting for a selected market. Choose a market and start again.');
                 if (!isFast) scheduleTrade(ct, generation, 250);
@@ -10020,7 +10102,8 @@ const DigitTradingLabInner = () => {
                         return;
                     }
                     rfHedgeResults = await purchaseDigitContractsBatch(rfHedgeParams, {
-                        shouldContinue: () => isRunActive(ct, generation, runId),
+                        shouldContinue: () => isRunActive(ct, generation, runId) && (ct !== RISE_FALL_GOLD ||
+                            (activeAccountRef.current === goldRunAccountRef.current && !goldTradeProblem(goldDiscoveryRef.current, config))),
                         signal: runContext.controller.signal,
                     });
                     if (!rfHedgeResults.every(rfResult => rfResult.error)) break;
@@ -11361,6 +11444,9 @@ const DigitTradingLabInner = () => {
             // The first buy needs its originating signal at dispatch. Once accepted,
             // Back-to-Back owns the cycle independently of histogram machine resets.
             const hasCurrentPurchaseAuthorization = (brokerAccepted = false) => {
+                if (!brokerAccepted && ct === RISE_FALL_GOLD &&
+                    (activeAccountRef.current !== goldRunAccountRef.current || tradeSymbol !== GOLD_SYMBOL ||
+                     goldTradeProblem(goldDiscoveryRef.current, config))) return false;
                 if (!isRunActive(ct, generation, runId)) return false;
                 if (!ouaExecutionLane) return true;
                 const { side, symbol } = ouaExecutionLane;
@@ -11425,7 +11511,7 @@ const DigitTradingLabInner = () => {
                     meetsOuaPredictionMinimum(side, currentBarrier, data.digits, latest.ouAutomationPredictionMinimum)
                 );
             };
-            const serverRiseFall = ct === 'rise_fall' ? riseFallArmRef.current : null;
+            const serverRiseFall = (ct === 'rise_fall' || ct === RISE_FALL_GOLD) ? riseFallArmRefFor(ct).current : null;
             if (serverRiseFall?.generation === generation) {
                 if (!canDispatchPurchase()) {
                     releasePurchaseOwnership();
@@ -11443,6 +11529,7 @@ const DigitTradingLabInner = () => {
                         action: 'start', request_id: crypto.randomUUID(), loginid: serverRiseFall.loginid,
                         is_virtual: serverRiseFall.isVirtual, symbol: tradeSymbol, contract_type: derivType,
                         duration: tradeDuration, unit: tradeDurationUnit, force_sync: serverRiseFall.forceSync,
+                        ...(ct === RISE_FALL_GOLD ? { gold_rise_fall: true } : {}),
                         settings: { baseStake, stakeMode, percentageStake, takeProfit, stopLoss, tradeLimit, mmType,
                             mmParam, stakeList, cwrRecoveryMode, cwrRecoveryMultiplier, activationTrigger, activationCount,
                             resetStakeEnabled, resetStakeTrigger, resetStakeCount, resetStakeProfitMode, resetStakeProfitThreshold },
@@ -11517,7 +11604,7 @@ const DigitTradingLabInner = () => {
                         // This is the same mechanism Fast Tick has always used; the
                         // speed-mode CADENCE (1 s / 0.25 s / per-tick) between
                         // executions is unchanged and still owns the pacing.
-                        useHotProposal: true,
+                        useHotProposal: ct !== RISE_FALL_GOLD,
                     }
                 );
                 if (traceOuaTiming) {
@@ -13132,6 +13219,7 @@ const DigitTradingLabInner = () => {
             scheduleFastTrade,
             scheduleTrade,
             submitRiseFallStart,
+            riseFallArmRefFor,
             tickCount,
             updateSession,
         ]
@@ -13170,6 +13258,20 @@ const DigitTradingLabInner = () => {
             const runConfig = options?.runConfig;
             const config = runConfig?.config ?? configsRef.current[ct];
             if (!hasExecutionPrediction(ct, config) || runningLoopRef.current[ct]) return;
+            if (ct === RISE_FALL_GOLD) {
+                if (!premiumRiseFall || options?.origin || !client.loginid) return;
+                if (goldForceSync && !canRunGoldServer(config)) {
+                    emitError('Gold Force Sync requires eligible server-based single-direction trading. Turn it off for browser runs.');
+                    return;
+                }
+                const status = goldDiscoveryRef.current;
+                const reason = goldTradeProblem(status, config, canRunGoldServer(config) ? status.min : undefined);
+                if (reason || status.account !== client.loginid || goldStreamSymbolRef.current !== GOLD_SYMBOL) {
+                    emitError(reason || 'Wait for the Gold/USD market feed before starting.');
+                    return;
+                }
+                goldRunAccountRef.current = client.loginid;
+            }
             if (ct === RISE_FALL_BOOM_CRASH) {
                 const verdict = evaluateBoomCrashTradeGate(
                     boomCrashDiscoveryRef.current,
@@ -13216,10 +13318,15 @@ const DigitTradingLabInner = () => {
             const generation = runGenerationRef.current[ct] + 1;
             runContextRef.current[ct]?.controller.abort();
             runGenerationRef.current[ct] = generation;
+            if (ct === RISE_FALL_GOLD) {
+                riseFallArmRefFor(ct).current = canRunGoldServer(config)
+                    ? { generation, loginid: client.loginid, isVirtual: Boolean(client.is_virtual), forceSync: goldForceSync }
+                    : null;
+            }
             if (ct === 'rise_fall') {
                 const secondsPerUnit = { t: 0, s: 1, m: 60, h: 3600, d: 86400 };
                 const duration = config.purchaseDuration * secondsPerUnit[config.durationUnit];
-                riseFallArmRef.current = premiumRiseFall && riseFallServerEnabled && !options?.origin &&
+                riseFallArmRefFor(ct).current = premiumRiseFall && riseFallServerEnabled && !options?.origin &&
                     config.executionMode === 'continuous' && !config.riseFallHedging && !config.stepIndexHedging.enabled &&
                     !config.autoMarketMonitorEnabled && config.tickSpeed !== 'fast' && duration >= 1800 &&
                     (config.prediction === 'rise' || config.prediction === 'fall') && client.loginid
@@ -13425,7 +13532,7 @@ const DigitTradingLabInner = () => {
                 /* non-critical */
             }
 
-            if (ct !== 'rise_fall' || riseFallArmRef.current?.generation !== generation) {
+            if ((ct !== 'rise_fall' && ct !== RISE_FALL_GOLD) || riseFallArmRefFor(ct).current?.generation !== generation) {
                 // ── Integrate with drawer: set running state, open drawer ──
                 try {
                     run_panel?.setIsRunning(true);
@@ -13498,8 +13605,8 @@ const DigitTradingLabInner = () => {
             }
             scheduleFastTrade(ct, generation);
         },
-        [client.balance, client.loginid, client.is_virtual, premiumRiseFall, riseFallServerEnabled,
-            riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
+        [canRunGoldServer, client.balance, client.loginid, client.is_virtual, goldForceSync, premiumRiseFall, riseFallArmRefFor,
+            riseFallServerEnabled, riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
     );
 
     startTradingRef.current = startTrading;
@@ -13507,8 +13614,8 @@ const DigitTradingLabInner = () => {
     // Stop trading
     const stopTrading = useCallback(
         (ct: DigitContractType, fromDrawer = false) => {
-            const serverDraft = ct === 'rise_fall' &&
-                riseFallArmRef.current?.generation === runGenerationRef.current[ct];
+            const serverDraft = (ct === 'rise_fall' || ct === RISE_FALL_GOLD) &&
+                riseFallArmRefFor(ct).current?.generation === runGenerationRef.current[ct];
             const stoppedRunId = runContextRef.current[ct]?.id || null;
             runContextRef.current[ct]?.controller.abort();
             runContextRef.current[ct] = null;
@@ -13701,6 +13808,10 @@ const DigitTradingLabInner = () => {
                 stepIndexHedgingArmedRef.current = null;
                 stepIndexExecutionSymbolRef.current = null;
             }
+            if (ct === RISE_FALL_GOLD) {
+                goldHedgeLegSessionsRef.current = null;
+                goldRunAccountRef.current = '';
+            }
             if (ct === RISE_FALL_BOOM_CRASH) {
                 // Its own hedge-leg state only — the Step Index cleanup above
                 // belongs to the original Rise/Fall interface.
@@ -13755,7 +13866,7 @@ const DigitTradingLabInner = () => {
             updateSession(ct, { isRunning: false, isWaitingForSettlement: false });
 
             if (serverDraft) {
-                riseFallArmRef.current = null;
+                riseFallArmRefFor(ct).current = null;
                 if (!Object.values(runningLoopRef.current).some(Boolean)) {
                     try {
                         chart_store?.setIgnoreBlocklySymbol(false);
@@ -16218,6 +16329,8 @@ const DigitTradingLabInner = () => {
                                 contractType={contractType}
                                 setContractType={setContractType}
                                 boomCrashDiscovery={boomCrashDiscoveryState}
+                                goldDiscovery={goldDiscovery}
+                                includeGold={premiumRiseFall}
                                 boomCrashSwitchLocked={boomCrashSwitchLocked}
                                 selectedMarketSymbol={selectedMarketSymbol}
                                 selectBoomCrashMarket={selectBoomCrashMarket}
@@ -16237,32 +16350,36 @@ const DigitTradingLabInner = () => {
                             />
                         </SortableCard>
 
-                        {premiumRiseFall && contractType === 'rise_fall' && (
+                        {premiumRiseFall && (contractType === 'rise_fall' || goldSelected) && (
                             <RiseFallLiveTrades
                                 {...riseFallLive}
                                 {...riseFallLayers}
-                                pendingStarts={riseFallLive.pendingStarts.filter(start => start.loginid === client.loginid)}
+                                persistenceKey={goldSelected ? 'digit_trading_lab_gold_live_trades' : undefined}
+                                pendingStarts={riseFallLive.pendingStarts.filter(start => start.loginid === client.loginid &&
+                                    (start.gold_rise_fall === true) === goldSelected)}
                                 wrapCard={(node, slot) => toolCardWrapper(
                                     <div ref={riseFallLiveTradesCard}>{node}</div>, slot
                                 )}
                             />
                         )}
-                        {premiumRiseFall && contractType === 'rise_fall' && (
+                        {premiumRiseFall && (contractType === 'rise_fall' || goldSelected) && (
                             <SortableCard id='premium_force_sync' title='Force Sync'>
                                 <CollapsibleCard title='Force Sync' subtitle='Server-side Rise/Fall'
-                                    persistenceKey='digit_trading_lab_rise_fall_force_sync'>
+                                    persistenceKey={goldSelected ? 'digit_trading_lab_gold_force_sync' : 'digit_trading_lab_rise_fall_force_sync'}>
                                     <div className='dtl__config-field'>
                                         <Text size='xs' color='less-prominent'>
-                                            {riseFallServerEnabled
-                                                ? 'Align entries to the next boundary while your trade settings allow'
-                                                : 'Unavailable for the current selection'}
+                                            {goldSelected && goldForceSync
+                                                ? 'If the next boundary is too close for Gold’s minimum, the server uses one full-duration quote instead.'
+                                                : riseFallServerEnabled
+                                                  ? 'Align entries to the next boundary while your trade settings allow'
+                                                  : 'Unavailable for the current selection'}
                                         </Text>
                                         <ToggleSwitch
                                             id='dtl-premium-rise-fall-force-sync'
                                             name='Force Sync'
-                                            is_enabled={riseFallServerEnabled && riseFallForceSync}
+                                            is_enabled={riseFallServerEnabled && (goldSelected ? goldForceSync : riseFallForceSync)}
                                             disabled={!riseFallServerEnabled}
-                                            handleToggle={() => setRiseFallForceSync(enabled => !enabled)}
+                                            handleToggle={() => (goldSelected ? setGoldForceSync : setRiseFallForceSync)(enabled => !enabled)}
                                         />
                                     </div>
                                 </CollapsibleCard>
@@ -18023,7 +18140,7 @@ const DigitTradingLabInner = () => {
                                 </SortableCard>
                             </>
                         )}
-                        {contractType === RISE_FALL_BOOM_CRASH && (
+                        {(contractType === RISE_FALL_BOOM_CRASH || contractType === RISE_FALL_GOLD) && (
                             <>
                                 {/* Rise/Fall Boom and Crash Indices — the sibling of the Rise/Fall block
                                 above: same cards, labels and order. The Step Index Hedging Automation
@@ -18033,9 +18150,9 @@ const DigitTradingLabInner = () => {
                                 <SortableCard id='trading' title='Rise/Fall Trading'>
                                     <TradingPanel
                                         floatingToggle={floatingToggle}
-                                        contractType={RISE_FALL_BOOM_CRASH}
-                                        config={configs.rise_fall_boom_crash}
-                                        session={sessions.rise_fall_boom_crash}
+                                        contractType={contractType}
+                                        config={configs[contractType]}
+                                        session={sessions[contractType]}
                                         updateConfig={updateConfig}
                                         startTrading={startTrading}
                                         stopTrading={stopTrading}
@@ -18044,36 +18161,38 @@ const DigitTradingLabInner = () => {
                                             { value: 'rise' as PredictionSide, label: 'Rise' },
                                             { value: 'fall' as PredictionSide, label: 'Fall' },
                                         ]}
-                                        panelLabel='Rise/Fall Boom and Crash'
+                                        panelLabel={goldSelected ? RISE_FALL_GOLD_LABEL : 'Rise/Fall Boom and Crash'}
                                         panelColor='#3b82f6'
-                                        contractInfo={activeContractRef.current.rise_fall_boom_crash}
+                                        contractInfo={activeContractRef.current[contractType]}
                                         serverTimeEpoch={serverTimeEpoch}
                                         canStart={
-                                            (configs.rise_fall_boom_crash.riseFallHedging ||
-                                                Boolean(configs.rise_fall_boom_crash.prediction)) &&
-                                            boomCrashGate?.ok === true
+                                            (configs[contractType].riseFallHedging ||
+                                                Boolean(configs[contractType].prediction)) &&
+                                            (goldSelected ? !goldGate && streamSymbol === GOLD_SYMBOL : boomCrashGate?.ok === true)
                                         }
                                         startHint={
-                                            boomCrashGate && !boomCrashGate.ok
+                                            goldSelected && (goldGate || streamSymbol !== GOLD_SYMBOL)
+                                                ? goldGate || 'Waiting for the Gold/USD market feed.'
+                                                : boomCrashGate && !boomCrashGate.ok
                                                 ? `Rise/Fall Boom and Crash Indices: ${boomCrashGate.reason}`
-                                                : configs.rise_fall_boom_crash.riseFallHedging
+                                                : configs[contractType].riseFallHedging
                                                   ? 'Rise + Fall Hedging buys both sides together — no prediction needed'
                                                   : 'Choose Rise or Fall first'
                                         }
-                                        boomCrashDurationRanges={boomCrashDurationRanges}
+                                        boomCrashDurationRanges={goldSelected ? goldRanges : boomCrashDurationRanges}
                                         renderSection='trading-card'
                                     />
                                 </SortableCard>
                                 <SortableCard id='analysis' title='Rise/Fall Analysis'>
-                                    <RiseFallPanel quotes={quotes} tickCount={tickCount} />
+                                    <RiseFallPanel quotes={goldSelected && streamSymbol !== GOLD_SYMBOL ? [] : quotes} tickCount={tickCount} />
                                 </SortableCard>
                                 <SortableCard id='chart' title='Rise/Fall Chart'>
                                     <NewContractLiveChartCard
                                         family='rise_fall'
-                                        contractLabel='Rise/Fall'
+                                        contractLabel={goldSelected ? RISE_FALL_GOLD_LABEL : 'Rise/Fall'}
                                         showDevBadge={false}
-                                        symbol={selectedMarketSymbol}
-                                        symbolDisplayName={
+                                        symbol={goldSelected ? GOLD_SYMBOL : selectedMarketSymbol}
+                                        symbolDisplayName={goldSelected ? 'Gold/USD' :
                                             (api_base?.active_symbols as any[])?.find(
                                                 (market: any) => market.symbol === selectedMarketSymbol
                                             )?.display_name || selectedMarketSymbol
@@ -18082,23 +18201,23 @@ const DigitTradingLabInner = () => {
                                 </SortableCard>
                                 <SortableCard id='trend_identifier' title='Trend Identifier'>
                                     <RiseFallTrendIdentifier
-                                        config={configs.rise_fall_boom_crash}
-                                        onConfigChange={patch => updateConfig('rise_fall_boom_crash', patch)}
-                                        selectedMarketSymbol={selectedMarketSymbol}
+                                        config={configs[contractType]}
+                                        onConfigChange={patch => updateConfig(contractType, patch)}
+                                        selectedMarketSymbol={goldSelected ? GOLD_SYMBOL : selectedMarketSymbol}
                                     />
                                 </SortableCard>
                                 <SortableCard id='histogram' title='Rise/Fall Histogram'>
                                     <RiseFallHistogramCard
-                                        quotes={quotes}
+                                        quotes={goldSelected && streamSymbol !== GOLD_SYMBOL ? [] : quotes}
                                         tickCount={tickCount}
-                                        persistenceKey='digit_trading_lab_histogram_open.rise_fall_boom_crash'
+                                        persistenceKey={`digit_trading_lab_histogram_open.${contractType}`}
                                     />
                                 </SortableCard>
                                 <TradingPanel
                                     floatingToggle={floatingToggle}
-                                    contractType={RISE_FALL_BOOM_CRASH}
-                                    config={configs.rise_fall_boom_crash}
-                                    session={sessions.rise_fall_boom_crash}
+                                    contractType={contractType}
+                                    config={configs[contractType]}
+                                    session={sessions[contractType]}
                                     updateConfig={updateConfig}
                                     startTrading={startTrading}
                                     stopTrading={stopTrading}
@@ -18107,23 +18226,29 @@ const DigitTradingLabInner = () => {
                                         { value: 'rise' as PredictionSide, label: 'Rise' },
                                         { value: 'fall' as PredictionSide, label: 'Fall' },
                                     ]}
-                                    panelLabel='Rise/Fall Boom and Crash'
+                                    panelLabel={goldSelected ? RISE_FALL_GOLD_LABEL : 'Rise/Fall Boom and Crash'}
                                     panelColor='#3b82f6'
-                                    contractInfo={activeContractRef.current.rise_fall_boom_crash}
+                                    contractInfo={activeContractRef.current[contractType]}
                                     serverTimeEpoch={serverTimeEpoch}
                                     canStart={
-                                        (configs.rise_fall_boom_crash.riseFallHedging ||
-                                            Boolean(configs.rise_fall_boom_crash.prediction)) &&
-                                        boomCrashGate?.ok === true
+                                        (configs[contractType].riseFallHedging ||
+                                            Boolean(configs[contractType].prediction)) &&
+                                        (goldSelected ? !goldGate && streamSymbol === GOLD_SYMBOL : boomCrashGate?.ok === true)
                                     }
                                     startHint={
-                                        boomCrashGate && !boomCrashGate.ok
+                                        goldSelected && (goldGate || streamSymbol !== GOLD_SYMBOL)
+                                                ? goldGate || 'Waiting for the Gold/USD market feed.'
+                                                : boomCrashGate && !boomCrashGate.ok
                                             ? `Rise/Fall Boom and Crash Indices: ${boomCrashGate.reason}`
-                                            : configs.rise_fall_boom_crash.riseFallHedging
+                                            : configs[contractType].riseFallHedging
                                               ? 'Rise + Fall Hedging buys both sides together — no prediction needed'
                                               : 'Choose Rise or Fall first'
                                     }
-                                    boomCrashDurationRanges={boomCrashDurationRanges}
+                                    boomCrashDurationRanges={goldSelected ? goldRanges : boomCrashDurationRanges}
+                                    startFeedback={goldSelected && (riseFallServerEnabled || riseFallReceipt || riseFallLayers.rows.length > 0) && (
+                                        <RiseFallStartFeedback {...riseFallLayers} loadError={riseFallLive.loadError}
+                                            onOpenWatch={openRiseFallLiveTrades} />
+                                    )}
                                     renderSection='start-control'
                                     wrapCard={tradingPanelCardWrapper}
                                 />
@@ -18737,6 +18862,8 @@ type ConfigProps = {
     foldLegacyKeys?: string[];
     foldDefaultOpen?: boolean;
     boomCrashDiscovery: BoomCrashDiscoverySnapshot;
+    goldDiscovery: GoldDiscovery;
+    includeGold: boolean;
     boomCrashSwitchLocked: boolean;
     selectedMarketSymbol: string;
     selectBoomCrashMarket: (symbol: string) => void;
@@ -18765,6 +18892,8 @@ const ConfigSection = ({
     foldLegacyKeys,
     foldDefaultOpen,
     boomCrashDiscovery,
+    goldDiscovery,
+    includeGold,
     boomCrashSwitchLocked,
     selectedMarketSymbol,
     selectBoomCrashMarket,
@@ -18804,7 +18933,9 @@ const ConfigSection = ({
                     <Text size='xs' color='less-prominent'>
                         Market
                     </Text>
-                    {contractType === RISE_FALL_BOOM_CRASH ? (
+                    {contractType === RISE_FALL_GOLD ? (
+                        <GoldMarketStatus snapshot={goldDiscovery} />
+                    ) : contractType === RISE_FALL_BOOM_CRASH ? (
                         <BoomCrashMarketSelector
                             snapshot={boomCrashDiscovery}
                             value={selectedMarketSymbol}
@@ -18843,7 +18974,7 @@ const ConfigSection = ({
                         </button>
                         {open && (
                             <div className='dtl__dropdown-menu'>
-                                {CONTRACT_TYPES.map(t => (
+                                {CONTRACT_TYPES.filter(t => includeGold || t.value !== RISE_FALL_GOLD).map(t => (
                                     <button
                                         key={t.value}
                                         className={classNames('dtl__dropdown-item', {
@@ -27697,6 +27828,7 @@ const TradingPanel: React.FC<TradingPanelProps> = ({
         contractType === 'over_under' ||
         contractType === 'even_odd' ||
         contractType === 'rise_fall' ||
+        contractType === RISE_FALL_GOLD ||
         contractType === RISE_FALL_BOOM_CRASH ||
         contractType === 'over_under_automation' ||
         contractType === 'signal_seeker' ||
@@ -28057,8 +28189,9 @@ const TradingPanel: React.FC<TradingPanelProps> = ({
                     min={0}
                     step={1}
                 />
-                {contractType === RISE_FALL_BOOM_CRASH ? (
+                {contractType === RISE_FALL_BOOM_CRASH || contractType === RISE_FALL_GOLD ? (
                     <BoomCrashDurationFields
+                        marketName={contractType === RISE_FALL_GOLD ? 'Gold/USD' : undefined}
                         ranges={boomCrashDurationRanges ?? null}
                         duration={config.purchaseDuration}
                         unit={config.durationUnit}

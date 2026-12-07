@@ -12,6 +12,7 @@ const PREMIUM_SETTING_LABELS: Record<string, string> = {
     premium_global_new_buys_enabled: 'Global new purchases enabled (release gate)',
     premium_max_recovery_rounds: 'Server ceiling: max recovery rounds',
     premium_max_trades_per_session: 'Server ceiling: max trades per session',
+    premium_gold_min_autonomous_seconds: 'Rise/Fall Gold minimum autonomous seconds (default: 300 seconds / 5 min)',
     premium_min_autonomous_seconds: 'Minimum autonomous contract seconds (default: 900 seconds / 15 min)',
 };
 
@@ -96,6 +97,10 @@ const PremiumSettingsPage = () => {
                             <>
                                 <input
                                     aria-label={localize(PREMIUM_SETTING_LABELS[setting.key] || setting.key)}
+                                    type={setting.key === 'premium_gold_min_autonomous_seconds' ? 'number' : undefined}
+                                    min={setting.key === 'premium_gold_min_autonomous_seconds' ? 300 : undefined}
+                                    max={setting.key === 'premium_gold_min_autonomous_seconds' ? 31536000 : undefined}
+                                    step={setting.key === 'premium_gold_min_autonomous_seconds' ? 1 : undefined}
                                     value={drafts[setting.key] ?? ''}
                                     onChange={event => setDrafts(current => ({ ...current, [setting.key]: event.target.value }))}
                                 />

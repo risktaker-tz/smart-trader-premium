@@ -1,5 +1,8 @@
 import { DurableObject } from 'cloudflare:workers';
 import * as deriv from '../../api/_premium_handlers/_deriv.js';
+import { GOLD_MIN_SETTING, GOLD_SYMBOL, goldCatalog, goldDurationSupported, goldMarketIsOpen, goldMinimum,
+    goldTradingHours, nextGoldRecheck } from '../../src/lib/range-trader/gold-rise-fall.js';
+import { getAppSettings } from '../../api/_premium_handlers/_prem.js';
 import { SIGNAL_LAB_MIN_SECONDS } from '../../api/_premium_handlers/_signal_lab_schedule.js';
 import { decryptSecret, serviceClient } from '../../api/_premium_handlers/_prem.js';
 import {
@@ -47,6 +50,7 @@ type Acknowledgement = { intentId: string; purchase: BrokerPurchase; quotedExpir
 type Configuration = TradingLabStakeConfig & {
     duration: number;
     signal_duration_override?: boolean;
+    goldRiseFall?: boolean;
     unit: 's' | 'm' | 'h' | 'd';
     forceSync: boolean;
 };
@@ -81,6 +85,7 @@ type Position = {
 
 export class RiseFallSession extends DurableObject {
     protected get signalLab() { return false; }
+    private goldProviderCatalog?: { at: number; catalog: ReturnType<typeof goldCatalog> };
     private pending: Promise<unknown> = Promise.resolve();
     private resaleOffer?: { id: string; expires: number; quote: Awaited<ReturnType<typeof deriv.quoteEarlySale>> };
     private resaleRequest?: { id: string; work: Promise<Response> };
@@ -346,6 +351,10 @@ export class RiseFallSession extends DurableObject {
         }
         const started = Date.parse(session.created_at ?? '');
         if (!session.strategy_config.forceSync || session.trade_count !== 0 || !Number.isFinite(started)) return null;
+        // Gold may need a full-duration quote when the next boundary would
+        // violate the broker/admin floor. Keep the existing freshness budget
+        // for the original Start, but don't treat that short boundary as a deadline.
+        if (session.strategy_config.goldRiseFall === true) return started + INITIAL_SYNC_DEADLINE;
         const period = session.duration_seconds * 1000;
         return Math.min(started + INITIAL_SYNC_DEADLINE, (Math.floor(started / period) + 1) * period);
     }
@@ -416,6 +425,13 @@ export class RiseFallSession extends DurableObject {
             }
         }
         const config = session.strategy_config;
+        const gold = !this.signalLab && config.goldRiseFall === true;
+        const goldMin = gold ? goldMinimum((await getAppSettings(client))[GOLD_MIN_SETTING]) : null;
+        if (gold && (session.symbol !== GOLD_SYMBOL || !['CALL', 'PUT'].includes(session.contract_type) ||
+            goldMin === null || session.duration_seconds < goldMin)) {
+            await this.stop(session, 'gold_duration_not_eligible');
+            return;
+        }
         const syncDeadline = this.initialSyncDeadline(session);
         if (syncDeadline !== null && Date.now() >= syncDeadline) {
             await this.stop(session, 'rise_fall_start_expired');
@@ -424,6 +440,32 @@ export class RiseFallSession extends DurableObject {
         const creds = await this.credentials(session).catch(error => { throw entryFailure(error, 'rise_fall_link'); });
         const socket = deriv.connectAuthenticatedSocket({ ...creds, otpTimeoutMs: 8_000 });
         try {
+            if (gold) {
+                const broker = await socket.catch(error => { throw entryFailure(error, 'rise_fall_connection'); });
+                const active = await deriv.sendDeriv(broker, { active_symbols: 'brief' })
+                    .catch(error => { throw entryFailure(error, 'rise_fall_quote'); });
+                if (!goldMarketIsOpen(active)) {
+                    const hours = await deriv.sendDeriv(broker, { trading_times: 'today' }).then(goldTradingHours).catch(() => null);
+                    const retry = nextGoldRecheck(hours, Date.now());
+                    if (syncDeadline !== null) {
+                        await this.stop(session, 'gold_market_closed');
+                        return;
+                    }
+                    await client.from('bot_sessions').update({ last_error: 'gold_market_closed', next_check_at: iso(retry) })
+                        .eq('id', session.id).eq('generation', session.generation).in('status', RUNNING);
+                    await this.storage.setAlarm(retry);
+                    return;
+                }
+                if (!this.goldProviderCatalog || Date.now() - this.goldProviderCatalog.at >= 15 * 60_000) {
+                    const result = await deriv.sendDeriv(broker, { contracts_for: GOLD_SYMBOL })
+                        .catch(error => { throw entryFailure(error, 'rise_fall_quote'); });
+                    this.goldProviderCatalog = { at: Date.now(), catalog: goldCatalog(result) };
+                }
+                if (!goldDurationSupported(this.goldProviderCatalog.catalog, session.contract_type, config.duration, config.unit, goldMin!)) {
+                    await this.stop(session, 'gold_duration_not_eligible');
+                    return;
+                }
+            }
             const balance = await deriv.getBalance(creds, socket).catch(error => { throw entryFailure(error, 'rise_fall_connection'); });
             const state = await this.recoverMoneyManagement(session, balance);
             if (state.stopReason) {
@@ -444,6 +486,7 @@ export class RiseFallSession extends DurableObject {
             const baseParams = {
                 symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
                 basis: 'stake',
+                ...(gold ? { gold_rise_fall: true, gold_min_seconds: goldMin } : {}),
             };
             const fixedParams = { ...baseParams, duration: config.duration, duration_unit: config.unit };
             const alignedParams = {
@@ -456,14 +499,18 @@ export class RiseFallSession extends DurableObject {
                     quote = await deriv.getProposal(creds, alignExpiry ? alignedParams : fixedParams, socket);
                 } catch (error) {
                     const failure = error as { derivCode?: string; derivField?: string; syncWindowTooShort?: boolean; brokerRateLimited?: boolean };
-                    if (!this.signalLab || !alignExpiry || failure.brokerRateLimited ||
+                    if (!(this.signalLab || gold) || !alignExpiry || failure.brokerRateLimited ||
                         !(failure.derivCode === 'ForceSyncExpiryPassed' || failure.syncWindowTooShort ||
                             (failure.derivCode === 'ContractBuyValidationError' && failure.derivField === 'duration'))) throw error;
                     alignExpiry = false;
                     quote = await deriv.getProposal(creds, fixedParams, socket);
                 }
-                if (this.signalLab && alignExpiry &&
-                    !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
+                const expiry = quote.expiry_time ?? quote.target_expiry_time;
+                const alignmentTooShort = alignExpiry && (
+                    (this.signalLab && !signalQuoteLongEnough(expiry, Date.now())) ||
+                    (gold && (!Number.isFinite(expiry) || Number(expiry) - Date.now() < (goldMin ?? 300) * 1000 + 3_000))
+                );
+                if (alignmentTooShort) {
                     alignExpiry = false;
                     quote = await deriv.getProposal(creds, fixedParams, socket);
                 }
