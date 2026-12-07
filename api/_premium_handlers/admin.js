@@ -60,9 +60,12 @@ module.exports = async (req, res) => {
 
         switch (action) {
             case 'overview': {
+                const nowIso = new Date().toISOString();
+                const soon = new Date(Date.parse(nowIso) + 7 * 86400000).toISOString();
                 const [profiles, subs, claims, codes, sessions, contracts, incidents, settings] = await Promise.all([
-                    supabase.from('profiles').select('status', { count: 'exact' }),
-                    supabase.from('subscriptions').select('status,expires_at', { count: 'exact' }).eq('status', 'active'),
+                    supabase.from('profiles').select('status', { count: 'exact' }).neq('status', 'removed'),
+                    supabase.from('subscriptions').select('id', { count: 'exact', head: true })
+                        .eq('status', 'active').lte('starts_at', nowIso).gt('expires_at', nowIso),
                     supabase.from('payment_claims').select('status', { count: 'exact' }).eq('status', 'submitted'),
                     supabase.from('access_codes').select('status', { count: 'exact' }).eq('status', 'active'),
                     supabase.from('bot_sessions').select('status,mode,is_virtual', { count: 'exact' }).in('status', ['running', 'scheduled', 'waiting_contract']),
@@ -70,11 +73,13 @@ module.exports = async (req, res) => {
                     supabase.from('system_incidents').select('id,type,severity,status,message,created_at').eq('status', 'open').order('created_at', { ascending: false }).limit(20),
                     getEntitlement(supabase),
                 ]);
-                const nowIso = new Date().toISOString();
-                const soon = new Date(Date.now() + 7 * 86400000).toISOString();
-                const { count: expiringSoon } = await supabase
-                    .from('subscriptions').select('id', { count: 'exact' })
-                    .eq('status', 'active').gt('expires_at', nowIso).lt('expires_at', soon);
+                for (const result of [profiles, subs, claims, codes, sessions, contracts, incidents]) {
+                    if (result.error) throw result.error;
+                }
+                const { count: expiringSoon, error: expiryError } = await supabase
+                    .from('subscriptions').select('id', { count: 'exact', head: true })
+                    .eq('status', 'active').lte('starts_at', nowIso).gt('expires_at', nowIso).lte('expires_at', soon);
+                if (expiryError) throw expiryError;
                 const statuses = {};
                 for (const row of profiles.data || []) statuses[row.status] = (statuses[row.status] || 0) + 1;
                 return sendJson(res, 200, {
@@ -97,7 +102,7 @@ module.exports = async (req, res) => {
             // active = approved membership; inactive = pending_approval,
             // rejected or suspended. Read-only, like `overview`.
             case 'admin_get_user_statistics': {
-                const profiles = await supabase.from('profiles').select('status', { count: 'exact' });
+                const profiles = await supabase.from('profiles').select('status', { count: 'exact' }).neq('status', 'removed');
                 if (profiles.error) throw profiles.error;
                 let active = 0;
                 for (const row of profiles.data || []) {
