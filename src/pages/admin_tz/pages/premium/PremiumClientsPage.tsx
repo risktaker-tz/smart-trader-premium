@@ -207,7 +207,7 @@ const PremiumClientsPage = () => {
             ['active', 'pending_start'].includes(sub.status) && Date.parse(sub.expires_at) > now
         );
     const renewalClaims = (selected?.payment_claims || []).filter(claim =>
-        claim.status === 'verified' && latestTerm &&
+        claim.status === 'verified' && Boolean(claim.reference?.trim()) && latestTerm &&
         Date.parse(claim.claimed_at) > Date.parse(latestTerm.created_at) &&
         Boolean(claim.reviewed_at && Date.parse(claim.reviewed_at) > Date.parse(latestTerm.created_at)) &&
         !selected?.renewed_claim_ids?.includes(claim.id)
@@ -368,7 +368,7 @@ const PremiumClientsPage = () => {
                         <section className='premium-section' aria-label={localize('Paid renewal')}>
                             <h3>{localize('Renew expired membership')}</h3>
                             <p className='premium-page__hint'>
-                                {localize('Verify a new payment below, then choose the plan it covers. Renewal starts a new term and preserves access and trading controls.')}
+                                {localize('Verify a new payment with a receipt reference below, then choose the plan it covers. Renewal starts a new term and preserves access and trading controls.')}
                             </p>
                             {renewalClaims.length === 0 ? (
                                 <p className='premium-page__hint'>{localize('No unused verified payment claim for a new term.')}</p>

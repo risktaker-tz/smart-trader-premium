@@ -14,6 +14,8 @@ DECLARE
     v_expires timestamptz;
     v_new_id uuid;
     v_previous_result jsonb;
+    v_receipt_key text;
+    v_receipt_ref text;
     v_request_id text := 'renewal:' || p_claim_id::text;
 BEGIN
     SELECT * INTO v_profile FROM public.profiles WHERE id = p_user_id FOR UPDATE;
@@ -34,9 +36,27 @@ BEGIN
     WHERE action = 'renew_membership' AND request_id = v_request_id AND target_id = p_user_id::text;
     IF FOUND THEN
         IF v_previous_result->>'plan_id' = p_plan_id::text THEN
-            RETURN v_previous_result || jsonb_build_object('success', true, 'idempotent', true);
+            RETURN (v_previous_result - 'receipt_fingerprint') || jsonb_build_object('success', true, 'idempotent', true);
         END IF;
         RETURN jsonb_build_object('success', false, 'status', 409, 'error', 'This payment claim was already used for renewal.');
+    END IF;
+
+    v_receipt_ref := regexp_replace(lower(btrim(coalesce(v_claim.reference, ''))), '[[:space:]]+', '', 'g');
+    IF v_receipt_ref = '' THEN
+        RETURN jsonb_build_object('success', false, 'status', 409, 'error', 'A verified payment receipt reference is required.');
+    END IF;
+    -- Serialize the same receipt globally, even when it is submitted under a
+    -- new claim or a different membership. Keep only its fingerprint in audit.
+    v_receipt_key := encode(sha256(convert_to(lower(btrim(v_claim.method)) || ':' || v_receipt_ref, 'UTF8')), 'hex');
+    PERFORM pg_advisory_xact_lock(hashtextextended(v_receipt_key, 0));
+    IF EXISTS (SELECT 1 FROM public.admin_audit_events
+        WHERE action = 'renew_membership' AND new_state->>'receipt_fingerprint' = v_receipt_key)
+       OR EXISTS (SELECT 1 FROM public.payment_claims pc
+            WHERE pc.id <> p_claim_id AND pc.status = 'verified'
+                AND lower(btrim(pc.method)) = lower(btrim(v_claim.method))
+                AND regexp_replace(lower(btrim(coalesce(pc.reference, ''))), '[[:space:]]+', '', 'g') = v_receipt_ref
+                AND (pc.reviewed_at, pc.id) < (v_claim.reviewed_at, v_claim.id)) THEN
+        RETURN jsonb_build_object('success', false, 'status', 409, 'error', 'This payment receipt was already verified on another claim.');
     END IF;
 
     IF EXISTS (SELECT 1 FROM public.subscriptions WHERE user_id = p_user_id
@@ -74,7 +94,8 @@ BEGIN
     INSERT INTO public.admin_audit_events (actor, action, target_type, target_id, old_state, new_state, reason, request_id)
     VALUES ('admin', 'renew_membership', 'profile', p_user_id::text,
         jsonb_build_object('subscription_id', v_previous.id, 'expires_at', v_previous.expires_at),
-        v_previous_result, 'Verified payment claim for the selected term', v_request_id);
+        v_previous_result || jsonb_build_object('receipt_fingerprint', v_receipt_key),
+        'Verified payment claim for the selected term', v_request_id);
     RETURN v_previous_result || jsonb_build_object('success', true);
 END;
 $$;

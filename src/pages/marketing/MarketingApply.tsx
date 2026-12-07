@@ -405,7 +405,8 @@ const MarketingApply = () => {
                                 <input
                                     className='mkt-field input'
                                     style={{ width: '100%' }}
-                                    placeholder='Transaction reference (optional)'
+                                    placeholder={renewing ? 'Payment receipt reference (required)' : 'Transaction reference (optional)'}
+                                    aria-label={renewing ? 'Payment receipt reference' : 'Transaction reference'}
                                     value={claimReference}
                                     onChange={e => setClaimReference(e.target.value)}
                                 />
@@ -416,7 +417,7 @@ const MarketingApply = () => {
                                     value={claimNote}
                                     onChange={e => setClaimNote(e.target.value)}
                                 />
-                                <button className='mkt-btn mkt-btn--primary' onClick={sendClaim} disabled={busy}>
+                                <button className='mkt-btn mkt-btn--primary' onClick={sendClaim} disabled={busy || (renewing && !claimReference.trim())}>
                                     Submit claim
                                 </button>
                             </section>
