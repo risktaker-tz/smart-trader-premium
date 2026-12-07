@@ -25,7 +25,7 @@ const {
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'client_remove', 'client_ban', 'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
-    'client_change_access', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
+    'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
 ]);
 
 module.exports = async (req, res) => {
@@ -117,13 +117,16 @@ module.exports = async (req, res) => {
                 const statusFilter = String(args.status || '');
                 const page = Math.max(1, Number(args.page) || 1);
                 const pageSize = Math.min(Math.max(Number(args.page_size) || 25, 1), 100);
+                const sort = String(args.sort || 'newest');
                 let query = supabase
                     .from('profiles')
                     .select(`id,email,display_name,status,rejection_reason,email:email,created_at,approved_at,last_login_at,
                              subscriptions(plan_name,expires_at,status,starts_at),
                              access_controls:premium_client_access_controls(trading_paused_at,access_revoked_at)`,
                         { count: 'exact' })
-                    .order('created_at', { ascending: false })
+                    .neq('status', 'removed')
+                    .order(sort === 'email' ? 'email' : 'created_at', { ascending: sort === 'oldest' || sort === 'email' })
+                    .order('id', { ascending: true })
                     .range((page - 1) * pageSize, page * pageSize - 1);
                 if (statusFilter) query = query.eq('status', statusFilter);
                 if (search) query = query.ilike('email', `%${search}%`);
@@ -135,24 +138,30 @@ module.exports = async (req, res) => {
             case 'client_detail': {
                 const id = String(args.user_id || '');
                 if (!id) return sendJson(res, 400, { error: 'Missing user_id' });
-                const [profile, subs, claims, sessions, contracts, commands, accessControls, trading] = await Promise.all([
-                    supabase.from('profiles').select('*').eq('id', id).maybeSingle(),
-                    supabase.from('subscriptions').select('*').eq('user_id', id).order('created_at', { ascending: false }),
-                    supabase.from('payment_claims').select('id,method,reference,note,status,claimed_at,reviewed_at,reviewed_by,reject_reason').eq('user_id', id).order('claimed_at', { ascending: false }),
-                    supabase.from('bot_sessions').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(20),
-                    supabase.from('broker_contracts').select('id,broker_contract_id,symbol,contract_type,stake,payout,status,purchase_time,expiry_time,sell_price').eq('user_id', id).order('created_at', { ascending: false }).limit(50),
-                    supabase.from('session_commands').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(30),
+                const profile = await supabase.from('profiles').select('*').eq('id', id).neq('status', 'removed').maybeSingle();
+                if (profile.error) throw profile.error;
+                if (!profile.data) return sendJson(res, 404, { error: 'Client not found' });
+                const [subs, claims, sessions, contracts, commands, accessControls, trading, renewals] = await Promise.all([
+                    supabase.from('subscriptions').select('*').eq('user_id', id).order('created_at', { ascending: false }).order('id'),
+                    supabase.from('payment_claims').select('id,method,reference,note,status,claimed_at,reviewed_at,reviewed_by,reject_reason').eq('user_id', id).order('claimed_at', { ascending: false }).order('id'),
+                    supabase.from('bot_sessions').select('*').eq('user_id', id).order('created_at', { ascending: false }).order('id').limit(20),
+                    supabase.from('broker_contracts').select('id,broker_contract_id,symbol,contract_type,stake,payout,status,purchase_time,expiry_time,sell_price').eq('user_id', id).order('created_at', { ascending: false }).order('id').limit(50),
+                    supabase.from('session_commands').select('*').eq('user_id', id).order('created_at', { ascending: false }).order('id').limit(30),
                     supabase.from('premium_client_access_controls').select('trading_paused_at,access_revoked_at').eq('user_id', id).maybeSingle(),
                     supabase.rpc('fn_is_trading_enabled', { p_user_id: id }),
+                    supabase.from('admin_audit_events').select('request_id').eq('target_type', 'profile').eq('target_id', id)
+                        .eq('action', 'renew_membership'),
                 ]);
-                if (profile.error || accessControls.error || trading.error) throw profile.error || accessControls.error || trading.error;
-                if (!profile.data) return sendJson(res, 404, { error: 'Client not found' });
+                for (const result of [subs, claims, sessions, contracts, commands, accessControls, trading, renewals]) {
+                    if (result.error) throw result.error;
+                }
                 return sendJson(res, 200, {
                     profile: profile.data,
                     trading_enabled: trading.data === true,
                     access_controls: accessControls.data || null,
                     subscriptions: subs.data || [],
                     payment_claims: claims.data || [],
+                    renewed_claim_ids: (renewals.data || []).map(row => row.request_id?.replace(/^renewal:/, '')).filter(Boolean),
                     sessions: sessions.data || [],
                     contracts: contracts.data || [],
                     commands: commands.data || [],
@@ -249,14 +258,28 @@ module.exports = async (req, res) => {
             case 'set_trading':
                 return sendJson(res, 409, { error: 'Trading access follows approved, active Premium membership.' });
 
-            case 'extend_subscription':
-                return sendJson(res, 200, await callRpc('fn_extend_subscription', {
-                    p_subscription_id: args.subscription_id, p_unit: args.unit, p_count: Number(args.count) || 1,
-                    p_actor: 'admin', p_reason: args.reason || null, p_request_id: args.request_id || null,
-                }));
+            case 'renew_membership': {
+                const identifiers = ['user_id', 'claim_id', 'plan_id'];
+                if (identifiers.some(key => typeof args[key] !== 'string' ||
+                    !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(args[key]))) {
+                    return sendJson(res, 400, { error: 'Select a client, verified payment claim and subscription plan.' });
+                }
+                const result = await callRpc('fn_premium_renew_paid_membership', {
+                    p_user_id: args.user_id, p_claim_id: args.claim_id, p_plan_id: args.plan_id,
+                });
+                return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
+            }
+
+            case 'extend_subscription': {
+                    const result = await callRpc('fn_extend_subscription', {
+                        p_subscription_id: args.subscription_id, p_unit: args.unit, p_count: Number(args.count) || 1,
+                        p_actor: 'admin', p_reason: args.reason || null, p_request_id: args.request_id || null,
+                    });
+                    return sendJson(res, result.success ? 200 : 409, result);
+            }
 
             case 'list_plans': {
-                const { data, error } = await supabase.from('subscription_plans').select('*').order('created_at');
+                const { data, error } = await supabase.from('subscription_plans').select('*').order('created_at').order('id');
                 if (error) throw error;
                 return sendJson(res, 200, { plans: data });
             }

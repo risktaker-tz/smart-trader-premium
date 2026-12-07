@@ -171,7 +171,10 @@ const MarketingApply = () => {
         try {
             const response = await submitPaymentClaim({ method: 'manual', reference: claimReference, note: claimNote });
             if (!response.ok) throw new Error(response.error || 'Claim failed');
-            setNotice('Payment claim submitted. The administrator verifies every claim independently before issuing a code.');
+            setNotice(me?.membership_expired
+                ? 'Renewal claim submitted. The administrator will verify payment and choose the paid term.'
+                : 'Payment claim submitted. The administrator verifies every claim independently before issuing a code.'
+            );
             setClaimReference('');
             setClaimNote('');
             await refresh();
@@ -208,9 +211,13 @@ const MarketingApply = () => {
     }[mode];
 
     const approved = me?.access === 'granted';
+    const renewing = me?.membership_expired === true && !me.access_revoked;
     const status = me?.profile?.status;
     const openClaim = (me?.payment_claims || []).find(claim => claim.status === 'submitted');
     const latestClaim = (me?.payment_claims || [])[0];
+    const verifiedRenewal = renewing && latestClaim?.status === 'verified' && Boolean(
+        me?.subscription?.starts_at && Date.parse(latestClaim.claimed_at) > Date.parse(me.subscription.starts_at)
+    );
 
     const steps = [
         { label: 'Email verified', done: Boolean(me?.email_confirmed), partial: false },
@@ -222,8 +229,9 @@ const MarketingApply = () => {
     return (
                     <main className='mkt-page' data-reveal>
                 <p className='mkt-eyebrow'>Apply / Member Login</p>
-                <h1 className='mkt-title'>{isPasswordReset ? 'Reset your Premium password' : 'Start your Premium membership application.'}</h1>
-                {!isPasswordReset && (
+                <h1 className='mkt-title'>{isPasswordReset ? 'Reset your Premium password'
+                    : renewing ? 'Renew your Premium membership.' : 'Start your Premium membership application.'}</h1>
+                {!isPasswordReset && !renewing && (
                     <p className='mkt-lede'>
                         Register with your email, verify it, and follow the guided steps below. Broker
                         authorization happens only after the administrator approves your membership.
@@ -356,14 +364,18 @@ const MarketingApply = () => {
                     <div className='mkt-form-card' style={{ maxWidth: 640 }}>
                         <h2 style={{ margin: '0 0 4px', fontSize: '1.2rem' }}>Membership status</h2>
                         <p className='mkt-muted' style={{ margin: 0, fontSize: '0.9rem' }}>{me.profile.email}</p>
-                        <ol className='mkt-status-list'>
+                        {renewing && <p className='mkt-muted'>
+                            Your Premium term has expired. Submit the payment for your next term.
+                            No application or access code is needed for renewal.
+                        </p>}
+                        {!renewing && <ol className='mkt-status-list'>
                             {steps.map(step => (
                                 <li key={step.label} className={`${step.done ? 'is-done' : ''} ${step.partial ? 'is-partial' : ''}`}>
                                     {step.label}
                                     <em>{step.done ? 'Done' : step.partial ? 'Awaiting review' : 'Pending'}</em>
                                 </li>
                             ))}
-                        </ol>
+                        </ol>}
                         {status === 'rejected' && (
                             <div className='mkt-alert mkt-alert--error' role='alert'>
                                 Your application was not approved{me.profile.rejection_reason ? `: ${me.profile.rejection_reason}` : '.'} Contact the administrator for next steps.
@@ -383,9 +395,9 @@ const MarketingApply = () => {
                         {notice && <div className='mkt-alert mkt-alert--info' role='status'>{notice}</div>}
                         {error && <div className='mkt-alert mkt-alert--error' role='alert'>{error}</div>}
 
-                        {!openClaim && !latestClaim && (
+                        {!openClaim && (renewing ? !verifiedRenewal : !latestClaim) && (
                             <section style={{ marginTop: 16 }}>
-                                <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>1 · Submit your payment claim</h3>
+                                <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>{renewing ? 'Submit your renewal payment claim' : '1 · Submit your payment claim'}</h3>
                                 <p className='mkt-muted' style={{ fontSize: '0.86rem', marginTop: 0 }}>
                                     After agreeing membership terms with the administrator, record your payment
                                     reference here. Every claim is verified against independent evidence.
@@ -411,15 +423,20 @@ const MarketingApply = () => {
                         )}
                         {openClaim && (
                             <section style={{ marginTop: 16 }}>
-                                <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>1 · Payment claim under review</h3>
+                                <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>{renewing ? 'Renewal payment under review' : '1 · Payment claim under review'}</h3>
                                 <p className='mkt-muted' style={{ fontSize: '0.86rem', margin: 0 }}>
                                     Submitted {new Date(openClaim.claimed_at).toLocaleString()}. The administrator verifies
-                                    payments independently — you will receive a one-time code once verified.
+                                    payments independently. {renewing
+                                        ? 'Once verified, they can activate the term this payment covers.'
+                                        : 'You will receive a one-time code once verified.'}
                                 </p>
                             </section>
                         )}
 
-                        <section style={{ marginTop: 18 }}>
+                        {verifiedRenewal && <p className='mkt-muted' role='status'>
+                            Your renewal payment is verified. The administrator still needs to activate the paid term.
+                        </p>}
+                        {!renewing && <section style={{ marginTop: 18 }}>
                             <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>2 · Redeem your one-time code</h3>
                             <p className='mkt-muted' style={{ fontSize: '0.86rem', marginTop: 0 }}>
                                 Redeeming a code does not unlock access by itself — final approval is always the
@@ -434,7 +451,7 @@ const MarketingApply = () => {
                             <button className='mkt-btn mkt-btn--secondary' style={{ marginTop: 10 }} onClick={redeem} disabled={busy || !code}>
                                 Redeem code
                             </button>
-                        </section>
+                        </section>}
 
                         <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
                             <button className='mkt-btn mkt-btn--ghost' onClick={refresh} disabled={busy}>
