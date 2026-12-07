@@ -62,3 +62,34 @@ test('admins can edit the persisted daily per-member limit without approving a r
     expect(await screen.findByText('Daily email change limit saved.')).toBeTruthy();
     expect(send).toHaveBeenCalledWith('member_email_policy_set', { daily_email_change_limit: 2 });
 });
+
+test('bulk approval is scoped to selected eligible rows, requires confirmation and reports exceptions', async () => {
+    const candidate = { ...request, id: 'second-request', kind: 'email', member: { display_name: 'Member Two', email: 'two@example.test' } };
+    const first = { ...request, member: { display_name: 'Member One', email: 'one@example.test' } };
+    send.mockResolvedValueOnce({ ok: true, data: { requests: [first, candidate], total: 2, email_change_limit: 1 } })
+        .mockResolvedValueOnce({ ok: true, data: { results: [{ id: first.id, outcome: 'updated' }, { id: candidate.id, outcome: 'no_longer_eligible' }] } })
+        .mockResolvedValueOnce({ ok: true, data: { requests: [], total: 0, email_change_limit: 1 } });
+    render(<MemberChangeQueue />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select eligible on this page' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve selected' }));
+    const submit = screen.getByRole<HTMLButtonElement>('button', { name: 'Confirm bulk approval' });
+    expect(submit.disabled).toBe(true);
+    expect(send).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Reason for this bulk decision' }), { target: { value: ' Verified both requests ' } });
+    fireEvent.click(submit);
+    expect(await screen.findByText('1 of 2 approved. 1 not changed.')).toBeTruthy();
+    expect(screen.getByText('Member Two: No longer eligible')).toBeTruthy();
+    expect(send).toHaveBeenCalledWith('member_change_review_bulk', {
+        ids: [first.id, candidate.id], decision: 'approved', reason: 'Verified both requests',
+    });
+});
+
+test('request type filtering reloads page one and clears selection', async () => {
+    send.mockResolvedValue({ ok: true, data: { requests: [request], total: 1, email_change_limit: 1 } });
+    render(<MemberChangeQueue />);
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Select eligible on this page' }));
+    expect(screen.getByText('1 selected')).toBeTruthy();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Request type' }), { target: { value: 'deriv' } });
+    expect(screen.queryByText('1 selected')).toBeNull();
+    expect(send).toHaveBeenLastCalledWith('member_changes', { state: 'ready_for_review', page: 1, kind: 'deriv' });
+});

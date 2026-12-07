@@ -3,6 +3,7 @@ import {
     CandlestickChart,
     ChevronLeft,
     ChevronRight,
+    ClipboardList,
     Download,
     FolderOpen,
     House,
@@ -37,6 +38,7 @@ import AdminPostsPage from './pages/premium/AdminPostsPage';
 import AdminLearningMaterials from '@/components/premium/materials/AdminLearningMaterials';
 import AdminSignalLabPage from './pages/premium/AdminSignalLabPage';
 import PremiumClientsPage from './pages/premium/PremiumClientsPage';
+import { MemberChangeQueue } from './pages/premium/MemberChangeQueue';
 import PremiumOverviewPage from './pages/premium/PremiumOverviewPage';
 import PremiumSettingsPage from './pages/premium/PremiumSettingsPage';
 import PremiumStrategiesPage from './pages/premium/PremiumStrategiesPage';
@@ -187,7 +189,7 @@ const AdminLayout: React.FC = () => {
         {
             id: 'members',
             label: localize('Members & Payments'),
-            summary: localize('Manage clients, payments and codes'),
+            summary: localize('Manage clients, account requests, payments and codes'),
             icon: <Users size={22} />,
             items: [
                 {
@@ -200,6 +202,11 @@ const AdminLayout: React.FC = () => {
                         />
                     ),
                     label: localize('Clients'),
+                },
+                {
+                    id: ADMIN_TABS.PREMIUM_MEMBER_REQUESTS,
+                    icon: <ClipboardList size={20} />,
+                    label: localize('Member Account Requests'),
                 },
                 {
                     id: ADMIN_TABS.PREMIUM_BILLING,
@@ -492,6 +499,7 @@ const AdminLayout: React.FC = () => {
                         )}
                         {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}
                         {activeTab === ADMIN_TABS.PREMIUM_CLIENTS && <PremiumClientsPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_MEMBER_REQUESTS && <MemberChangeQueue />}
                         {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
                         {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
                         {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}

@@ -26,7 +26,7 @@ const {
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'client_remove', 'client_ban', 'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
-    'member_change_review', 'member_change_assist_email', 'member_email_policy_set', 'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
+    'member_change_review', 'member_change_review_bulk', 'member_change_assist_email', 'member_email_policy_set', 'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
 ]);
 
 module.exports = async (req, res) => {
@@ -96,6 +96,8 @@ module.exports = async (req, res) => {
             case 'member_changes': {
                 const permitted = ['awaiting_proof', 'ready_for_review', 'approved', 'rejected', 'completed', 'expired', 'canceled'];
                 const state = args.state;
+                const kind = args.kind;
+                if (kind && kind !== 'email' && kind !== 'deriv') return sendJson(res, 400, { error: 'Invalid request type' });
                 if (state && !permitted.includes(state)) return sendJson(res, 400, { error: 'Invalid request status' });
                 const page = Number(args.page ?? 1);
                 if (!Number.isSafeInteger(page) || page < 1 || page > 1000) return sendJson(res, 400, { error: 'Invalid page' });
@@ -104,11 +106,50 @@ module.exports = async (req, res) => {
                     .select('id,user_id,kind,state,initiated_by,requested_email,verified_deriv_ids,created_at,expires_at,reviewed_at,reviewed_by,review_reason,completed_at', { count: 'exact' })
                     .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, from + 24);
                 if (state) query = query.eq('state', state);
+                if (kind) query = query.eq('kind', kind);
                 const [{ data, count, error }, policy] = await Promise.all([
                     query, supabase.from('premium_member_settings_policy').select('daily_email_change_limit').eq('singleton', true).single(),
                 ]);
                 if (error || policy.error || !policy.data) return sendJson(res, 503, { error: 'Could not load member requests' });
-                return sendJson(res, 200, { requests: data ?? [], total: count ?? 0, email_change_limit: policy.data.daily_email_change_limit });
+                const memberIds = [...new Set((data ?? []).map(r => r.user_id))];
+                const { data: members, error: memberError } = memberIds.length
+                    ? await supabase.from('profiles').select('id,email,display_name').in('id', memberIds)
+                    : { data: [], error: null };
+                if (memberError) return sendJson(res, 503, { error: 'Could not load request members' });
+                const memberMap = new Map((members ?? []).map(member => [member.id, member]));
+                return sendJson(res, 200, {
+                    requests: (data ?? []).map(row => ({ ...row, member: memberMap.get(row.user_id) ?? null })),
+                    total: count ?? 0, email_change_limit: policy.data.daily_email_change_limit,
+                });
+            }
+            case 'member_change_review_bulk': {
+                const ids = args.ids;
+                const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+                if (!Array.isArray(ids) || !ids.length || ids.length > 25 ||
+                    ids.some(id => typeof id !== 'string' || !uuid.test(id)) ||
+                    new Set(ids.map(id => id.toLowerCase())).size !== ids.length ||
+                    !['approved', 'rejected'].includes(args.decision) || typeof args.reason !== 'string' ||
+                    !args.reason.trim() || args.reason.trim().length > 500) {
+                    return sendJson(res, 400, { error: 'Select up to 25 distinct requests, choose a decision, and enter a reason.' });
+                }
+                const { data: actor, error: actorError } = await readReviewer();
+                if (actorError) return sendJson(res, 503, { error: 'Could not verify the reviewer' });
+                if (!actor?.username) return sendJson(res, 401, { error: 'Admin authentication required' });
+                const results = [];
+                const reviewOne = async id => {
+                    try {
+                        const { data, error } = await supabase.rpc('fn_premium_review_member_change', {
+                            p_request_id: id, p_decision: args.decision, p_actor_id: actor.username, p_reason: args.reason.trim(),
+                        });
+                        return { id, outcome: error ? 'failed' : data === true ? 'updated' : 'no_longer_eligible' };
+                    } catch {
+                        return { id, outcome: 'failed' };
+                    }
+                };
+                for (let offset = 0; offset < ids.length; offset += 5) {
+                    results.push(...await Promise.all(ids.slice(offset, offset + 5).map(reviewOne)));
+                }
+                return sendJson(res, 200, { state: args.decision, results });
             }
             case 'member_change_review': {
                 if (typeof args.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.id)

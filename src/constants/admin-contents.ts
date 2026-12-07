@@ -26,6 +26,7 @@ export const ADMIN_TABS: TAdminTabIndex = Object.freeze({
     PREMIUM_POSTS: 13,
     SIGNAL_LAB: 14,
     PREMIUM_LEARNING_MATERIALS: 15,
+    PREMIUM_MEMBER_REQUESTS: 16,
 });
 
 export const ADMIN_TAB_IDS = [
@@ -45,6 +46,7 @@ export const ADMIN_TAB_IDS = [
     'id-admin-premium-posts',
     'id-admin-signal-lab',
     'id-admin-premium-learning-materials',
+    'id-admin-premium-member-requests',
 ];
 
 export const ADMIN_TAB_NAMES = [
@@ -64,5 +66,6 @@ export const ADMIN_TAB_NAMES = [
     'premium_posts',
     'signal_lab',
     'premium_learning_materials',
+    'premium_member_requests',
 ] as const;
 

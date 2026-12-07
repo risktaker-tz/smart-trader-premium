@@ -104,6 +104,10 @@ jest.mock('@/components/premium/materials/AdminLearningMaterials', () => ({
     default: () => <div>learning-materials-stub</div>,
 }));
 
+jest.mock('@/pages/admin_tz/pages/premium/MemberChangeQueue', () => ({
+    MemberChangeQueue: () => <h2>Member Account Requests panel</h2>,
+}));
+
 const SHORTCUTS = [
     {
         group: 'Overview',
@@ -116,6 +120,7 @@ const SHORTCUTS = [
         group: 'Members & Payments',
         tabs: [
             ['Clients', 'premium_clients'],
+            ['Member Account Requests', 'premium_member_requests'],
             ['Payments & Codes', 'premium_billing'],
         ],
     },
@@ -388,4 +393,14 @@ describe('Admin Home and grouped menu', () => {
         expect(await screen.findByText('Manage application configuration and admin credentials.')).toBeInTheDocument();
         expect(within(getContent()).queryByText(/Trading Lab/)).not.toBeInTheDocument();
     });
+});
+
+test('member requests have their own protected deep link immediately after Clients', () => {
+    renderLayout('/premium/adminTZ#premium_member_requests', '/premium');
+    expect(within(getContent()).getByRole('heading', { name: 'Member Account Requests panel' })).toBeTruthy();
+    fireEvent.click(within(getContent()).getByRole('button', { name: 'Back to Members & Payments' }));
+    const links = within(getContent()).getAllByRole('button').map(button => button.textContent?.trim());
+    const clients = links.indexOf('Clients');
+    expect(clients).toBeGreaterThanOrEqual(0);
+    expect(links.slice(clients, clients + 3)).toEqual(['Clients', 'Member Account Requests', 'Payments & Codes']);
 });

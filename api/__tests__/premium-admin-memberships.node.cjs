@@ -18,9 +18,11 @@ function loadHandler({ session = true, rpc, from } = {}) {
     vm.runInNewContext(adminSource, {
         module,
         require: name => {
+            if (name === 'node:crypto') return require(name);
             if (name !== './_prem') return {};
             return {
                 prepareCors: () => {},
+                getBearerToken: () => 'unit-session-token',
                 isAdminSession: async () => session,
                 readJsonBody: async req => req.body,
                 sendJson: (res, status, data) => Object.assign(res, { status, data }),
@@ -101,4 +103,39 @@ test('SQL defines a service-only, transactional fresh-term grant and blocks expi
     assert.match(renewalSql, /'active', 'renewal', 'admin'/);
     assert.match(renewalSql, /REVOKE ALL ON FUNCTION public\.fn_premium_renew_paid_membership\(uuid, uuid, uuid\) FROM PUBLIC, anon, authenticated/);
     assert.match(renewalSql, /v_sub\.expires_at <= now\(\)/);
+});
+
+test('bulk review validates unique bounded IDs and refuses unauthorized calls before writes', async () => {
+    const denied = loadHandler({ session: false, rpc: () => assert.fail('unexpected write') });
+    const args = { ids: [userId, paymentId], decision: 'approved', reason: 'Reviewed individually' };
+    assert.equal((await denied.invoke('member_change_review_bulk', args)).status, 401);
+    const handler = loadHandler({ rpc: () => assert.fail('unexpected write') });
+    for (const ids of [[], [userId, userId], [1], Array.from({ length: 26 }, (_, n) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`)]) {
+        assert.equal((await handler.invoke('member_change_review_bulk', { ...args, ids })).status, 400);
+    }
+    assert.equal((await handler.invoke('member_change_review_bulk', { ...args, reason: ' ' })).status, 400);
+});
+
+test('bulk reviews use the same guarded audited RPC per item and report partial outcomes', async () => {
+    const calls = [];
+    const fixture = { select: () => fixture, eq: () => fixture, is: () => fixture, gt: () => fixture,
+        maybeSingle: async () => ({ data: { username: 'fixture-admin' } }) };
+    const handler = loadHandler({
+        from: table => { assert.equal(table, 'admin_sessions'); return fixture; },
+        rpc: async (name, args) => {
+            assert.equal(name, 'fn_premium_review_member_change');
+            assert.equal(args.p_actor_id, 'fixture-admin');
+            assert.equal(args.p_reason, 'Verified request');
+            assert.equal(args.p_decision, 'rejected');
+            calls.push(args.p_request_id);
+            return args.p_request_id === userId ? { data: true } :
+                args.p_request_id === paymentId ? { data: false } : { error: new Error('temporary') };
+        },
+    });
+    const result = await handler.invoke('member_change_review_bulk', {
+        ids: [userId, paymentId, planId], decision: 'rejected', reason: ' Verified request ',
+    });
+    assert.equal(result.status, 200);
+    assert.deepEqual(calls, [userId, paymentId, planId]);
+    assert.deepEqual(Array.from(result.data.results, row => row.outcome), ['updated', 'no_longer_eligible', 'failed']);
 });
