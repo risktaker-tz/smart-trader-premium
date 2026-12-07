@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import React from 'react';
 import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
@@ -72,8 +73,8 @@ const Announcements = observer(({ is_mobile, is_tablet, handleTabChange }: TAnno
         data = JSON.parse(localStorage.getItem('bot-announcements') ?? '{}');
         const tmp_notifications: TNotifications[] = [];
         const temp_localstorage_data: Record<string, boolean> | null = {};
-        const loggedInAccountId = localStorage.getItem('active_loginid');
-        let allUserAccounts = localStorage.getItem('client_account_details');
+        const loggedInAccountId = localStorage.getItem(premiumDerivKey('active_loginid'));
+        let allUserAccounts = localStorage.getItem(premiumDerivKey('client_account_details'));
         let accountDate = null;
         if (allUserAccounts) {
             allUserAccounts = JSON.parse(allUserAccounts);

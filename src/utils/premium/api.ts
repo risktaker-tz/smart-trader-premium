@@ -4,6 +4,7 @@
  * entitlements from the database. No premium state is trusted from storage.
  */
 import { supabase } from '@/utils/supabase/client';
+import { isVerifiedPremiumDerivAccount, premiumDerivKey } from './deriv-session-storage';
 
 const API_BASE = `${process.env.PREMIUM_BASE_PATH || '/premium'}/api/premium`;
 
@@ -74,6 +75,7 @@ export type TPremiumMe = {
     payment_claims: Array<{ id: string; method: string; reference?: string; status: string; claimed_at: string; reviewed_at?: string; reject_reason?: string }>;
     code_redeemed: boolean;
     access_revoked?: boolean;
+    deriv_identity_suspended?: boolean;
     membership_expired?: boolean;
     access: 'granted' | 'restricted';
     server_time: string;
@@ -89,8 +91,14 @@ export const fetchPublishedStrategies = async () => {
 };
 
 export const fetchPremiumMe = (sessionToken?: string) => premiumRequest<TPremiumMe>('/me', { sessionToken });
-export const fetchPremiumPurchasePermission = () =>
-    premiumRequest<{ trading_enabled: true }>('/me', { query: { view: 'trade_permission' } });
+export const fetchPremiumPurchasePermission = () => {
+    const loginid = localStorage.getItem(premiumDerivKey('active_loginid'));
+    const token = localStorage.getItem(premiumDerivKey('authToken'));
+    if (!loginid || !isVerifiedPremiumDerivAccount(token, loginid)) {
+        return Promise.resolve({ ok: false, status: 403, data: null });
+    }
+    return premiumRequest<{ trading_enabled: true }>('/me', { query: { view: 'trade_permission', loginid } });
+};
 
 export const submitPaymentClaim = (body: { method: string; reference?: string; note?: string }) =>
     premiumRequest('/claim', { method: 'POST', body });
@@ -98,3 +106,9 @@ export const submitPaymentClaim = (body: { method: string; reference?: string; n
 export const redeemAccessCode = (code: string) => premiumRequest('/redeem', { method: 'POST', body: { code } });
 
 export const signOutPremium = () => supabase.auth.signOut();
+
+export const verifyPremiumDerivSession = (token: string) =>
+    premiumRequest<{ matched: true; account_ids: string[] }>('/me', {
+        method: 'POST',
+        body: { action: 'verify_deriv_identity', deriv_token: token },
+    });

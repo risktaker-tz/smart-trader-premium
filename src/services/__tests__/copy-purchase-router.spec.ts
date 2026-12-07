@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { createCopyPurchaseRouter } from '../copy-purchase-router';
 
 const params = { amount: 1, basis: 'stake', symbol: 'R_100' };
@@ -46,7 +47,7 @@ describe('shared purchase transport routing', () => {
     beforeEach(() => {
         localStorage.clear();
         sessionStorage.clear();
-        localStorage.setItem('copy_trading_sharing:VRTC1', 'true');
+        localStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1'), 'true');
     });
     it('prewarms sharing-off state and adds no request in front of an ordinary purchase', async () => {
         global.fetch = jest.fn(() => reply({ sharing_enabled: false }));
@@ -145,7 +146,7 @@ describe('shared purchase transport routing', () => {
             loginid: 'VRTC1',
             contract_parameters: params,
         });
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC1')).toBe('true');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC1'))).toBe('true');
     });
     it('does not retry or authorize an independent fallback after an uncertain reply', async () => {
         global.fetch = jest
@@ -169,11 +170,11 @@ describe('shared purchase transport routing', () => {
             .mockImplementationOnce(() => reply({ sharing_enabled: true, execution_token_registered: true }))
             .mockImplementationOnce(() => reply({ sharing_enabled: false, fallback_allowed: true }));
         expect(await createCopyPurchaseRouter('auth', 'VRTC1')!(params)).toBeNull();
-        expect(localStorage.getItem('copy_trading_sharing:VRTC1')).toBe('false');
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC1')).toBe('true');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_sharing:VRTC1'))).toBe('false');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC1'))).toBe('true');
     });
     it('does not overwrite a user enabling sharing while a status response is in flight', async () => {
-        localStorage.setItem('copy_trading_sharing:VRTC1', 'false');
+        localStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1'), 'false');
         let resolve!: (value: Response) => void;
         global.fetch = jest.fn(
             () =>
@@ -182,19 +183,19 @@ describe('shared purchase transport routing', () => {
                 })
         );
         createCopyPurchaseRouter('auth', 'VRTC1');
-        localStorage.setItem('copy_trading_sharing:VRTC1', 'true');
+        localStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1'), 'true');
         resolve({ ok: true, json: async () => ({ sharing_enabled: false }) } as Response);
         await settle();
-        expect(localStorage.getItem('copy_trading_sharing:VRTC1')).toBe('true');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_sharing:VRTC1'))).toBe('true');
     });
     it('does not change an existing provider purchase path before secure trader PAT registration', async () => {
         global.fetch = jest.fn(() => reply({ sharing_enabled: true, execution_token_registered: false }));
         expect(await createCopyPurchaseRouter('auth', 'VRTC1')!(params)).toBeNull();
         expect(fetch).toHaveBeenCalledTimes(1);
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC1')).toBe('false');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC1'))).toBe('false');
     });
     it('waits for activation verification before a stale sharing provider buys independently', async () => {
-        localStorage.setItem('copy_trading_purchase_route:VRTC1', 'false');
+        localStorage.setItem(premiumDerivKey('copy_trading_purchase_route:VRTC1'), 'false');
         let resolve!: (value: Response) => void;
         global.fetch = jest
             .fn()
@@ -235,8 +236,8 @@ describe('shared purchase transport routing', () => {
         expect(fetch).toHaveBeenCalledTimes(2);
     });
     it('does not wait for copy-service availability when ordinary routing is already known', async () => {
-        localStorage.setItem('copy_trading_sharing:VRTC1', 'false');
-        localStorage.setItem('copy_trading_purchase_route:VRTC1', 'false');
+        localStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1'), 'false');
+        localStorage.setItem(premiumDerivKey('copy_trading_purchase_route:VRTC1'), 'false');
         let resolve!: (value: Response) => void;
         global.fetch = jest.fn(
             () =>
@@ -270,8 +271,8 @@ describe('shared purchase transport routing', () => {
             json: async () => ({ sharing_enabled: true, execution_token_registered: true }),
         } as Response);
         await settle();
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC1')).toBe('true');
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC2')).toBe('false');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC1'))).toBe('true');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC2'))).toBe('false');
         expect((fetch as jest.Mock).mock.calls[0][1].headers.Authorization).toBe('Bearer auth-one');
         expect((fetch as jest.Mock).mock.calls[1][1].headers.Authorization).toBe('Bearer auth-two');
     });

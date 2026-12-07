@@ -65,8 +65,8 @@ test('the server uses one scoped RPC and rejects malformed or denied results', a
     const client = stub({ data: { expires_at: '2026-12-07T10:59:59.123456+00:00' } });
     const args = { userId: 'owner', sessionId: 'session', generation: 4, engine: 'signal_lab' };
     assert.equal((await authorizePurchase(client, args)).expiresAt, Date.parse('2026-12-07T10:59:59.123Z'));
-    assert.equal(JSON.stringify(calls), JSON.stringify([['fn_premium_purchase_authorization', {
-        p_user_id: 'owner', p_engine: 'signal_lab', p_session_id: 'session', p_expected_generation: 4,
+    assert.equal(JSON.stringify(calls), JSON.stringify([['fn_premium_purchase_authorization_linked', {
+        p_user_id: 'owner', p_engine: 'signal_lab', p_session_id: 'session', p_expected_generation: 4, p_loginid: null,
     }]]));
     assert.equal((await authorizePurchase(stub({ data: { reason: 'expired' } }), args)).reason, 'expired');
     assert.equal((await authorizePurchase(stub({ data: { expires_at: 'bad' } }), args)).reason, 'unavailable');

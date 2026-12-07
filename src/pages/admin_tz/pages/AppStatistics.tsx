@@ -5,9 +5,6 @@ import Button from '@/components/shared_ui/button';
 import { TItem } from '@/components/shared_ui/dropdown-list';
 import Text from '@/components/shared_ui/text';
 import analysis_api from '@/external/bot-skeleton/services/api/analysis-api';
-import { api_base } from '@/external/bot-skeleton/services/api/api-base';
-import { V2GetActiveClientId, V2GetActiveToken } from '@/external/bot-skeleton/services/api/appId';
-import { useApiBase } from '@/hooks/useApiBase';
 import {
     getMarkupStatisticsError,
     hasOnlyLegacyMarkupAppIds,
@@ -15,6 +12,7 @@ import {
     TMarkupStatistics,
 } from '@/utils/deriv-markup-statistics';
 import { generateDerivStatisticsOAuthUrl, setStoredStatisticsOauthReturnPath } from '@/utils/deriv-oauth';
+import { getActiveDerivStatisticsSession } from '@/utils/premium/main-statistics-session';
 import { DEFAULT_APP_SETTINGS, getAllAppSettings } from '@/utils/supabase/appSettings';
 import { Localize } from '@deriv-com/translations';
 
@@ -23,32 +21,7 @@ const MonthSelectorAutocomplete = Autocomplete as unknown as React.ComponentType
     React.ComponentProps<typeof Autocomplete> & { inputMode?: string }
 >;
 
-// Resolves the browser's active Deriv session for the statistics page.
-// A developer account that is already signed into the browser must never be
-// asked to reconnect: besides the active-account token map (active_loginid +
-// accountsList) and any live authorized WS session, every login path also
-// writes the same active token to authToken / session_token / callback_token.
-// As long as ANY of these shapes holds the session, the statistics load
-// directly; only when none of them do is the session treated as absent.
-export const getActiveDerivStatisticsSession = () => {
-    const storedToken = V2GetActiveToken();
-    const storedLoginId = V2GetActiveClientId();
-    if (storedToken && storedLoginId) return { loginId: storedLoginId, token: storedToken };
-
-    const readStoredSessionToken = (key: string) => (window.localStorage.getItem(key) || '').trim();
-    const singleSessionToken =
-        readStoredSessionToken('authToken') ||
-        readStoredSessionToken('session_token') ||
-        readStoredSessionToken('callback_token');
-    if (singleSessionToken) {
-        const loginId = readStoredSessionToken('active_loginid') || 'deriv-active-session';
-        return { loginId, token: singleSessionToken };
-    }
-
-    const liveToken = api_base.token;
-    const liveLoginId = api_base.account_id;
-    return liveToken && liveLoginId ? { loginId: liveLoginId, token: liveToken } : null;
-};
+export { getActiveDerivStatisticsSession };
 
 // A developer account may be signed into the browser through deriv.com itself,
 // never through this site's login button. This origin cannot read deriv.com's
@@ -257,7 +230,6 @@ interface AppDetails {
 }
 
 const AppStatistics: React.FC = () => {
-    const { activeLoginid, isAuthorized } = useApiBase();
     const [configuredDetails, setConfiguredDetails] = useState<AppDetails>({
         app_id: DEFAULT_APP_SETTINGS.app_id,
         app_markup_percentage: DEFAULT_APP_SETTINGS.app_markup_percentage,
@@ -532,7 +504,7 @@ const AppStatistics: React.FC = () => {
             requestVersion.current += 1;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeLoginid, isAuthorized, selectedMonth]);
+    }, [selectedMonth]);
 
     // A Deriv login or logout in another browser tab reflects here immediately:
     // the moment a developer account session lands in the browser's storage,

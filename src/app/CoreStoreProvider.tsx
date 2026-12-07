@@ -1,3 +1,4 @@
+import { isVerifiedPremiumDerivAccount, premiumDerivKey, premiumDerivCookieOptions } from '@/utils/premium/deriv-session-storage';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import Cookies from 'js-cookie';
 import { observer } from 'mobx-react-lite';
@@ -23,7 +24,6 @@ type TClientInformation = {
     user_id?: number | string;
 };
 const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ children }) => {
-    const currentDomain = useMemo(() => '.' + window.location.hostname.split('.').slice(-2).join('.'), []);
     const { isAuthorizing, isAuthorized, connectionStatus, accountList, activeLoginid } = useApiBase();
 
     const appInitialization = useRef(false);
@@ -36,15 +36,15 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
 
     const { oAuthLogout } = useOauth2({ handleLogout: async () => client.logout(), client });
 
-    const isLoggedOutCookie = Cookies.get('logged_state') === 'false';
+    const isLoggedOutCookie = Cookies.get(premiumDerivKey('logged_state')) === 'false';
     const getStoredAccountSession = useCallback(() => {
         try {
-            const activeLoginid = localStorage.getItem('active_loginid');
-            const tokenMap = JSON.parse(localStorage.getItem('accountsList') || '{}');
+            const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
+            const tokenMap = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) || '{}');
             const rawAccounts =
-                localStorage.getItem('client_account_details') ||
-                localStorage.getItem('client.accounts') ||
-                localStorage.getItem('clientAccounts');
+                localStorage.getItem(premiumDerivKey('client_account_details')) ||
+                localStorage.getItem(premiumDerivKey('client.accounts')) ||
+                localStorage.getItem(premiumDerivKey('clientAccounts'));
             const parsedAccounts = rawAccounts ? JSON.parse(rawAccounts) : [];
             const accountList = (Array.isArray(parsedAccounts) ? parsedAccounts : Object.values(parsedAccounts)).filter(
                 Boolean
@@ -54,7 +54,7 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
                 accountList.find(account => account.loginid && !`${account.loginid}`.startsWith('VR')) ||
                 accountList[0];
 
-            if (!activeAccount?.loginid || !tokenMap[activeAccount.loginid]) return null;
+            if (!activeAccount?.loginid || !isVerifiedPremiumDerivAccount(tokenMap[activeAccount.loginid], activeAccount.loginid)) return null;
 
             return {
                 activeAccount,
@@ -83,11 +83,11 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
             client?.setIsLoggedIn(true);
         } else if (client && !isAuthorized) {
             const storedSession = getStoredAccountSession();
-            if (storedSession && Cookies.get('logged_state') === 'true') {
+            if (storedSession && Cookies.get(premiumDerivKey('logged_state')) === 'true') {
                 const { activeAccount, accountList } = storedSession;
                 client?.setLoginId(activeAccount.loginid!);
                 client?.setAccountList(accountList as any);
-                client?.setCurrency(activeAccount.currency || localStorage.getItem('currency') || 'USD');
+                client?.setCurrency(activeAccount.currency || localStorage.getItem(premiumDerivKey('currency')) || 'USD');
                 if (typeof (activeAccount as any).balance === 'number' || typeof (activeAccount as any).balance === 'string') {
                     client?.setBalance(`${(activeAccount as any).balance}`);
                 }
@@ -196,14 +196,9 @@ const CoreStoreProvider: React.FC<{ children: React.ReactNode }> = observer(({ c
                         : null) || activeLoginid,
             };
 
-            Cookies.set('client_information', JSON.stringify(client_information), {
-                domain: currentDomain,
-                // Served exclusively over HTTPS — harden the cookie (audit SEC-004).
-                secure: true,
-                sameSite: 'lax',
-            });
+            Cookies.set(premiumDerivKey('client_information'), JSON.stringify(client_information), premiumDerivCookieOptions);
         }
-    }, [isAuthorizing, isAuthorized, client, activeAccount?.loginid, activeLoginid, currentDomain]);
+    }, [isAuthorizing, isAuthorized, client, activeAccount?.loginid, activeLoginid]);
 
     return <>{children}</>;
 });

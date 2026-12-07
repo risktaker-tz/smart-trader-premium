@@ -62,7 +62,7 @@ function Model() {
         if (name === 'fn_is_trading_enabled' || name === 'fn_has_active_subscription') {
             return { data: true };
         }
-        if (name === 'fn_premium_purchase_authorization') {
+        if (name === 'fn_premium_purchase_authorization_linked') {
             const expiry = tables.subscriptions.find(row => row.status === 'active' && row.user_id === args.p_user_id &&
                 Date.parse(row.starts_at) <= now && Date.parse(row.expires_at) > now)?.expires_at;
             if (!expiry) return { data: { reason: 'expired' } };
@@ -802,7 +802,7 @@ test('an unavailable wire fence stops cleanly without unknown outcome or recurri
     const env = setup();
     const layer = env.session('authorization-unavailable', true);
     const rpc = env.db.rpc;
-    env.db.rpc = (name, args) => name === 'fn_premium_purchase_authorization'
+    env.db.rpc = (name, args) => name === 'fn_premium_purchase_authorization_linked'
         ? { abortSignal: async () => ({ error: new Error('temporary RPC failure') }) } : rpc(name, args);
     await layer.command('arm');
     await layer.tick();

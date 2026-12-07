@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { useCallback, useEffect, useState } from 'react';
 import clsx from 'clsx';
 import { observer } from 'mobx-react-lite';
@@ -24,8 +25,8 @@ const getStoredActiveLoginid = () => {
 
     try {
         return (
-            window.localStorage?.getItem('active_loginid') ||
-            window.localStorage?.getItem('active_wallet_loginid') ||
+            window.localStorage?.getItem(premiumDerivKey('active_loginid')) ||
+            window.localStorage?.getItem(premiumDerivKey('active_wallet_loginid')) ||
             ''
         );
     } catch {
@@ -40,8 +41,8 @@ const getStoredActiveAccountSnapshot = () => {
         const loginid = getStoredActiveLoginid();
         if (!loginid) return { balance: undefined, currency: '', is_virtual: undefined };
 
-        const clientAccounts = JSON.parse(window.localStorage?.getItem('clientAccounts') || '{}');
-        const accountsList = JSON.parse(window.localStorage?.getItem('accountsList') || '[]');
+        const clientAccounts = JSON.parse(window.localStorage?.getItem(premiumDerivKey('clientAccounts')) || '{}');
+        const accountsList = JSON.parse(window.localStorage?.getItem(premiumDerivKey('accountsList')) || '[]');
         const clientAccount = clientAccounts?.[loginid] || {};
         const listedAccount = Array.isArray(accountsList)
             ? accountsList.find((account: any) => account?.loginid === loginid || account?.account === loginid)
@@ -55,7 +56,7 @@ const getStoredActiveAccountSnapshot = () => {
 
         return {
             balance: storedAccount.balance,
-            currency: storedAccount.currency || window.localStorage?.getItem('currency') || '',
+            currency: storedAccount.currency || window.localStorage?.getItem(premiumDerivKey('currency')) || '',
             is_virtual,
         };
     } catch {
@@ -127,21 +128,12 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
         }
     }, [oAuthLogout]);
 
-    // Handle direct URL access with token and populate OAuth accounts
     useEffect(() => {
-        const urlParams = new URLSearchParams(window.location.search);
-        const tokenFromUrl = urlParams.get('token');
-
-        // If there's a token in the URL, set authorizing to true
-        if (tokenFromUrl) {
-            setIsAuthorizing(true);
-        }
-
         // Populate accounts from stored auth data if available
         if (client && activeLoginid) {
             client.populateAccountsFromAuthData();
         }
-    }, [setIsAuthorizing, client, activeLoginid]);
+    }, [client, activeLoginid]);
 
     // Add fallback timeout to show login button if auth never fires
     useEffect(() => {

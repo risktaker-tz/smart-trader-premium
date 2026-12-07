@@ -514,8 +514,8 @@ const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
         return {};
     const measured = { planned_boundary_ms: boundaryMs };
     const signalSource = session.strategy.signal_source_id;
-    if (signalSource && !(await deps.signalCanBuy?.(session.id, signalSource))) return measured;
-
+    if (signalSource && !(await deps.signalCanBuy?.(session.id, signalSource)))
+        return measured;
     // STOP wins over everything.
     const fresh = await deps.store.loadSession(session.id);
     if (!fresh || fresh.status === 'stop_requested' || types_1.TERMINAL_SESSION_STATUSES.has(fresh.status)) {
@@ -700,7 +700,6 @@ const attemptPurchase = async (deps, session, layer, boundaryMs, opts) => {
         await deps.store.saveIntent(intent);
         return measured;
     }
-
     if (currentSession.strategy.signal_candle_entries && !opts.immediateSignalEntry && deps.clock.nowMs() - boundaryMs > deps.onBoundaryToleranceMs) {
         intent.status = 'aborted';
         intent.error = 'The candle entry window closed before buy submission.';

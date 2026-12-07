@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { action, makeObservable, observable } from 'mobx';
 import { botNotification } from '@/components/bot-notification/bot-notification';
 import { notification_message } from '@/components/bot-notification/bot-notification-utils';
@@ -62,7 +63,7 @@ export default class GoogleDriveStore {
         this.bot_folder_name = `Binary Bot - ${localize('Strategies')}`;
         this.setKey();
         this.client = null;
-        this.access_token = localStorage.getItem('google_access_token') ?? '';
+        this.access_token = localStorage.getItem(premiumDerivKey('google_access_token')) ?? '';
         setTimeout(() => {
             if (this.client_id) {
                 importExternal('https://accounts.google.com/gsi/client').then(() => this.initialiseClient());
@@ -74,7 +75,7 @@ export default class GoogleDriveStore {
     }
 
     is_google_drive_token_valid = true;
-    is_authorised = !!localStorage.getItem('google_access_token');
+    is_authorised = !!localStorage.getItem(premiumDerivKey('google_access_token'));
 
     setGoogleDriveTokenValid = (is_google_drive_token_valid: boolean) => {
         this.is_google_drive_token_valid = is_google_drive_token_valid;
@@ -97,7 +98,7 @@ export default class GoogleDriveStore {
     setGoogleDriveTokenExpiry = (seconds: number) => {
         const currentEpochTime = Math.floor(Date.now() / 1000);
         const expiry_time = currentEpochTime + seconds;
-        localStorage.setItem('google_access_token_expiry', expiry_time.toString());
+        localStorage.setItem(premiumDerivKey('google_access_token_expiry'), expiry_time.toString());
     };
 
     initialiseClient = () => {
@@ -109,7 +110,7 @@ export default class GoogleDriveStore {
                 if (response?.access_token && !response?.error) {
                     this.access_token = response.access_token;
                     this.setIsAuthorized(true);
-                    localStorage.setItem('google_access_token', response.access_token);
+                    localStorage.setItem(premiumDerivKey('google_access_token'), response.access_token);
                     this.setGoogleDriveTokenExpiry(response?.expires_in);
                     this.setGoogleDriveTokenValid(true);
                 }
@@ -122,14 +123,14 @@ export default class GoogleDriveStore {
     }
 
     verifyGoogleDriveAccessToken = async () => {
-        const expiry_time = localStorage?.getItem('google_access_token_expiry');
+        const expiry_time = localStorage?.getItem(premiumDerivKey('google_access_token_expiry'));
         if (!expiry_time) return 'not_verified';
         const current_epoch_time = Math.floor(Date.now() / 1000);
         if (current_epoch_time > Number(expiry_time)) {
             this.signOut();
             this.setGoogleDriveTokenValid(false);
-            localStorage.removeItem('google_access_token_expiry');
-            localStorage.removeItem('google_access_token');
+            localStorage.removeItem(premiumDerivKey('google_access_token_expiry'));
+            localStorage.removeItem(premiumDerivKey('google_access_token'));
             botNotification(notification_message().google_drive_error, undefined, { closeButton: false });
             return 'not_verified';
         }
@@ -149,9 +150,9 @@ export default class GoogleDriveStore {
     async signOut() {
         if (this.access_token) {
             await (window as any)?.gapi?.client?.setToken({ access_token: '' });
-            if (localStorage.getItem('google_access_token')) {
+            if (localStorage.getItem(premiumDerivKey('google_access_token'))) {
                 await (window as any)?.google?.accounts?.oauth2?.revoke(this.access_token);
-                localStorage?.removeItem('google_access_token');
+                localStorage?.removeItem(premiumDerivKey('google_access_token'));
             }
             this.access_token = '';
         }

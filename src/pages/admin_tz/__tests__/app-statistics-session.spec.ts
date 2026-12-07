@@ -6,34 +6,7 @@ import {
     STATISTICS_AUTOCONNECT_ATTEMPT_KEY,
 } from '../pages/AppStatistics';
 
-// The statistics session resolver is the guard against the "Deriv Account
-// Required" reconnect prompt: a developer account that is already signed
-// into the browser must resolve WITHOUT any OAuth round-trip. These tests
-// pin the full resolution order against the exact storage shapes every
-// login path writes (accountsList + active_loginid token map, the
-// authToken / session_token / callback_token single-token keys, and the
-// live authorized WS session).
-const mockV2State = { loginid: null as string | null, token: null as string | null };
-const mockApiBase = { account_id: null as string | null, token: null as string | null };
-
-jest.mock('@/external/bot-skeleton/services/api/appId', () => ({
-    V2GetActiveClientId: () => mockV2State.loginid,
-    V2GetActiveToken: () => mockV2State.token,
-}));
-
-// Getter-based so the factory never dereferences the (hoisting-sensitive)
-// state object at module-registration time — only when the resolver reads
-// api_base.token / api_base.account_id inside a test.
-jest.mock('@/external/bot-skeleton/services/api/api-base', () => ({
-    api_base: {
-        get account_id() {
-            return mockApiBase.account_id;
-        },
-        get token() {
-            return mockApiBase.token;
-        },
-    },
-}));
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 
 jest.mock('@/external/bot-skeleton/services/api/analysis-api', () => ({
     __esModule: true,
@@ -44,21 +17,15 @@ jest.mock('@/hooks/useApiBase', () => ({
     useApiBase: () => ({ activeLoginid: '', isAuthorized: false }),
 }));
 
-const clearSessionStorage = () => {
-    window.localStorage.clear();
-    mockV2State.loginid = null;
-    mockV2State.token = null;
-    mockApiBase.account_id = null;
-    mockApiBase.token = null;
-};
+const clearSessionStorage = () => window.localStorage.clear();
 
 describe('getActiveDerivStatisticsSession', () => {
     beforeEach(clearSessionStorage);
     afterAll(clearSessionStorage);
 
     it('resolves the active-account token map first (existing single source of truth)', () => {
-        mockV2State.loginid = 'CR90000100';
-        mockV2State.token = 'a1-v2-token';
+        window.localStorage.setItem('active_loginid', 'CR90000100');
+        window.localStorage.setItem('accountsList', '{"CR90000100":"a1-v2-token"}');
         window.localStorage.setItem('authToken', 'a1-stale-single-token');
 
         expect(getActiveDerivStatisticsSession()).toEqual({ loginId: 'CR90000100', token: 'a1-v2-token' });
@@ -95,11 +62,10 @@ describe('getActiveDerivStatisticsSession', () => {
         expect(getActiveDerivStatisticsSession()).toBeNull();
     });
 
-    it('resolves the live authorized WS session when nothing is stored', () => {
-        mockApiBase.account_id = 'CR90000100';
-        mockApiBase.token = 'a1-live-token';
-
-        expect(getActiveDerivStatisticsSession()).toEqual({ loginId: 'CR90000100', token: 'a1-live-token' });
+    it('never resolves a Premium member session for Main’s administrator statistics', () => {
+        window.localStorage.setItem(premiumDerivKey('active_loginid'), 'CR90000100');
+        window.localStorage.setItem(premiumDerivKey('authToken'), 'premium-member-token');
+        expect(getActiveDerivStatisticsSession()).toBeNull();
     });
 
     it('returns null only when no shape holds a session (the reconnect prompt stays accurate)', () => {

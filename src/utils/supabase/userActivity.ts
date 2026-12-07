@@ -1,7 +1,8 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 const getActiveToken = (): string =>
-	localStorage.getItem('authToken') ||
-	localStorage.getItem('session_token') ||
-	localStorage.getItem('callback_token') ||
+	localStorage.getItem(premiumDerivKey('authToken')) ||
+	localStorage.getItem(premiumDerivKey('session_token')) ||
+	localStorage.getItem(premiumDerivKey('callback_token')) ||
 	'';
 
 export async function upsertUserActivity(isActive: boolean): Promise<void> {

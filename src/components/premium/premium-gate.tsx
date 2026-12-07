@@ -43,6 +43,27 @@ export const PremiumGate = ({ children }: { children: ReactNode }) => {
         </section>
       </main>
     );
+  if (state === 'restricted' && me?.deriv_identity_suspended) {
+    return (
+      <main className='premium-shell'>
+        <section className='premium-card' aria-labelledby='premium-identity-suspended'>
+          <h1 className='premium-card__title' id='premium-identity-suspended'>Premium access suspended</h1>
+          <p className='premium-card__subtitle'>
+            Four consecutive sign-ins used an account other than your linked Deriv account.
+            Contact an administrator to restore your Premium access. Your Deriv account is unaffected.
+          </p>
+          <div className='premium-card__actions'>
+            <a className='premium-btn premium-btn--primary' href={`${process.env.PREMIUM_BASE_PATH || '/premium'}/contact`}>
+              Contact an administrator
+            </a>
+            <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void refresh()}>
+              Refresh membership status
+            </button>
+          </div>
+        </section>
+      </main>
+    );
+  }
   if (state === "restricted" && me?.membership_expired === true) {
     return (
       <main className="premium-shell">

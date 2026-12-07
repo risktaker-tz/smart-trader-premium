@@ -9,6 +9,8 @@ import {
     getStoredOauthState,
     storeDerivOAuthExpiry,
 } from '@/utils/deriv-oauth';
+import { supabase } from '@/utils/supabase/client';
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { discardPaymentPermissionSnapshot } from '@/utils/payment-permission';
 import { Localize } from '@deriv-com/translations';
 import { Button } from '@deriv-com/ui';
@@ -32,6 +34,7 @@ const fetchWithTimeout = async (input: RequestInfo | URL, init: RequestInit = {}
 const CallbackPage = () => {
     const [isProcessing, setIsProcessing] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [errorCode, setErrorCode] = useState<string | null>(null);
     const hasProcessedCallback = useRef(false);
 
     useEffect(() => {
@@ -93,7 +96,7 @@ const CallbackPage = () => {
             const activeAccount = user_accounts.find(account => !isDemoAccount(account)) || user_accounts[0];
 
             localStorage.setItem(
-                'accountsList',
+                premiumDerivKey('accountsList'),
                 JSON.stringify(
                     user_accounts.reduce(
                         (acc, account) => {
@@ -106,7 +109,7 @@ const CallbackPage = () => {
             );
 
             localStorage.setItem(
-                'clientAccounts',
+                premiumDerivKey('clientAccounts'),
                 JSON.stringify(
                     user_accounts.reduce(
                         (acc, account) => {
@@ -129,7 +132,7 @@ const CallbackPage = () => {
             );
 
             localStorage.setItem(
-                'client_account_details',
+                premiumDerivKey('client_account_details'),
                 JSON.stringify(
                     user_accounts.map(account => ({
                         loginid: account.account,
@@ -144,7 +147,7 @@ const CallbackPage = () => {
                 )
             );
             localStorage.setItem(
-                'client.accounts',
+                premiumDerivKey('client.accounts'),
                 JSON.stringify(
                     user_accounts.map(account => ({
                         loginid: account.account,
@@ -158,15 +161,15 @@ const CallbackPage = () => {
                     }))
                 )
             );
-            localStorage.setItem('callback_token', activeAccount.token);
-            localStorage.setItem('authToken', activeAccount.token);
-            localStorage.setItem('session_token', activeAccount.token);
-            localStorage.setItem('currency', activeAccount.currency);
-            localStorage.setItem('active_loginid', activeAccount.account);
-            localStorage.setItem('auth.api_mode', api_mode);
+            localStorage.setItem(premiumDerivKey('callback_token'), activeAccount.token);
+            localStorage.setItem(premiumDerivKey('authToken'), activeAccount.token);
+            localStorage.setItem(premiumDerivKey('session_token'), activeAccount.token);
+            localStorage.setItem(premiumDerivKey('currency'), activeAccount.currency);
+            localStorage.setItem(premiumDerivKey('active_loginid'), activeAccount.account);
+            localStorage.setItem(premiumDerivKey('auth.api_mode'), api_mode);
             setLoggedInCookie();
             sessionStorage.setItem(
-                'account_token_map',
+                premiumDerivKey('account_token_map'),
                 JSON.stringify(
                     user_accounts.reduce(
                         (acc, account) => {
@@ -177,8 +180,8 @@ const CallbackPage = () => {
                     )
                 )
             );
-            sessionStorage.setItem('first_account_selected', 'true');
-            sessionStorage.setItem('first_account_loginid', activeAccount.account);
+            sessionStorage.setItem(premiumDerivKey('first_account_selected'), 'true');
+            sessionStorage.setItem(premiumDerivKey('first_account_loginid'), activeAccount.account);
             return activeAccount;
         };
 
@@ -208,9 +211,15 @@ const CallbackPage = () => {
                 throw new Error('OAuth login session expired. Please try logging in again.');
             }
 
+            const { data: sessionResult } = await supabase.auth.getSession();
+            const memberToken = sessionResult.session?.access_token;
+            if (!memberToken) {
+                throw new Error('Sign in to your Premium membership before connecting Deriv.');
+            }
+
             const response = await fetchWithTimeout(`${PREMIUM_BASE_PATH}/api/deriv-token`, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${memberToken}` },
                 body: JSON.stringify({
                     code,
                     code_verifier: codeVerifier,
@@ -221,7 +230,17 @@ const CallbackPage = () => {
 
             const tokenPayload = await response.json().catch(() => ({}));
             if (!response.ok || !tokenPayload.access_token) {
-                throw new Error(tokenPayload.error_description || tokenPayload.error || 'Deriv token exchange failed.');
+                const code = typeof tokenPayload.code === 'string' ? tokenPayload.code : '';
+                const count = Number(tokenPayload.attempts);
+                if (code.startsWith('DERIV_IDENTITY_')) {
+                    clearStoredOauthState();
+                    window.history.replaceState({}, document.title, CALLBACK_PATH);
+                    setErrorCode(code);
+                }
+                const warning = code === 'DERIV_IDENTITY_MISMATCH' && count >= 1 && count <= 3
+                    ? ` Warning ${count} of 3. A fourth consecutive mismatch suspends Premium access.`
+                    : '';
+                throw new Error((tokenPayload.error_description || tokenPayload.error || 'Deriv token exchange failed.') + warning);
             }
 
             clearStoredOauthState();
@@ -232,33 +251,15 @@ const CallbackPage = () => {
             // absent scope string stays unknown — never treated as elevated).
             try {
                 if (typeof tokenPayload.scope === 'string' && tokenPayload.scope.trim()) {
-                    localStorage.setItem('auth.token_scopes', tokenPayload.scope.trim());
+                    localStorage.setItem(premiumDerivKey('auth.token_scopes'), tokenPayload.scope.trim());
                 } else {
-                    localStorage.removeItem('auth.token_scopes');
+                    localStorage.removeItem(premiumDerivKey('auth.token_scopes'));
                 }
             } catch {
                 // Scope bookkeeping must never block the login itself.
             }
 
-            const accountsResponse = await fetchWithTimeout('https://api.derivws.com/trading/v1/options/accounts', {
-                method: 'GET',
-                headers: {
-                    Authorization: `Bearer ${tokenPayload.access_token}`,
-                    'Deriv-App-ID': clientId,
-                    'Content-Type': 'application/json',
-                },
-            });
-            const accountsPayload = await accountsResponse.json().catch(() => ({}));
-            if (!accountsResponse.ok) {
-                const accountError = accountsPayload?.errors?.[0];
-                throw new Error(accountError?.message || 'Unable to load your Deriv trading accounts.');
-            }
-
-            const rawAccounts = Array.isArray(accountsPayload?.data)
-                ? accountsPayload.data
-                : Array.isArray(accountsPayload?.accounts)
-                  ? accountsPayload.accounts
-                  : [];
+            const rawAccounts = Array.isArray(tokenPayload.accounts) ? tokenPayload.accounts : [];
             const user_accounts = rawAccounts
                 .map((account: Record<string, any>) => normalizeAccount(account, tokenPayload.access_token))
                 .filter(Boolean)
@@ -335,15 +336,20 @@ const CallbackPage = () => {
         return (
             <>
                 <div style={{ padding: '20px', textAlign: 'center' }}>
-                    <h2>Authentication Error</h2>
-                    <p>{error}</p>
+                    <h2>{errorCode === 'DERIV_IDENTITY_SUSPENDED' ? 'Premium access suspended' : 'Deriv sign-in could not be completed'}</h2>
+                    <p role='alert'>{error}</p>
+                    {errorCode === 'DERIV_IDENTITY_SUSPENDED' && (
+                        <a className='premium-btn premium-btn--secondary' href={`${PREMIUM_BASE_PATH}/contact`}>
+                            Contact an administrator
+                        </a>
+                    )}
                     <Button
                         onClick={() => {
-                            clearAuthData();
+                            if (!errorCode?.startsWith('DERIV_IDENTITY_')) clearAuthData();
                             window.location.href = HOME_PATH;
                         }}
                     >
-                        <Localize i18n_default_text='Return to Bot' />
+                        <Localize i18n_default_text='Return to Premium' />
                     </Button>
                 </div>
                 {riskDisclaimer}
