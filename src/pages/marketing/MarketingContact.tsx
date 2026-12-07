@@ -1,46 +1,15 @@
 import { useEffect, useState } from 'react';
-import {
-    Facebook, Globe, Instagram, Link2, Mail, MessageCircle, Music2,
-    Phone, Send, Twitter, Youtube,
-} from 'lucide-react';
-
+import { PremiumContactIcon, type TPublicContactChannel } from '@/components/premium/PremiumContactIcon';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
-type TChannel = {
-    id: string;
-    type: string;
-    label: string;
-    description: string | null;
-    href: string;
-    icon: string | null;
-    featured: boolean;
-};
-
-const ChannelIcon = ({ type }: { type: string }) => {
-    const size = 20;
-    const props = { size, 'aria-hidden': true as const };
-    switch (type) {
-        case 'whatsapp': return <MessageCircle {...props} />;
-        case 'telegram': return <Send {...props} />;
-        case 'phone': return <Phone {...props} />;
-        case 'email': return <Mail {...props} />;
-        case 'facebook': return <Facebook {...props} />;
-        case 'instagram': return <Instagram {...props} />;
-        case 'youtube': return <Youtube {...props} />;
-        case 'tiktok': return <Music2 {...props} />;
-        case 'x': return <Twitter {...props} />;
-        case 'custom': return <Link2 {...props} />;
-        default: return <Globe {...props} />;
-    }
-};
 
 /**
  * Public Contact — administrator-published channels only, in admin order.
  * Empty state stays honest: no invented numbers or links.
  */
 const MarketingContact = () => {
-    const [channels, setChannels] = useState<TChannel[] | null>(null);
+    const [channels, setChannels] = useState<TPublicContactChannel[] | null>(null);
     const [error, setError] = useState(false);
 
     useEffect(() => {
@@ -99,7 +68,7 @@ const MarketingContact = () => {
                             target={featured.href.startsWith('http') ? '_blank' : undefined}
                             rel='noopener noreferrer'
                         >
-                            <span className='mkt-contact-card__icon'><ChannelIcon type={featured.type} /></span>
+                            <span className='mkt-contact-card__icon'><PremiumContactIcon type={featured.type} icon={featured.icon} image={featured.icon_image} /></span>
                             <span>
                                 <strong>{featured.label}</strong>
                                 <span>{featured.description || 'Featured channel — typically the fastest response.'}</span>
@@ -118,7 +87,7 @@ const MarketingContact = () => {
                                 target={channel.href.startsWith('http') ? '_blank' : undefined}
                                 rel='noopener noreferrer'
                             >
-                                <span className='mkt-contact-card__icon'><ChannelIcon type={channel.type} /></span>
+                                <span className='mkt-contact-card__icon'><PremiumContactIcon type={channel.type} icon={channel.icon} image={channel.icon_image} /></span>
                                 <span>
                                     <strong>{channel.label}</strong>
                                     <span>{channel.description || channel.href.replace(/^mailto:/, '').replace(/^tel:/, '')}</span>

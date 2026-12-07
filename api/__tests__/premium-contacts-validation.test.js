@@ -101,4 +101,27 @@ describe('contact destination validation', () => {
         expect(badIcon.ok).toBe(false);
         expect(badIcon.errors.join(' ')).toMatch(/registered local icon/);
     });
+
+    test('accepts valid uploaded PNG or no override and rejects active or malformed content', () => {
+        const icon = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+        const base = { channel_type: 'custom', display_label: 'Desk', destination: 'https://example.com/' };
+        expect(validateChannelPayload({ ...base, icon_image: icon }).value.icon_image).toBe(icon);
+        expect(validateChannelPayload(base).value.icon_image).toBeNull();
+        const corrupt = Buffer.from(icon.split(',')[1], 'base64');
+        corrupt[37] ^= 1;
+        const forged = `data:image/png;base64,${corrupt.toString('base64')}`;
+        for (const icon_image of [
+            'https://example.com/icon.png',
+            'data:image/svg+xml;base64,PHN2Zz4=',
+            'data:image/png;base64,PHN2Zz4=',
+            'data:image/png;base64,' + 'A'.repeat(13000),
+
+            'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAGGlDQ1Bwcm9maWxlAAB4nCtJLS7JzEsHAAweAv/JLWGmAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==',
+            forged,
+        ]) {
+            const result = validateChannelPayload({ ...base, icon_image });
+            expect(result.ok).toBe(false);
+            expect(result.value.icon_image).toBeNull();
+        }
+    });
 });

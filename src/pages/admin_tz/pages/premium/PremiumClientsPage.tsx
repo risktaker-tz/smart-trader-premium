@@ -6,6 +6,8 @@ import '@/components/premium/premium.scss';
 
 type TAccessControls = { trading_paused_at: string | null; access_revoked_at: string | null };
 type TAccessChange = 'pause' | 'resume' | 'revoke' | 'reapprove';
+type TBulkAction = '' | 'suspend' | 'remove';
+type TPlan = { id: string; name: string; is_active: boolean; price: number | null; currency: string | null };
 
 type TClient = {
     id: string;
@@ -24,7 +26,8 @@ type TClientDetail = {
     profile: TClient;
     trading_enabled: boolean;
     access_controls: TAccessControls | null;
-    subscriptions: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string; source: string }>;
+    subscriptions: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string; source: string; created_at: string }>;
+    renewed_claim_ids?: string[];
     payment_claims: Array<{ id: string; method: string; reference: string | null; note: string | null; status: string; claimed_at: string; reviewed_at: string | null; reviewed_by: string | null; reject_reason: string | null }>;
     sessions: Array<{ id: string; status: string; mode: string; symbol: string; trade_count: number; cumulative_pl: number }>;
 };
@@ -41,6 +44,12 @@ const PremiumClientsPage = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [search, setSearch] = useState('');
+    const [sort, setSort] = useState('newest');
+    const [checkedIds, setCheckedIds] = useState<string[]>([]);
+    const [bulkAction, setBulkAction] = useState<TBulkAction>('');
+    const [plans, setPlans] = useState<TPlan[]>([]);
+    const [planId, setPlanId] = useState('');
+    const [renewClaimId, setRenewClaimId] = useState('');
     const [statusFilter, setStatusFilter] = useState('');
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
@@ -56,11 +65,12 @@ const PremiumClientsPage = () => {
             const response = await premiumAdminAction<{ clients: TClient[]; total: number }>('clients', {
                 search,
                 status: statusFilter,
+                sort,
                 page,
                 page_size: pageSize,
             });
             if (!response.ok) throw new Error(response.error || 'Failed to load clients');
-            setClients(response.data?.clients || []);
+            setClients((response.data?.clients || []).filter(client => client.status !== 'removed'));
             setTotal(response.data?.total || 0);
         } catch (err) {
             setError((err as Error)?.message || 'Failed to load clients');
@@ -68,11 +78,24 @@ const PremiumClientsPage = () => {
             setLoading(false);
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [search, statusFilter, page]);
+    }, [search, statusFilter, sort, page]);
 
     useEffect(() => {
         load();
     }, [load]);
+
+    useEffect(() => {
+        setCheckedIds([]);
+        setBulkAction('');
+    }, [search, statusFilter, sort, page]);
+
+    useEffect(() => {
+        let live = true;
+        void premiumAdminAction<{ plans: TPlan[] }>('list_plans').then(response => {
+            if (live && response.ok) setPlans((response.data?.plans || []).filter(plan => plan.is_active));
+        }).catch(() => {});
+        return () => { live = false; };
+    }, []);
 
     const openDetail = async (userId: string) => {
         const response = await premiumAdminAction<TClientDetail>('client_detail', { user_id: userId });
@@ -83,16 +106,22 @@ const PremiumClientsPage = () => {
         }
     };
 
-    const act = async (fn: () => Promise<{ ok: boolean; error?: string; data: unknown }>, successMessage: string) => {
+    const act = async (
+        fn: () => Promise<{ ok: boolean; error?: string; data: unknown }>,
+        successMessage: string,
+        closeInspector = false
+    ) => {
         setBusy(true);
         setNotice('');
         setError('');
         try {
             const response = await fn();
-            if (!response.ok) throw new Error(response.error || 'Action failed');
+            const result = response.data as { success?: boolean; error?: string } | null;
+            if (!response.ok || result?.success === false) throw new Error(response.error || result?.error || 'Action failed');
             setNotice(successMessage);
+            if (closeInspector) setSelected(null);
             await load();
-            if (selected?.profile?.id) await openDetail(selected.profile.id);
+            if (!closeInspector && selected?.profile?.id) await openDetail(selected.profile.id);
         } catch (err) {
             setError((err as Error)?.message || 'Action failed');
         } finally {
@@ -128,7 +157,78 @@ const PremiumClientsPage = () => {
         }), localize(messages[change][1]));
     };
 
+    const currentIds = clients.filter(client => client.status !== 'banned').map(client => client.id);
+    const checkedClients = clients.filter(client => checkedIds.includes(client.id) && client.status !== 'banned');
+    const runBulk = async () => {
+        if (busy || !bulkAction || checkedClients.length === 0) return;
+        const warning = bulkAction === 'remove'
+            ? localize('Remove these memberships? Each client will need to reapply.')
+            : localize('Suspend these memberships? Their active subscriptions will be revoked.');
+        if (!window.confirm(warning + '\n\n' + checkedClients.map(client => client.email).join('\n'))) return;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        const succeeded = new Set<string>();
+        const failed: string[] = [];
+        try {
+            // Use the same permission checks and per-client audits as individual actions.
+            for (const client of checkedClients) {
+                try {
+                    const result = bulkAction === 'remove'
+                        ? await premiumAdminAction<{ success?: boolean; error?: string }>('client_remove', { user_id: client.id })
+                        : await premiumAdminAction<{ success?: boolean; error?: string }>('set_status', {
+                            user_id: client.id, status: 'suspended', reason: 'Suspended by admin in bulk',
+                        });
+                    if (!result.ok || result.data?.success === false) {
+                        throw new Error(result.error || result.data?.error || localize('Action failed'));
+                    }
+                    succeeded.add(client.id);
+                } catch (err) {
+                    failed.push(client.email + ': ' + ((err as Error)?.message || localize('Action failed')));
+                }
+            }
+            if (succeeded.size) setNotice(localize('Clients updated:') + ' ' + succeeded.size);
+            if (failed.length) setError(localize('Not updated:') + ' ' + failed.join(' · '));
+            setCheckedIds(checkedIds.filter(id => !succeeded.has(id)));
+            if (selected && succeeded.has(selected.profile.id)) setSelected(null);
+            await load();
+            if (failed.length) setError(localize('Not updated:') + ' ' + failed.join(' · '));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const now = Date.now();
+    const latestTerm = (selected?.subscriptions || [])
+        .filter(sub => ['active', 'expired'].includes(sub.status) && Date.parse(sub.expires_at) <= now)
+        .sort((a, b) => Date.parse(b.expires_at) - Date.parse(a.expires_at) || a.id.localeCompare(b.id))[0];
+    const canRenew = selected?.profile.status === 'approved' && !selected.access_controls?.access_revoked_at &&
+        Boolean(latestTerm) && !(selected?.subscriptions || []).some(sub =>
+            ['active', 'pending_start'].includes(sub.status) && Date.parse(sub.expires_at) > now
+        );
+    const renewalClaims = (selected?.payment_claims || []).filter(claim =>
+        claim.status === 'verified' && Boolean(claim.reference?.trim()) && latestTerm &&
+        Date.parse(claim.claimed_at) > Date.parse(latestTerm.created_at) &&
+        Boolean(claim.reviewed_at && Date.parse(claim.reviewed_at) > Date.parse(latestTerm.created_at)) &&
+        !selected?.renewed_claim_ids?.includes(claim.id)
+    );
+    useEffect(() => {
+        setPlanId('');
+        setRenewClaimId('');
+    }, [selected?.profile.id]);
+
+    const renew = () => {
+        const plan = plans.find(item => item.id === planId);
+        const claim = renewalClaims.find(item => item.id === renewClaimId);
+        if (!selected || !canRenew || !plan || !claim || busy) return;
+        if (!window.confirm(localize('Confirm the verified payment covers the selected plan. Start the new term now?') +
+            '\n\n' + selected.profile.email + ' · ' + plan.name + ' · ' + (claim.reference || claim.id))) return;
+        void act(() => premiumAdminAction('renew_membership', {
+            user_id: selected.profile.id, claim_id: claim.id, plan_id: plan.id,
+        }), localize('Paid membership renewed. The new term starts now.'));
+    };
     const pages = Math.max(1, Math.ceil(total / pageSize));
+    useEffect(() => { if (page > pages && !loading) setPage(pages); }, [page, pages, loading]);
 
     return (
         <div className='premium-page'>
@@ -143,39 +243,64 @@ const PremiumClientsPage = () => {
                     <RefreshCw size={14} /> {localize('Refresh')}
                 </button>
             </div>
-            {notice && <div className='premium-alert premium-alert--info'>{notice}</div>}
-            {error && <div className='premium-alert premium-alert--error'>{error}</div>}
+            {notice && <div className='premium-alert premium-alert--info' role='status'>{notice}</div>}
+            {error && <div className='premium-alert premium-alert--error' role='alert'>{error}</div>}
             <div className='premium-filters'>
-                <input placeholder={localize('Search email')} value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} />
-                <select value={statusFilter} onChange={e => { setPage(1); setStatusFilter(e.target.value); }}>
+                <input aria-label={localize('Search email')} placeholder={localize('Search email')} value={search} onChange={e => { setPage(1); setSearch(e.target.value); }} />
+                <select aria-label={localize('Filter client status')} value={statusFilter} onChange={e => { setPage(1); setStatusFilter(e.target.value); }}>
                     <option value=''>{localize('All statuses')}</option>
                     <option value='pending_approval'>{localize('Pending approval')}</option>
                     <option value='approved'>{localize('Approved')}</option>
                     <option value='rejected'>{localize('Rejected')}</option>
                     <option value='suspended'>{localize('Suspended')}</option>
-                    <option value='removed'>{localize('Removed')}</option>
                     <option value='banned'>{localize('Banned')}</option>
                 </select>
+                <select aria-label={localize('Sort clients')} value={sort} onChange={e => { setPage(1); setSort(e.target.value); }}>
+                    <option value='newest'>{localize('Newest first')}</option>
+                    <option value='oldest'>{localize('Oldest first')}</option>
+                    <option value='email'>{localize('Email A–Z')}</option>
+                </select>
             </div>
+            {checkedClients.length > 0 && (
+                <div className='premium-filters' aria-label={localize('Selected client actions')}>
+                    <span>{localize('Selected:')} {checkedClients.length}</span>
+                    <select aria-label={localize('Bulk action')} value={bulkAction} disabled={busy}
+                        onChange={event => setBulkAction(event.target.value as TBulkAction)}>
+                        <option value=''>{localize('Choose bulk action')}</option>
+                        <option value='suspend'>{localize('Suspend memberships')}</option>
+                        <option value='remove'>{localize('Remove memberships')}</option>
+                    </select>
+                    <button type='button' className='premium-btn premium-btn--secondary' disabled={busy || !bulkAction}
+                        onClick={() => void runBulk()}>{localize('Review and apply')}</button>
+                    <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                        onClick={() => setCheckedIds([])}>{localize('Clear selection')}</button>
+                </div>
+            )}
             <div className='premium-table-wrap'>
                 <table className='premium-table'>
                     <thead>
                         <tr>
+                            <th>
+                                <input type='checkbox' aria-label={localize('Select all clients on this page')}
+                                    checked={currentIds.length > 0 && currentIds.every(id => checkedIds.includes(id))}
+                                    disabled={busy || loading || currentIds.length === 0}
+                                    onChange={event => setCheckedIds(event.target.checked ? currentIds : [])} />
+                            </th>
                             <th>Email</th>
                             <th>Status</th>
                             <th>Trading</th>
                             <th>Subscription</th>
                             <th>Expires</th>
                             <th>Joined</th>
-                            <th></th>
+                            <th>{localize('Actions')}</th>
                         </tr>
                     </thead>
                     <tbody>
                         {loading && (
-                            <tr><td colSpan={7}>Loading…</td></tr>
+                            <tr><td colSpan={8}>Loading…</td></tr>
                         )}
                         {!loading && clients.length === 0 && (
-                            <tr><td colSpan={7}>No clients found.</td></tr>
+                            <tr><td colSpan={8}>No clients found.</td></tr>
                         )}
                         {!loading &&
                             clients.map(client => {
@@ -183,12 +308,19 @@ const PremiumClientsPage = () => {
                                 const activeSub = client.subscriptions?.find(s =>
                                     s.status === 'active' && Date.parse(s.starts_at) <= now && Date.parse(s.expires_at) > now
                                 );
+                                const expired = !activeSub && (client.subscriptions || []).some(sub =>
+                                    ['active', 'expired'].includes(sub.status) && Date.parse(sub.expires_at) <= now
+                                );
                                 const status = client.access_controls?.access_revoked_at ? 'revoked' : client.status;
                                 const paused = Boolean(client.access_controls?.trading_paused_at);
                                 const canTrade = status === 'approved' && !paused && Boolean(activeSub);
                                 const tradingStatus = status === 'revoked' ? 'OFF' : paused ? 'PAUSED' : canTrade ? 'ENABLED' : 'OFF';
                                 return (
                                     <tr key={client.id}>
+                                        <td><input type='checkbox' aria-label={localize('Select client:') + ' ' + client.email}
+                                            disabled={busy || client.status === 'banned'} checked={checkedIds.includes(client.id)}
+                                            onChange={event => setCheckedIds(ids => event.target.checked
+                                                ? [...ids, client.id] : ids.filter(id => id !== client.id))} /></td>
                                         <td>{client.email}</td>
                                         <td>
                                             <span className={`premium-chip ${statusChip(status)}`}>{status}</span>
@@ -198,11 +330,11 @@ const PremiumClientsPage = () => {
                                                 {localize(tradingStatus)}
                                             </span>
                                         </td>
-                                        <td>{activeSub ? activeSub.plan_name : '—'}</td>
+                                        <td>{activeSub ? activeSub.plan_name : expired ? localize('Expired') : '—'}</td>
                                         <td>{activeSub ? new Date(activeSub.expires_at).toLocaleDateString() : '—'}</td>
                                         <td>{new Date(client.created_at).toLocaleDateString()}</td>
                                         <td>
-                                            <button className='premium-btn premium-btn--ghost' onClick={() => openDetail(client.id)}>
+                                            <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => void openDetail(client.id)}>
                                                 {localize('Inspect')}
                                             </button>
                                         </td>
@@ -232,6 +364,40 @@ const PremiumClientsPage = () => {
                         </div>
                     </div>
 
+                    {canRenew && (
+                        <section className='premium-section' aria-label={localize('Paid renewal')}>
+                            <h3>{localize('Renew expired membership')}</h3>
+                            <p className='premium-page__hint'>
+                                {localize('Verify a new payment with a receipt reference below, then choose the plan it covers. Renewal starts a new term and preserves access and trading controls.')}
+                            </p>
+                            {renewalClaims.length === 0 ? (
+                                <p className='premium-page__hint'>{localize('No unused verified payment claim for a new term.')}</p>
+                            ) : (
+                                <div className='premium-filters'>
+                                    <label>{localize('Verified payment')} <select value={renewClaimId}
+                                        disabled={busy} onChange={event => setRenewClaimId(event.target.value)}>
+                                        <option value=''>{localize('Choose verified payment')}</option>
+                                        {renewalClaims.map(claim => (
+                                            <option key={claim.id} value={claim.id}>
+                                                {(claim.reference || claim.method) + ' · ' + new Date(claim.claimed_at).toLocaleDateString()}
+                                            </option>
+                                        ))}
+                                    </select></label>
+                                    <label>{localize('Paid term')} <select value={planId} disabled={busy}
+                                        onChange={event => setPlanId(event.target.value)}>
+                                        <option value=''>{localize('Choose subscription plan')}</option>
+                                        {plans.map(plan => <option key={plan.id} value={plan.id}>
+                                            {plan.name}{plan.price !== null ? ' · ' + plan.price + ' ' + (plan.currency || '') : ''}
+                                        </option>)}
+                                    </select></label>
+                                    <button className='premium-btn premium-btn--primary' type='button'
+                                        disabled={busy || !renewClaimId || !planId}
+                                        onClick={renew}>{localize('Renew membership')}</button>
+                                </div>
+                            )}
+                        </section>
+                    )}
+
                     {selected.profile.status === 'approved' && (
                         <section className='premium-section' aria-label={localize('Client access controls')}>
                             <h3>{localize('Access and trading')}</h3>
@@ -258,7 +424,7 @@ const PremiumClientsPage = () => {
                         </section>
                     )}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-                        {!selected.access_controls?.access_revoked_at && !['removed', 'banned'].includes(selected.profile.status) && (
+                        {!selected.access_controls?.access_revoked_at && ['pending_approval', 'rejected', 'suspended'].includes(selected.profile.status) && (
                             <>
                                 <button
                                     className='premium-btn premium-btn--primary'
@@ -272,7 +438,7 @@ const PremiumClientsPage = () => {
                                 >
                                     <BadgeCheck size={14} /> {localize('Approve access')}
                                 </button>
-                                <button
+                                {selected.profile.status === 'pending_approval' && <button
                                     className='premium-btn premium-btn--ghost'
                                     disabled={busy}
                                     onClick={() =>
@@ -283,7 +449,10 @@ const PremiumClientsPage = () => {
                                     }
                                 >
                                     <XCircle size={14} /> {localize('Reject')}
-                                </button>
+                                </button>}
+                            </>
+                        )}
+                        {selected.profile.status === 'approved' && (
                                 <button
                                     className='premium-btn premium-btn--ghost'
                                     disabled={busy}
@@ -296,14 +465,13 @@ const PremiumClientsPage = () => {
                                 >
                                     <ShieldOff size={14} /> {localize('Suspend')}
                                 </button>
-                            </>
                         )}
                         {!['removed', 'banned'].includes(selected.profile.status) && (
                             <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => {
                                 if (!window.confirm(localize('Delete this membership? The client loses access and must reapply.'))) return;
-                                void act(() => premiumAdminAction('client_remove', { user_id: selected.profile.id }), localize('Membership removed.'));
+                                void act(() => premiumAdminAction('client_remove', { user_id: selected.profile.id }), localize('Membership removed.'), true);
                             }}>
-                                <Trash2 size={14} /> {localize('Delete client')}
+                                <Trash2 size={14} /> {localize('Remove membership')}
                             </button>
                         )}
                         {selected.profile.status !== 'banned' && (
@@ -330,12 +498,13 @@ const PremiumClientsPage = () => {
                                         <button
                                             className='premium-btn premium-btn--secondary'
                                             disabled={busy}
-                                            onClick={() =>
-                                                act(
+                                            onClick={() => {
+                                                if (!window.confirm(localize('Confirm you verified this payment independently against the actual receipt or transfer.'))) return;
+                                                void act(
                                                     () => premiumAdminAction('review_claim', { claim_id: claim.id, outcome: 'verified' }),
-                                                    'Payment marked verified (independent evidence required before issuing a code).'
-                                                )
-                                            }
+                                                    'Payment marked verified. Choose the paid term to renew an expired membership.'
+                                                );
+                                            }}
                                         >
                                             {localize('Verify')}
                                         </button>
@@ -365,14 +534,15 @@ const PremiumClientsPage = () => {
                                     <strong>{sub.plan_name}</strong> · {sub.status} · {new Date(sub.starts_at).toLocaleDateString()} →{' '}
                                     {new Date(sub.expires_at).toLocaleDateString()} ({sub.source})
                                 </div>
-                                {['active', 'expired'].includes(sub.status) && (
+                                {selected.profile.status === 'approved' && !selected.access_controls?.access_revoked_at &&
+                                    sub.status === 'active' && Date.parse(sub.starts_at) <= now && Date.parse(sub.expires_at) > now && (
                                     <>
                                         <button
                                             className='premium-btn premium-btn--ghost'
                                             disabled={busy}
                                             onClick={() =>
                                                 act(
-                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'week', count: 1, reason: '1-week extension' }),
+                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'week', count: 1, request_id: globalThis.crypto?.randomUUID?.(), reason: '1-week extension' }),
                                                     'Extended by 1 week.'
                                                 )
                                             }
@@ -384,7 +554,7 @@ const PremiumClientsPage = () => {
                                             disabled={busy}
                                             onClick={() =>
                                                 act(
-                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'month', count: 1, reason: '1-month extension' }),
+                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'month', count: 1, request_id: globalThis.crypto?.randomUUID?.(), reason: '1-month extension' }),
                                                     'Extended by 1 month.'
                                                 )
                                             }
@@ -396,7 +566,7 @@ const PremiumClientsPage = () => {
                                             disabled={busy}
                                             onClick={() =>
                                                 act(
-                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'year', count: 1, reason: '1-year extension' }),
+                                                    () => premiumAdminAction('extend_subscription', { subscription_id: sub.id, unit: 'year', count: 1, request_id: globalThis.crypto?.randomUUID?.(), reason: '1-year extension' }),
                                                     'Extended by 1 year.'
                                                 )
                                             }

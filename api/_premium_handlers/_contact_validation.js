@@ -151,6 +151,68 @@ const normalizeDestination = (channelType, raw) => {
     }
 };
 
+// Accept only the reduced, metadata-stripped PNG format produced by the Admin picker.
+// Bound size, dimensions, chunk count and color format before storing or publishing it.
+const MAX_ICON_LENGTH = 12000;
+const MAX_ICON_DIMENSION = 96;
+const PNG_PREFIX = 'data:image/png;base64,';
+const PNG_SIGNATURE = '\x89PNG\r\n\x1a\n';
+const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, index) => {
+    let value = index;
+    for (let count = 0; count < 8; count++) value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    return value;
+});
+
+const normalizeContactIconImage = value => {
+    if (typeof value !== 'string' || value.length > MAX_ICON_LENGTH || !value.startsWith(PNG_PREFIX)) return null;
+    const payload = value.slice(PNG_PREFIX.length);
+    if (!payload || payload.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) return null;
+    let raw;
+    try {
+        raw = atob(payload);
+        if (btoa(raw) !== payload) return null;
+    } catch {
+        return null;
+    }
+    if (!raw.startsWith(PNG_SIGNATURE)) return null;
+
+    const u32At = i => (((raw.charCodeAt(i) << 24) >>> 0) +
+        (raw.charCodeAt(i + 1) << 16) + (raw.charCodeAt(i + 2) << 8) + raw.charCodeAt(i + 3));
+    let sawHeader = false;
+    let sawPixels = false;
+    for (let offset = 8; offset <= raw.length - 12;) {
+        const length = u32At(offset);
+        const end = offset + length + 12;
+        if (end > raw.length) return null;
+        let crc = 0xffffffff;
+        for (let i = offset + 4; i < end - 4; i++) {
+            crc = CRC_TABLE[(crc ^ raw.charCodeAt(i)) & 0xff] ^ (crc >>> 8);
+        }
+        if (((crc ^ 0xffffffff) >>> 0) !== u32At(end - 4)) return null;
+        const type = raw.slice(offset + 4, offset + 8);
+        if (type === 'IHDR') {
+            if (offset !== 8 || length !== 13) return null;
+            const width = u32At(offset + 8);
+            const height = u32At(offset + 12);
+            const mode = raw.charCodeAt(offset + 17);
+            if (width < 1 || height < 1 || width > MAX_ICON_DIMENSION || height > MAX_ICON_DIMENSION ||
+                raw.charCodeAt(offset + 16) !== 8 || (mode !== 2 && mode !== 6) ||
+                raw.slice(offset + 18, offset + 21) !== '\x00\x00\x00') return null;
+            sawHeader = true;
+        } else if (!sawHeader) {
+            return null;
+        } else if (type === 'IDAT') {
+            if (length > 0) sawPixels = true;
+        } else if (type === 'IEND') {
+            return length === 0 && sawPixels && end === raw.length ? value : null;
+        } else {
+            return null;
+        }
+        offset = end;
+    }
+    return null;
+};
+
 const validateChannelPayload = payload => {
     const errors = [];
     const type = clean(payload?.channel_type).toLowerCase();
@@ -167,6 +229,13 @@ const validateChannelPayload = payload => {
 
     const icon = clean(payload?.icon_name);
     if (icon && !/^[a-z0-9_-]{1,40}$/.test(icon)) errors.push('Icon must be a registered local icon id');
+
+    const iconImage = payload?.icon_image == null || payload.icon_image === ''
+        ? null
+        : normalizeContactIconImage(payload.icon_image);
+    if (payload?.icon_image != null && payload.icon_image !== '' && !iconImage) {
+        errors.push('Uploaded icon must be a supported PNG no larger than 96 × 96 pixels');
+    }
 
     let destination = null;
     if (ALLOWED_TYPES.includes(type)) {
@@ -187,6 +256,7 @@ const validateChannelPayload = payload => {
             description: description || null,
             destination,
             icon_name: icon || null,
+            icon_image: iconImage,
             sort_order: sortOrder,
         },
     };
@@ -195,5 +265,6 @@ const validateChannelPayload = payload => {
 module.exports = {
     ALLOWED_TYPES,
     normalizeDestination,
+    normalizeContactIconImage,
     validateChannelPayload,
 };

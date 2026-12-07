@@ -3,6 +3,7 @@ import * as deriv from '../../api/_premium_handlers/_deriv.js';
 import { GOLD_MIN_SETTING, GOLD_SYMBOL, goldCatalog, goldDurationSupported, goldMarketIsOpen, goldMinimum,
     goldTradingHours, nextGoldRecheck } from '../../src/lib/range-trader/gold-rise-fall.js';
 import { getAppSettings } from '../../api/_premium_handlers/_prem.js';
+import { authorizePurchase } from '../../api/_premium_handlers/_purchase_authorization.js';
 import { SIGNAL_LAB_MIN_SECONDS } from '../../api/_premium_handlers/_signal_lab_schedule.js';
 import { decryptSecret, serviceClient } from '../../api/_premium_handlers/_prem.js';
 import {
@@ -47,6 +48,7 @@ const entryFailure = (cause: unknown, entryStage: EntryStage) =>
 
 type BrokerPurchase = Awaited<ReturnType<typeof deriv.buyContract>>;
 type Acknowledgement = { intentId: string; purchase: BrokerPurchase; quotedExpiry: number | null };
+type UnsentPurchase = { intentId: string; reason: string };
 type Configuration = TradingLabStakeConfig & {
     duration: number;
     signal_duration_override?: boolean;
@@ -292,6 +294,30 @@ export class RiseFallSession extends DurableObject {
         if (!result?.success) throw new Error('Could not stop this Rise/Fall session.');
     }
 
+    private async cancelUnsentPurchase(session: Session, unsent: UnsentPurchase) {
+        const client = serviceClient();
+        checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
+            .eq('id', unsent.intentId).eq('session_id', session.id).eq('status', 'in_flight'));
+        if (!RUNNING.includes(session.status)) {
+            await this.storage.deleteAlarm();
+        } else if (unsent.reason === 'requote') {
+            // Requote the full term without an unresolved intent.
+            await this.storage.setAlarm(Date.now() + 1000);
+        } else {
+            const shared = unsent.reason === 'denied' && this.signalLab
+                ? await this.signalLabStopReason(session.id) : null;
+            const reasons: Record<string, string> = {
+                expired: 'subscription_inactive',
+                start_expired: 'rise_fall_start_expired',
+                purchase_paused: 'purchase_control_or_limit',
+                unavailable: 'purchase_authorization_unavailable',
+            };
+            await this.stop(session, shared ?? reasons[unsent.reason] ?? 'purchase_control_or_limit');
+            await this.storage.deleteAlarm();
+        }
+        await this.storage.delete('unsentPurchase');
+    }
+
     private async persistAcknowledgement(session: Session, ack: Acknowledgement) {
         const client = serviceClient();
         const purchase = ack.purchase;
@@ -365,6 +391,14 @@ export class RiseFallSession extends DurableObject {
         const ack = await this.storage.get<Acknowledgement>('ack');
         if (ack) {
             await this.persistAcknowledgement(session, ack);
+            return;
+        }
+
+        const unsent = await this.storage.get<UnsentPurchase>('unsentPurchase');
+        if (unsent) {
+            // A temporary DB outage must not turn a known local denial into a
+            // broker outcome-unknown receipt on the recovery alarm.
+            await this.cancelUnsentPurchase(session, unsent);
             return;
         }
 
@@ -551,47 +585,33 @@ export class RiseFallSession extends DurableObject {
             }
             checked(await client.from('bot_sessions').update({ current_stake: stake, last_error: null })
                 .eq('id', session.id).eq('generation', session.generation));
-            // The final status read also checks fresh member authority and the previous
-            // epoch. No additional round trip on the offline purchase fast path.
-            const authorization = await client.rpc('fn_premium_existing_bot_dispatch_allowed', {
-                p_session_id: session.id, p_expected_generation: session.generation, p_signal_lab: this.signalLab,
-            });
-            if (authorization.error || authorization.data !== true) {
-                checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
-                    .eq('id', intent.id).eq('status', 'in_flight'));
-                // Preserve immediate settlement-limit status for a shared Signal Lab stop.
-                // The additional lookup happens only on denial, not on the purchase path.
-                if (!authorization.error && this.signalLab) {
-                    const reason = await this.signalLabStopReason(session.id);
-                    if (reason) {
-                        await this.stop(session, reason);
-                        await this.storage.deleteAlarm();
-                    }
-                }
-                // Otherwise the installed wake reconciles the stopped/denied run or
-                // revalidates authorization after a temporary database failure.
-                return;
-            }
-            if (syncDeadline !== null && Date.now() >= syncDeadline) {
-                checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
-                    .eq('id', intent.id).eq('status', 'in_flight'));
-                await this.stop(session, 'rise_fall_start_expired');
-                await this.storage.deleteAlarm();
-                return;
-            }
-            if (this.signalLab && alignExpiry &&
-                !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
-                checked(await client.from('trade_intents').update({ status: 'cancelled', resolved_at: iso(Date.now()) })
-                    .eq('id', intent.id).eq('status', 'in_flight'));
-                // Requote the full term on the next wake without submitting the
-                // now-too-short aligned quote or leaving an unresolved intent.
-                await this.storage.setAlarm(Date.now() + 1000);
-                return;
-            }
             let purchase: BrokerPurchase;
             try {
-                purchase = await deriv.buyContract(creds, { proposal_id: quote.id, max_price: stake }, socket);
+                purchase = await deriv.buyContract(creds, {
+                    proposal_id: quote.id,
+                    max_price: stake,
+                    authorize: async () => {
+                        const authorization = await authorizePurchase(client, {
+                            userId: session.user_id, engine: this.signalLab ? 'signal_lab' : 'rise_fall',
+                            sessionId: session.id, generation: session.generation,
+                        });
+                        if (authorization.reason) return authorization;
+                        if (syncDeadline !== null && Date.now() >= syncDeadline) return { reason: 'start_expired' };
+                        if (this.signalLab && alignExpiry &&
+                            !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
+                            return { reason: 'requote' };
+                        }
+                        return authorization;
+                    },
+                }, socket);
             } catch (error) {
+                const authorization = (error as { purchaseAuthorization?: string })?.purchaseAuthorization;
+                if (authorization) {
+                    const unsent = { intentId: intent.id, reason: authorization };
+                    await this.storage.put('unsentPurchase', unsent);
+                    await this.cancelUnsentPurchase(session, unsent);
+                    return;
+                }
                 if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode) {
                     checked(await client.from('trade_intents').update({ status: 'rejected', resolved_at: iso(Date.now()) }).eq('id', intent.id));
                     await this.stop(session, 'deriv_buy_rejected');

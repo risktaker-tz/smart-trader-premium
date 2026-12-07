@@ -76,6 +76,7 @@ const getConnection = async (supabase, userId, connectionId) => {
         creds: {
             token: decryptSecret(connection.encrypted_token, connection.token_iv, connection.token_tag),
             connectionId: connection.id,
+            userId,
             loginid: connection.loginid,
             is_virtual: connection.is_virtual,
             currency: connection.currency,
@@ -112,6 +113,7 @@ const resolveSessionConnection = async (supabase, session) => {
         creds: {
             token: decryptSecret(row.encrypted_token, row.token_iv, row.token_tag),
             connectionId: row.id,
+            userId: session.user_id,
             loginid: row.loginid,
             is_virtual: row.is_virtual,
             currency: row.currency,
