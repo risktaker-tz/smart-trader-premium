@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { BadgeCheck, ChartNoAxesCombined, CloudLightning, ShieldCheck, UserRoundCheck } from 'lucide-react';
-import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import './premium-cinema.scss';
+
+const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
+const TRANSPARENT_MARK = `${BASE}/custom-logos/gilded-porcelain-gold-rim.png`;
 
 const BENEFITS = [
     { label: 'Approved strategy tools', Icon: ChartNoAxesCombined },
@@ -61,7 +63,7 @@ export const PremiumMembersCinema = () => {
             aria-label='Smart Traders Premium membership benefits'
         >
             <div className='mkt-hero__panel-head'>
-                <img className='mkt-cinema__logo' src={SMART_TRADERS_MARK_SRC} alt='' aria-hidden='true' />
+                <img className='mkt-cinema__logo' src={TRANSPARENT_MARK} alt='' aria-hidden='true' />
                 <div className='mkt-hero__panel-id'>
                     <strong>Smart Traders Premium</strong>
                     <span>Members-only trading workspace</span>
