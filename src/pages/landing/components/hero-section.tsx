@@ -14,7 +14,7 @@ const panelItems = [
 ];
 
 const HeroSection = () => {
-    const { handleLogin, handleSignUp } = useAuthActions();
+    const { handleLogin, handleSignUp, signupPending, signupUnavailable } = useAuthActions();
 
     return (
         <section className="hero-section" data-section="hero">
@@ -43,10 +43,12 @@ const HeroSection = () => {
                             type="button"
                             className="hero-section__button hero-section__button--ghost"
                             onClick={handleSignUp}
+                            disabled={signupPending}
                         >
                             Create Deriv account
                         </button>
                     </div>
+                    {signupUnavailable && <p role="alert">Deriv signup is unavailable. Please try again.</p>}
                     <ul className="hero-section__points">
                         <li>
                             <svg viewBox="0 0 16 16" aria-hidden="true">

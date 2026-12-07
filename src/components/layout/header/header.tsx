@@ -7,7 +7,7 @@ import { useOauth2 } from '@/hooks/auth/useOauth2';
 import { useApiBase } from '@/hooks/useApiBase';
 import { useStore } from '@/hooks/useStore';
 import { generateDerivOAuthUrl } from '@/utils/deriv-oauth';
-import { APP_SETTINGS_CHANGED_EVENT, getAffiliateLinkFromDatabase, getAppSetting } from '@/utils/supabase/appSettings';
+import { useDerivSignup } from '@/hooks/useDerivSignup';
 import { upsertUserActivity } from '@/utils/supabase/userActivity';
 import { Localize } from '@deriv-com/translations';
 import { Header, useDevice, Wrapper } from '@deriv-com/ui';
@@ -18,9 +18,6 @@ import MenuItems from './menu-items';
 import MobileMenu from './mobile-menu';
 import PriceDisplay from './price-display';
 import './header.scss';
-
-// Default fallback affiliate link
-const DEFAULT_AFFILIATE_LINK = 'https://track.deriv.com/_lrL8kwhR7KH1hit6RV3zsGNd7ZgqdRLk/1/';
 
 const getStoredActiveLoginid = () => {
     if (typeof window === 'undefined') return '';
@@ -76,15 +73,13 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
     const { client, run_panel } = useStore() ?? {};
     const [authTimeout, setAuthTimeout] = useState(false);
     const [isAccountSwitching, setIsAccountSwitching] = useState(false);
-    const [affiliateLink, setAffiliateLink] = useState<string>(DEFAULT_AFFILIATE_LINK);
-    const [openSignupInNewTab, setOpenSignupInNewTab] = useState(true);
+    const { handleSignUp, signupPending, signupUnavailable } = useDerivSignup();
     const [storedActiveLoginid, setStoredActiveLoginid] = useState('');
     const [storedActiveAccount, setStoredActiveAccount] = useState(getStoredActiveAccountSnapshot);
 
     // Get bot running state to disable account switching
     const is_bot_running = run_panel?.is_running ?? false;
 
-    // Fetch affiliate link from database on mount
     useEffect(() => {
         const refreshStoredAccount = () => {
             setStoredActiveLoginid(getStoredActiveLoginid());
@@ -96,25 +91,9 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
         window.addEventListener('accountChanged', refreshStoredAccount as EventListener);
         window.addEventListener('storage', refreshStoredAccount);
 
-        const fetchLink = async () => {
-            try {
-                const link = await getAffiliateLinkFromDatabase();
-                if (link) {
-                    setAffiliateLink(link);
-                }
-                const signupNewTab = await getAppSetting('signup_new_tab');
-                setOpenSignupInNewTab(signupNewTab !== 'false');
-            } catch (error) {
-                console.error('Failed to fetch affiliate link:', error);
-            }
-        };
-        void fetchLink();
-        window.addEventListener(APP_SETTINGS_CHANGED_EVENT, fetchLink);
-
         return () => {
             window.removeEventListener('accountChanged', refreshStoredAccount as EventListener);
             window.removeEventListener('storage', refreshStoredAccount);
-            window.removeEventListener(APP_SETTINGS_CHANGED_EVENT, fetchLink);
         };
     }, []);
 
@@ -228,25 +207,6 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
         }
     }, [setIsAuthorizing]);
 
-    const handleSignUp = useCallback(async () => {
-        const reservedTab = openSignupInNewTab ? window.open('', '_blank') : null;
-        const latestAffiliateLink = (await getAffiliateLinkFromDatabase()) || affiliateLink;
-        const latestSignupNewTab = await getAppSetting('signup_new_tab');
-        const shouldOpenNewTab = latestSignupNewTab === null ? openSignupInNewTab : latestSignupNewTab !== 'false';
-
-        if (shouldOpenNewTab) {
-            if (reservedTab) {
-                reservedTab.opener = null;
-                reservedTab.location.href = latestAffiliateLink;
-            } else {
-                window.location.href = latestAffiliateLink;
-            }
-        } else {
-            reservedTab?.close();
-            window.location.href = latestAffiliateLink;
-        }
-    }, [affiliateLink, openSignupInNewTab]);
-
     const renderAccountSection = useCallback(() => {
         // Show account switcher and logout when user is fully authenticated
         if (has_logged_in_account) {
@@ -277,9 +237,12 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
                     <Button tertiary onClick={handleLogin}>
                         <Localize i18n_default_text='Log in' />
                     </Button>
-                    <Button tertiary onClick={handleSignUp}>
+                    <Button tertiary onClick={handleSignUp} disabled={signupPending}>
                         <Localize i18n_default_text='Sign up' />
                     </Button>
+                    {signupUnavailable && (
+                        <span role='alert'><Localize i18n_default_text='Deriv signup is unavailable. Please try again.' /></span>
+                    )}
                 </div>
             );
         }
@@ -306,6 +269,8 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
         is_bot_running,
         handleLogin,
         handleSignUp,
+        signupPending,
+        signupUnavailable,
         isAccountSwitching,
     ]);
 

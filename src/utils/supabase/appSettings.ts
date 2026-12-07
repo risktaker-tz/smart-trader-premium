@@ -1,3 +1,4 @@
+import { normalizeDerivAffiliateUrl } from '../../lib/deriv-affiliate.js';
 import { adminRpc } from './adminApi';
 import { supabase } from './client';
 
@@ -16,7 +17,7 @@ export const DEFAULT_APP_SETTINGS = {
         typeof window !== 'undefined'
             ? `${window.location.origin}${process.env.PREMIUM_BASE_PATH || '/premium'}/callback`
             : 'https://dsmarttraders.com/premium/callback',
-    affiliate_link: 'https://track.deriv.com/_lrL8kwhR7KH1hit6RV3zsGNd7ZgqdRLk/1/',
+    affiliate_link: '',
     oauth_scopes: 'trade payment',
     support_contact: '',
     community_whatsapp_link: 'https://chat.whatsapp.com/K8hf56D3cHXK17BlyxUJaI',
@@ -145,7 +146,6 @@ export const upsertAppSetting = async (key: string, value: string, description?:
         const success = data === true;
         if (success) {
             if (key === 'app_id') cachedAppId = null;
-            if (key === 'affiliate_link') cachedAffiliateLink = null;
             notifyAppSettingsChanged(key);
         }
 
@@ -156,13 +156,11 @@ export const upsertAppSetting = async (key: string, value: string, description?:
     }
 };
 
-// Cached values to avoid repeated database calls
+// App ID cache (signup deliberately resolves its affiliate link fresh).
 let cachedAppId: string | null = null;
-let cachedAffiliateLink: string | null = null;
 
 const invalidateAppSettingsCache = (key?: string): void => {
     if (!key || key === 'app_id') cachedAppId = null;
-    if (!key || key === 'affiliate_link') cachedAffiliateLink = null;
 };
 
 /**
@@ -195,26 +193,30 @@ export const getAppIdFromDatabase = async (): Promise<string | null> => {
 };
 
 /**
- * Get the affiliate link from database with caching
+ * Resolve the approved public signup destination fresh each time. Both
+ * landing and header signup handlers call this immediately before navigation.
  */
 export const getAffiliateLinkFromDatabase = async (): Promise<string | null> => {
-    // Return cached value if available
-    if (cachedAffiliateLink) {
-        return cachedAffiliateLink;
-    }
-
+    const base = (process.env.PREMIUM_BASE_PATH || '/premium').replace(/\/$/, '');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3500);
     try {
-        const dbAffiliateLink = await getAppSetting('affiliate_link');
-        if (dbAffiliateLink) {
-            cachedAffiliateLink = dbAffiliateLink;
-            return dbAffiliateLink;
+        const response = await fetch(`${base}/api/premium/config?view=affiliate`, {
+            cache: 'no-store',
+            credentials: 'omit',
+            signal: controller.signal,
+        });
+        if (response.ok) {
+            const payload = await response.json();
+            const link = normalizeDerivAffiliateUrl(payload?.affiliate_link);
+            if (link) return link;
         }
     } catch {
-        // Public clients may not have direct read access; fallbacks keep signup functional.
+        // Never redirect to a different or stale destination.
+    } finally {
+        clearTimeout(timeout);
     }
-
-    // Fallback to hardcoded value
-    return DEFAULT_APP_SETTINGS.affiliate_link;
+    return null;
 };
 
 /**
