@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import './utils/browser-compat';
 import { configure } from 'mobx';
 import ReactDOM from 'react-dom/client';
@@ -44,17 +45,17 @@ const withTimeout = <T,>(promise: Promise<T>, timeout_ms: number): Promise<T | n
     ]);
 
 const ensureDefaultAppSettings = () => {
-    if (!localStorage.getItem('config.app_id')) {
-        localStorage.setItem('config.app_id', DEFAULT_APP_SETTINGS.app_id);
+    if (!localStorage.getItem(premiumDerivKey('config.app_id'))) {
+        localStorage.setItem(premiumDerivKey('config.app_id'), DEFAULT_APP_SETTINGS.app_id);
     }
-    localStorage.removeItem('config.legacy_app_id');
-    if (!localStorage.getItem('config.redirect_url')) {
-        localStorage.setItem('config.redirect_url', DEFAULT_APP_SETTINGS.redirect_url);
+    localStorage.removeItem(premiumDerivKey('config.legacy_app_id'));
+    if (!localStorage.getItem(premiumDerivKey('config.redirect_url'))) {
+        localStorage.setItem(premiumDerivKey('config.redirect_url'), DEFAULT_APP_SETTINGS.redirect_url);
     }
-    if (!localStorage.getItem('config.oauth_scopes')) {
-        localStorage.setItem('config.oauth_scopes', DEFAULT_APP_SETTINGS.oauth_scopes);
+    if (!localStorage.getItem(premiumDerivKey('config.oauth_scopes'))) {
+        localStorage.setItem(premiumDerivKey('config.oauth_scopes'), DEFAULT_APP_SETTINGS.oauth_scopes);
     } else {
-        localStorage.setItem('config.oauth_scopes', normalizeDerivOAuthScopes(localStorage.getItem('config.oauth_scopes')));
+        localStorage.setItem(premiumDerivKey('config.oauth_scopes'), normalizeDerivOAuthScopes(localStorage.getItem(premiumDerivKey('config.oauth_scopes'))));
     }
 };
 
@@ -69,9 +70,9 @@ const ensureDefaultAppSettings = () => {
 const initializeAppSettings = async () => {
     ensureDefaultAppSettings();
 
-    const currentLocalStorageAppId = localStorage.getItem('config.app_id');
-    const currentLocalStorageRedirectUrl = localStorage.getItem('config.redirect_url');
-    const currentLocalStorageOauthScopes = localStorage.getItem('config.oauth_scopes');
+    const currentLocalStorageAppId = localStorage.getItem(premiumDerivKey('config.app_id'));
+    const currentLocalStorageRedirectUrl = localStorage.getItem(premiumDerivKey('config.redirect_url'));
+    const currentLocalStorageOauthScopes = localStorage.getItem(premiumDerivKey('config.oauth_scopes'));
     
     try {
         // Fetch Deriv OAuth settings from Supabase database.
@@ -97,14 +98,14 @@ const initializeAppSettings = async () => {
         if (appId) {
             // Only update localStorage if the value is different (avoid unnecessary writes)
             if (appId !== currentLocalStorageAppId) {
-                localStorage.setItem('config.app_id', appId);
+                localStorage.setItem(premiumDerivKey('config.app_id'), appId);
             }
         }
         if (redirectUrl && redirectUrl !== currentLocalStorageRedirectUrl) {
-            localStorage.setItem('config.redirect_url', redirectUrl);
+            localStorage.setItem(premiumDerivKey('config.redirect_url'), redirectUrl);
         }
         if (oauthScopes && oauthScopes !== currentLocalStorageOauthScopes) {
-            localStorage.setItem('config.oauth_scopes', oauthScopes);
+            localStorage.setItem(premiumDerivKey('config.oauth_scopes'), oauthScopes);
         }
         // If dbAppId is null/empty, keep existing localStorage value (don't clear it)
     } catch (error) {

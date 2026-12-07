@@ -1,17 +1,17 @@
 import { useFormik } from 'formik';
 import { getAppId, getDefaultAppIdAndUrl, getSocketURL } from '@/components/shared';
 import { Button, Input, Text } from '@deriv-com/ui';
-import { LocalStorageConstants } from '@deriv-com/utils';
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import './endpoint.scss';
 const Endpoint = () => {
     const formik = useFormik({
         initialValues: {
-            appId: localStorage.getItem(LocalStorageConstants.configAppId) ?? getAppId(),
-            serverUrl: localStorage.getItem(LocalStorageConstants.configServerURL) ?? getSocketURL(),
+            appId: localStorage.getItem(premiumDerivKey('config.app_id')) ?? getAppId(),
+            serverUrl: localStorage.getItem(premiumDerivKey('config.server_url')) ?? getSocketURL(),
         },
         onSubmit: values => {
-            localStorage.setItem(LocalStorageConstants.configServerURL, values.serverUrl);
-            localStorage.setItem(LocalStorageConstants.configAppId, values.appId.toString());
+            localStorage.setItem(premiumDerivKey('config.server_url'), values.serverUrl);
+            localStorage.setItem(premiumDerivKey('config.app_id'), values.appId.toString());
             formik.resetForm({ values });
         },
         validate: values => {
@@ -61,8 +61,8 @@ const Endpoint = () => {
                         color='black'
                         onClick={() => {
                             const { server_url, app_id } = getDefaultAppIdAndUrl();
-                            localStorage.setItem(LocalStorageConstants.configServerURL, server_url);
-                            localStorage.setItem(LocalStorageConstants.configAppId, app_id.toString());
+                            localStorage.setItem(premiumDerivKey('config.server_url'), server_url);
+                            localStorage.setItem(premiumDerivKey('config.app_id'), app_id.toString());
 
                             formik.resetForm({
                                 values: {

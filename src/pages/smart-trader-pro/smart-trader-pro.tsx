@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
 import { observer } from 'mobx-react-lite';
@@ -433,7 +434,7 @@ const SmartTraderPro = observer(({ onNavigate }: TSmartTraderProProps) => {
 
     const symbol = chart_store?.symbol || 'R_100';
     const accountInfo = api_base?.account_info as { currency?: string; loginid?: string } | undefined;
-    const currency = accountInfo?.currency || localStorage.getItem('currency') || 'USD';
+    const currency = accountInfo?.currency || localStorage.getItem(premiumDerivKey('currency')) || 'USD';
     const isAuthenticated = Boolean(V2GetActiveToken());
     const digits = Array.isArray(streamDigits) ? streamDigits : [];
     const quotes = Array.isArray(streamQuotes) ? streamQuotes : [];

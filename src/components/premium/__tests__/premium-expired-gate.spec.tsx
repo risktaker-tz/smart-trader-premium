@@ -10,10 +10,10 @@ jest.mock("../premium-context", () => ({
 
 const getAccess = usePremiumAccess as jest.Mock;
 const refresh = jest.fn();
-function view(state: string, membership_expired?: boolean) {
+function view(state: string, membership_expired?: boolean, deriv_identity_suspended = false) {
   getAccess.mockReturnValue({
     state,
-    me: { membership_expired, trading: {} },
+    me: { membership_expired, deriv_identity_suspended, trading: {} },
     refresh,
   });
   render(
@@ -60,4 +60,11 @@ test.each(["signed_out", "restricted"])(
 test("active members still get the paid workspace", () => {
   view("approved", false);
   expect(screen.getByText("Paid workspace")).toBeVisible();
+});
+
+test("a Deriv suspension offers administrator help without loading the workspace", () => {
+  view("restricted", false, true);
+  expect(screen.getByRole("heading", { name: "Premium access suspended" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Refresh membership status" })).toBeVisible();
+  expect(screen.queryByText("Paid workspace")).not.toBeInTheDocument();
 });

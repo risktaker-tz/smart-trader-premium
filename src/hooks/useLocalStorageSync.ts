@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { useEffect, useRef, useState } from 'react';
 import {
     removeSessionToken as removeSessionTokenUtil,
@@ -44,7 +45,7 @@ export const useLocalStorageSync = () => {
     useEffect(() => {
         const handleStorageChange = (event: StorageEvent) => {
             // Only handle session_token changes
-            if (event.key !== 'session_token') {
+            if (event.key !== premiumDerivKey('session_token')) {
                 return;
             }
 

@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { DERIV_PUBLIC_WS_URL, DERIV_REST_BASE_URL, getDerivAppIds, getDerivWebSocketAppIds } from './deriv-api-config';
 import { createCopyPurchaseRouter } from '@/services/copy-purchase-router';
 
@@ -1257,7 +1258,7 @@ class DerivV1CompatibilityClient {
             last_error = result.error;
         }
 
-        if (typeof localStorage !== 'undefined' && localStorage.getItem('auth.api_mode') === 'deriv_v1') {
+        if (typeof localStorage !== 'undefined' && localStorage.getItem(premiumDerivKey('auth.api_mode')) === 'deriv_v1') {
             return { authorize: null, error: last_error };
         }
 

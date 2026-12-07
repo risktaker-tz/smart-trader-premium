@@ -1,3 +1,4 @@
+const { normalizeBrokerAccounts, checkDerivIdentity, identityError } = require('./_deriv_identity');
 const {
     consumeRateLimit,
     decryptSecret,
@@ -78,6 +79,13 @@ module.exports = async (req, res) => {
             if (!Array.isArray(accounts) || accounts.length === 0) {
                 return sendJson(res, 400, { error: 'No Deriv accounts found for this token' });
             }
+            const identityAccounts = normalizeBrokerAccounts({ data: accounts });
+            if (identityAccounts.length === 0) return sendJson(res, 502, { error: 'Deriv could not verify this account' });
+            const identity = await checkDerivIdentity(supabase, user.id, identityAccounts);
+            if (identity.code !== 'DERIV_IDENTITY_MATCHED') {
+                const denied = identityError(identity);
+                return sendJson(res, denied.status, denied.body);
+            }
             const chosenLoginid = String(body?.loginid || (oauth ? '' : accounts[0]?.loginid) || '').trim();
             if (oauth && !chosenLoginid) {
                 return sendJson(res, 400, { error: 'Choose a Deriv account first' });
@@ -87,6 +95,9 @@ module.exports = async (req, res) => {
 
             const loginid = String(account.loginid || '');
             if (!isDerivLoginid(loginid)) return sendJson(res, 400, { error: 'Invalid account id' });
+            if (!identity.account_ids?.includes(loginid.toUpperCase())) {
+                return sendJson(res, 403, { error: 'Reconnect through Premium Deriv sign-in to use a newly added account.' });
+            }
             const isVirtual = account.is_virtual === 1 || account.is_virtual === true ||
                 String(account.account_type || account.type || account.group || '').toLowerCase() === 'demo';
             if (practiceOnly && !isVirtual) return sendJson(res, 400, { error: 'Choose a Demo account first' });

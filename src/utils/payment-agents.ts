@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { DERIV_REST_BASE_URL, getDerivAppId } from '@/external/bot-skeleton/services/api/deriv-api-config';
 
 type TStorageAccount = {
@@ -96,9 +97,9 @@ const normalizeAccounts = (raw: unknown): TStorageAccount[] => {
 
 const getTokenForLoginid = (loginid: string) => {
     const tokenSources = [
-        localStorage.getItem('tokenList'),
-        localStorage.getItem('accountsList'),
-        sessionStorage.getItem('account_token_map'),
+        localStorage.getItem(premiumDerivKey('tokenList')),
+        localStorage.getItem(premiumDerivKey('accountsList')),
+        sessionStorage.getItem(premiumDerivKey('account_token_map')),
     ];
 
     for (const source of tokenSources) {
@@ -114,27 +115,27 @@ const getTokenForLoginid = (loginid: string) => {
     }
 
     return (
-        localStorage.getItem('authToken') ||
-        localStorage.getItem('session_token') ||
-        localStorage.getItem('callback_token') ||
+        localStorage.getItem(premiumDerivKey('authToken')) ||
+        localStorage.getItem(premiumDerivKey('session_token')) ||
+        localStorage.getItem(premiumDerivKey('callback_token')) ||
         ''
     );
 };
 
 export const getActivePaymentAccount = (): TPaymentAccount | null => {
-    const loginid = localStorage.getItem('active_loginid') || sessionStorage.getItem('active_loginid') || '';
+    const loginid = localStorage.getItem(premiumDerivKey('active_loginid')) || sessionStorage.getItem(premiumDerivKey('active_loginid')) || '';
     if (!loginid) return null;
 
     const token = getTokenForLoginid(loginid);
     const accountSources = [
-        localStorage.getItem('client.accounts'),
-        localStorage.getItem('client_account_details'),
-        localStorage.getItem('clientAccounts'),
+        localStorage.getItem(premiumDerivKey('client.accounts')),
+        localStorage.getItem(premiumDerivKey('client_account_details')),
+        localStorage.getItem(premiumDerivKey('clientAccounts')),
     ];
     const accounts = accountSources.flatMap(source => normalizeAccounts(parseJson<unknown>(source, null)));
     const account = accounts.find(item => item?.loginid === loginid);
-    const currency = account?.currency || localStorage.getItem('currency') || 'USD';
-    const rawCountry = account?.country || localStorage.getItem('client.country') || '';
+    const currency = account?.currency || localStorage.getItem(premiumDerivKey('currency')) || 'USD';
+    const rawCountry = account?.country || localStorage.getItem(premiumDerivKey('client.country')) || '';
     const country = rawCountry && !['undefined', 'null'].includes(`${rawCountry}`.toLowerCase()) ? rawCountry : '';
     const isVirtual =
         loginid.toUpperCase().startsWith('VR') || account?.is_virtual === 1 || account?.is_virtual === true;

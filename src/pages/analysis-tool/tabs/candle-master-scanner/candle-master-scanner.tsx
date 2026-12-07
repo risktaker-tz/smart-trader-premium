@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import React from 'react';
 import Button from '@/components/shared_ui/button';
 import Input from '@/components/shared_ui/input';
@@ -354,9 +355,9 @@ const getScannerSettingsStorageKey = () => {
     const localStorage = safeStorage('localStorage');
     const sessionStorage = safeStorage('sessionStorage');
     const accountId =
-        localStorage?.getItem('active_loginid') ||
-        sessionStorage?.getItem('active_loginid') ||
-        localStorage?.getItem('selected_account_id') ||
+        localStorage?.getItem(premiumDerivKey('active_loginid')) ||
+        sessionStorage?.getItem(premiumDerivKey('active_loginid')) ||
+        localStorage?.getItem(premiumDerivKey('selected_account_id')) ||
         'guest';
 
     return `${SCANNER_SETTINGS_STORAGE_PREFIX}:${accountId}`;

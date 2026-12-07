@@ -1,3 +1,4 @@
+import { isVerifiedPremiumDerivAccount, premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import Cookies from 'js-cookie';
@@ -34,21 +35,25 @@ const Layout = observer(() => {
     // public marketing pages, the root Smart Traders app or administration.
     const isPremiumAppPath = /^\/premium\/(?:home|guides|materials|tutorials)(?:\/|$)/.test(pathname);
 
-    const isLoggedInCookie = Cookies.get('logged_state') === 'true';
+    const verifiedTradingSession = isVerifiedPremiumDerivAccount(
+        localStorage.getItem(premiumDerivKey('authToken')),
+        localStorage.getItem(premiumDerivKey('active_loginid'))
+    );
+    const isLoggedInCookie = Cookies.get(premiumDerivKey('logged_state')) === 'true';
     const isEndpointPage = pathname.includes('endpoint');
-    const checkClientAccount = JSON.parse(localStorage.getItem('clientAccounts') ?? '{}');
+    const checkClientAccount = JSON.parse(localStorage.getItem(premiumDerivKey('clientAccounts')) ?? '{}');
     const getQueryParams = new URLSearchParams(window.location.search);
     const currency = getQueryParams.get('account') ?? '';
-    const accountsList = JSON.parse(localStorage.getItem('accountsList') ?? '{}');
+    const accountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) ?? '{}');
     const isClientAccountsPopulated = Object.keys(accountsList).length > 0;
     const hasStoredTradingSession =
         isLoggedInCookie &&
         isClientAccountsPopulated &&
-        Boolean(localStorage.getItem('client_account_details') || localStorage.getItem('clientAccounts')) &&
-        Boolean(localStorage.getItem('authToken') || localStorage.getItem('session_token'));
+        Boolean(localStorage.getItem(premiumDerivKey('client_account_details')) || localStorage.getItem(premiumDerivKey('clientAccounts'))) &&
+        Boolean(localStorage.getItem(premiumDerivKey('authToken')) || localStorage.getItem(premiumDerivKey('session_token')));
     // Check if user is logged in - stored OAuth account data is enough to render the private shell
     // while the Deriv WebSocket reconnects in the background.
-    const isLoggedIn = !!(client?.is_logged_in || isAuthorized || hasStoredTradingSession);
+    const isLoggedIn = verifiedTradingSession && !!(client?.is_logged_in || isAuthorized || hasStoredTradingSession);
     const ifClientAccountHasCurrency =
         Object.values(checkClientAccount).some((account: any) => account.currency === currency) ||
         currency === 'demo' ||
@@ -82,7 +87,7 @@ const Layout = observer(() => {
             const accounts = api_accounts.flat();
             const hasMissingCurrency = accounts.some(data => {
                 if (!allCurrencies.has(data.currency)) {
-                    sessionStorage.setItem('query_param_currency', data.currency);
+                    sessionStorage.setItem(premiumDerivKey('query_param_currency'), data.currency);
                     return true;
                 }
                 return false;
@@ -97,7 +102,7 @@ const Layout = observer(() => {
                     missingTokenCurrency = acc.currency || '';
                     // Store the missing token's currency in session storage
                     if (missingTokenCurrency) {
-                        sessionStorage.setItem('query_param_currency', missingTokenCurrency);
+                        sessionStorage.setItem(premiumDerivKey('query_param_currency'), missingTokenCurrency);
                     }
                     break;
                 }
@@ -111,7 +116,7 @@ const Layout = observer(() => {
                     account_list_filter?.[0];
 
                 const accountCurrency =
-                    sessionStorage.getItem('query_param_currency') || account_list_?.currency || 'USD';
+                    sessionStorage.getItem(premiumDerivKey('query_param_currency')) || account_list_?.currency || 'USD';
                 const url = new URL(window.location.href);
                 if (!url.searchParams.has('account')) {
                     url.searchParams.set('account', accountCurrency);
@@ -149,7 +154,7 @@ const Layout = observer(() => {
         // This ensures the currency is available on the callback page
         setIsAuthenticating(true);
         if (currency) {
-            sessionStorage.setItem('query_param_currency', currency);
+            sessionStorage.setItem(premiumDerivKey('query_param_currency'), currency);
         }
 
         // Authentication is now handled by the OAuth flow

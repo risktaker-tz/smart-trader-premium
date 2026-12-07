@@ -1,7 +1,8 @@
+import { clearPremiumClientInformationCookie } from '@/utils/auth-utils';
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { action, computed, makeObservable, observable, runInAction } from 'mobx';
 import { getAppId, isEmptyObject } from '@/components/shared';
 import { isMultipliersOnly, isOptionsBlocked } from '@/components/shared/common/utility';
-import { removeCookies } from '@/components/shared/utils/storage/storage';
 import { observer } from '@/external/bot-skeleton';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import {
@@ -119,9 +120,9 @@ export default class ClientStore {
     populateAccountsFromAuthData = async () => {
         try {
             // Check multiple storage locations like Deriv does
-            const clientAccountDetails = localStorage.getItem('client_account_details') || 
-                                       localStorage.getItem('client.accounts') ||
-                                       localStorage.getItem('clientAccounts');
+            const clientAccountDetails = localStorage.getItem(premiumDerivKey('client_account_details')) ||
+                                       localStorage.getItem(premiumDerivKey('client.accounts')) ||
+                                       localStorage.getItem(premiumDerivKey('clientAccounts'));
             
             if (clientAccountDetails) {
                 const accountData = JSON.parse(clientAccountDetails);
@@ -146,8 +147,8 @@ export default class ClientStore {
                     this.setIsLoggedIn(true);
                     
                     // Set the active account with persistent currency
-                    const activeLoginid = localStorage.getItem('active_loginid') || 
-                                        localStorage.getItem('active_wallet_loginid');
+                    const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid')) ||
+                                        localStorage.getItem(premiumDerivKey('active_wallet_loginid'));
                     if (activeLoginid && accounts[activeLoginid]) {
                         this.setLoginId(activeLoginid);
                         this.setCurrency(accounts[activeLoginid].currency);
@@ -190,19 +191,19 @@ export default class ClientStore {
     persistAccounts = () => {
         try {
             // Store in multiple locations for compatibility
-            localStorage.setItem('client_account_details', JSON.stringify(this.account_list));
-            localStorage.setItem('client.accounts', JSON.stringify(this.accounts));
-            localStorage.setItem('clientAccounts', JSON.stringify(this.accounts));
+            localStorage.setItem(premiumDerivKey('client_account_details'), JSON.stringify(this.account_list));
+            localStorage.setItem(premiumDerivKey('client.accounts'), JSON.stringify(this.accounts));
+            localStorage.setItem(premiumDerivKey('clientAccounts'), JSON.stringify(this.accounts));
             
             // Store active account info
             if (this.loginid) {
-                localStorage.setItem('active_loginid', this.loginid);
-                localStorage.setItem('active_wallet_loginid', this.loginid);
+                localStorage.setItem(premiumDerivKey('active_loginid'), this.loginid);
+                localStorage.setItem(premiumDerivKey('active_wallet_loginid'), this.loginid);
             }
             
             // Store currency for persistence
             if (this.currency) {
-                localStorage.setItem('currency', this.currency);
+                localStorage.setItem(premiumDerivKey('currency'), this.currency);
             }
         } catch (error) {
             console.error('Error persisting accounts:', error);
@@ -404,12 +405,12 @@ export default class ClientStore {
     };
 
     getCurrency = () => {
-        const clientAccounts = JSON.parse(localStorage.getItem('clientAccounts') ?? '{}');
+        const clientAccounts = JSON.parse(localStorage.getItem(premiumDerivKey('clientAccounts')) ?? '{}');
         return clientAccounts[this.loginid]?.currency ?? '';
     };
 
     getToken = (loginid?: string) => {
-        const accountList = JSON.parse(localStorage.getItem('accountsList') ?? '{}');
+        const accountList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) ?? '{}');
         const targetLoginid = loginid || this.loginid;
 
         return accountList[targetLoginid] ?? '';
@@ -449,7 +450,7 @@ export default class ClientStore {
             
             // Strategy 1: Check sessionStorage (active session tokens)
             try {
-                const accountTokenMap = JSON.parse(sessionStorage.getItem('account_token_map') ?? '{}');
+                const accountTokenMap = JSON.parse(sessionStorage.getItem(premiumDerivKey('account_token_map')) ?? '{}');
                 if (accountTokenMap[loginid]) {
                     token = accountTokenMap[loginid];
                     _tokenSource = 'sessionStorage:account_token_map';
@@ -461,7 +462,7 @@ export default class ClientStore {
             // Strategy 2: Check accountsList (primary token storage)
             if (!token) {
                 try {
-                    const accountsList = JSON.parse(localStorage.getItem('accountsList') ?? '{}');
+                    const accountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) ?? '{}');
                     if (accountsList[loginid]) {
                         token = accountsList[loginid];
                         _tokenSource = 'localStorage:accountsList';
@@ -474,7 +475,7 @@ export default class ClientStore {
             // Strategy 3: Check clientAccounts (OAuth flow storage)
             if (!token) {
                 try {
-                    const clientAccounts = JSON.parse(localStorage.getItem('clientAccounts') ?? '{}');
+                    const clientAccounts = JSON.parse(localStorage.getItem(premiumDerivKey('clientAccounts')) ?? '{}');
                     const account = clientAccounts[loginid];
                     if (account?.token) {
                         token = account.token;
@@ -485,9 +486,9 @@ export default class ClientStore {
                 }
             }
             
-            const activeStoredLoginid = localStorage.getItem('active_loginid') || this.loginid;
+            const activeStoredLoginid = localStorage.getItem(premiumDerivKey('active_loginid')) || this.loginid;
             const isSwitchingAwayFromActive = Boolean(activeStoredLoginid && activeStoredLoginid !== loginid);
-            const authApiMode = localStorage.getItem('auth.api_mode');
+            const authApiMode = localStorage.getItem(premiumDerivKey('auth.api_mode'));
             const usesSharedOAuthToken = authApiMode === 'deriv_v1';
 
             if (!token && (!isSwitchingAwayFromActive || usesSharedOAuthToken)) {
@@ -500,7 +501,7 @@ export default class ClientStore {
 
             if (!token && (!isSwitchingAwayFromActive || usesSharedOAuthToken)) {
                 try {
-                    const accountsList = JSON.parse(localStorage.getItem('accountsList') ?? '{}');
+                    const accountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) ?? '{}');
                     token = Object.values(accountsList).find(item => typeof item === 'string' && item.length >= 10) as
                         | string
                         | null;
@@ -527,12 +528,12 @@ export default class ClientStore {
             }
             
             // Mark this as an explicit account switch to prevent App.tsx interference
-            sessionStorage.setItem('explicit_account_switch', 'true');
+            sessionStorage.setItem(premiumDerivKey('explicit_account_switch'), 'true');
 
             const storedAccount = this.accounts[loginid] || (() => {
                 try {
-                    const clientAccounts = JSON.parse(localStorage.getItem('clientAccounts') ?? '{}');
-                    const accountDetails = JSON.parse(localStorage.getItem('client_account_details') ?? '[]');
+                    const clientAccounts = JSON.parse(localStorage.getItem(premiumDerivKey('clientAccounts')) ?? '{}');
+                    const accountDetails = JSON.parse(localStorage.getItem(premiumDerivKey('client_account_details')) ?? '[]');
                     return (
                         clientAccounts?.[loginid] ||
                         (Array.isArray(accountDetails)
@@ -551,13 +552,13 @@ export default class ClientStore {
             };
 
             if (storedAccount) {
-                const existingAccountsList = JSON.parse(localStorage.getItem('accountsList') || '{}');
+                const existingAccountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) || '{}');
                 existingAccountsList[loginid] = token;
-                localStorage.setItem('accountsList', JSON.stringify(existingAccountsList));
-                localStorage.setItem('active_loginid', loginid);
-                localStorage.setItem('currency', storedAccount.currency || this.currency || 'USD');
-                localStorage.setItem('session_token', token);
-                localStorage.setItem('authToken', token);
+                localStorage.setItem(premiumDerivKey('accountsList'), JSON.stringify(existingAccountsList));
+                localStorage.setItem(premiumDerivKey('active_loginid'), loginid);
+                localStorage.setItem(premiumDerivKey('currency'), storedAccount.currency || this.currency || 'USD');
+                localStorage.setItem(premiumDerivKey('session_token'), token);
+                localStorage.setItem(premiumDerivKey('authToken'), token);
                 setSessionToken(token);
 
                 this.setLoginId(loginid);
@@ -584,11 +585,11 @@ export default class ClientStore {
                             this.setLoginId(previousAccount.loginid);
                             this.setCurrency(previousAccount.currency);
                             this.setBalance(previousAccount.balance);
-                            localStorage.setItem('active_loginid', previousAccount.loginid);
-                            localStorage.setItem('currency', previousAccount.currency);
+                            localStorage.setItem(premiumDerivKey('active_loginid'), previousAccount.loginid);
+                            localStorage.setItem(premiumDerivKey('currency'), previousAccount.currency);
                             dispatchAccountChanged(previousAccount.loginid);
                         }
-                        sessionStorage.removeItem('explicit_account_switch');
+                        sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
                         return;
                     }
                     
@@ -603,11 +604,11 @@ export default class ClientStore {
                                 this.setLoginId(previousAccount.loginid);
                                 this.setCurrency(previousAccount.currency);
                                 this.setBalance(previousAccount.balance);
-                                localStorage.setItem('active_loginid', previousAccount.loginid);
-                                localStorage.setItem('currency', previousAccount.currency);
+                                localStorage.setItem(premiumDerivKey('active_loginid'), previousAccount.loginid);
+                                localStorage.setItem(premiumDerivKey('currency'), previousAccount.currency);
                                 dispatchAccountChanged(previousAccount.loginid);
                             }
-                            sessionStorage.removeItem('explicit_account_switch');
+                            sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
                             return;
                         }
                         
@@ -634,7 +635,7 @@ export default class ClientStore {
                         }
                         
                         // Build token map from existing storage
-                        const existingAccountsList = JSON.parse(localStorage.getItem('accountsList') || '{}');
+                        const existingAccountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) || '{}');
                         existingAccountsList[loginid] = token; // Update/add the switched account's token
                         
                         // Sync to storage atomically using centralized method
@@ -694,11 +695,11 @@ export default class ClientStore {
                         this.setLoginId(previousAccount.loginid);
                         this.setCurrency(previousAccount.currency);
                         this.setBalance(previousAccount.balance);
-                        localStorage.setItem('active_loginid', previousAccount.loginid);
-                        localStorage.setItem('currency', previousAccount.currency);
+                        localStorage.setItem(premiumDerivKey('active_loginid'), previousAccount.loginid);
+                        localStorage.setItem(premiumDerivKey('currency'), previousAccount.currency);
                         dispatchAccountChanged(previousAccount.loginid);
                     }
-                    sessionStorage.removeItem('explicit_account_switch');
+                    sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
                     return;
                 }
             } else {
@@ -713,7 +714,7 @@ export default class ClientStore {
                     }
                     
                     // Build token map from existing storage
-                    const existingAccountsList = JSON.parse(localStorage.getItem('accountsList') || '{}');
+                    const existingAccountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) || '{}');
                     existingAccountsList[loginid] = token;
                     
                     // Sync to storage atomically
@@ -741,14 +742,14 @@ export default class ClientStore {
             dispatchAccountChanged(loginid);
             
             // Clear the explicit switch flag after successful completion
-            sessionStorage.removeItem('explicit_account_switch');
+            sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
             
         } catch (error) {
             console.error('?? switchAccount: Unexpected error:', error);
             // Clear any flags on error
-            sessionStorage.removeItem('explicit_account_switch');
+            sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
         } finally {
-            sessionStorage.removeItem('explicit_account_switch');
+            sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
             if (!hasDispatchedAccountChanged) {
                 dispatchAccountChanged(this.loginid || previousLoginid);
             }
@@ -845,13 +846,13 @@ export default class ClientStore {
     restoreAccountsFromStorage = (): { success: boolean; needsReauth: boolean } => {
         try {
             // Get active loginid
-            const activeLoginid = localStorage.getItem('active_loginid');
+            const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
             if (!activeLoginid) {
                 return { success: false, needsReauth: false };
             }
 
             // Get accountsList (contains all tokens)
-            const accountsListStr = localStorage.getItem('accountsList');
+            const accountsListStr = localStorage.getItem(premiumDerivKey('accountsList'));
             if (!accountsListStr) {
                 console.warn('  ?? No accountsList found - storage may be corrupted');
                 return { success: false, needsReauth: true };
@@ -867,9 +868,9 @@ export default class ClientStore {
             }
 
             // Get account details
-            const clientAccountDetails = localStorage.getItem('client_account_details') ||
-                                        localStorage.getItem('client.accounts') ||
-                                        localStorage.getItem('clientAccounts');
+            const clientAccountDetails = localStorage.getItem(premiumDerivKey('client_account_details')) ||
+                                        localStorage.getItem(premiumDerivKey('client.accounts')) ||
+                                        localStorage.getItem(premiumDerivKey('clientAccounts'));
 
             if (!clientAccountDetails) {
                 console.warn('  ?? No account details found - needs reauth');
@@ -931,22 +932,22 @@ export default class ClientStore {
     ) => {
         try {
             // Write all account tokens to localStorage for persistence
-            localStorage.setItem('accountsList', JSON.stringify(tokenMap));
+            localStorage.setItem(premiumDerivKey('accountsList'), JSON.stringify(tokenMap));
 
             // Write active account details
-            localStorage.setItem('active_loginid', activeLoginid);
-            localStorage.setItem('currency', currency);
+            localStorage.setItem(premiumDerivKey('active_loginid'), activeLoginid);
+            localStorage.setItem(premiumDerivKey('currency'), currency);
 
             // Write active account token to multiple locations for compatibility
             const activeToken = tokenMap[activeLoginid];
             if (activeToken) {
-                localStorage.setItem('session_token', activeToken);
-                localStorage.setItem('authToken', activeToken);
+                localStorage.setItem(premiumDerivKey('session_token'), activeToken);
+                localStorage.setItem(premiumDerivKey('authToken'), activeToken);
             }
 
             // Write account list to multiple locations for compatibility
-            localStorage.setItem('client_account_details', JSON.stringify(accountList));
-            localStorage.setItem('client.accounts', JSON.stringify(accountList));
+            localStorage.setItem(premiumDerivKey('client_account_details'), JSON.stringify(accountList));
+            localStorage.setItem(premiumDerivKey('client.accounts'), JSON.stringify(accountList));
             
             // Convert array to object format for clientAccounts
             const accountsObj: Record<string, any> = {};
@@ -955,7 +956,7 @@ export default class ClientStore {
                     accountsObj[account.loginid] = account;
                 }
             });
-            localStorage.setItem('clientAccounts', JSON.stringify(accountsObj));
+            localStorage.setItem(premiumDerivKey('clientAccounts'), JSON.stringify(accountsObj));
         } catch (error) {
             console.error('Error syncing to storage:', error);
             throw error;
@@ -981,21 +982,21 @@ export default class ClientStore {
                 'authToken',
                 'client.country',
                 'callback_token',
-            ];
+            ].map(premiumDerivKey);
 
             keysToRemove.forEach(key => {
                 localStorage.removeItem(key);
             });
 
             // Clear all account-related sessionStorage
-            sessionStorage.removeItem('account_token_map');
-            sessionStorage.removeItem('active_loginid');
-            sessionStorage.removeItem('first_account_selected');
-            sessionStorage.removeItem('first_account_loginid');
-            sessionStorage.removeItem('explicit_account_switch');
+            sessionStorage.removeItem(premiumDerivKey('account_token_map'));
+            sessionStorage.removeItem(premiumDerivKey('active_loginid'));
+            sessionStorage.removeItem(premiumDerivKey('first_account_selected'));
+            sessionStorage.removeItem(premiumDerivKey('first_account_loginid'));
+            sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
 
             // Clear cookies
-            removeCookies('client_information');
+            clearPremiumClientInformationCookie();
 
             // Reset MobX state
             this.account_list = [];
@@ -1027,7 +1028,7 @@ export default class ClientStore {
 
     // Validate and fix token mismatches between active_loginid and stored tokens
     validateActiveTokenSync = () => {
-        const activeLoginid = localStorage.getItem('active_loginid');
+        const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
         if (!activeLoginid) {
             return true; // No validation needed
         }
@@ -1036,7 +1037,7 @@ export default class ClientStore {
         let expectedToken = null;
         
         try {
-            const accountsList = JSON.parse(localStorage.getItem('accountsList') ?? '{}');
+            const accountsList = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) ?? '{}');
             if (accountsList[activeLoginid]) {
                 expectedToken = accountsList[activeLoginid];
             }
@@ -1054,8 +1055,8 @@ export default class ClientStore {
             session_token: string | null;
             authToken: string | null;
         } = {
-            session_token: localStorage.getItem('session_token'),
-            authToken: localStorage.getItem('authToken'),
+            session_token: localStorage.getItem(premiumDerivKey('session_token')),
+            authToken: localStorage.getItem(premiumDerivKey('authToken')),
         };
         
         // Check for mismatches and fix them
@@ -1077,11 +1078,11 @@ export default class ClientStore {
         if (hasMismatch) {
             // Fix all mismatched tokens
             if (fixes.includes('session_token')) {
-                localStorage.setItem('session_token', expectedToken);
+                localStorage.setItem(premiumDerivKey('session_token'), expectedToken);
             }
             
             if (fixes.includes('authToken')) {
-                localStorage.setItem('authToken', expectedToken);
+                localStorage.setItem(premiumDerivKey('authToken'), expectedToken);
             }
             
             return false; // Mismatches were found and fixed
@@ -1251,9 +1252,9 @@ export default class ClientStore {
                 return acc;
             }, {} as Record<string, any>);
 
-            localStorage.setItem('client_account_details', JSON.stringify(updatedAccountList));
-            localStorage.setItem('clientAccounts', JSON.stringify(accountsObj));
-            localStorage.setItem('client.accounts', JSON.stringify(accountsObj));
+            localStorage.setItem(premiumDerivKey('client_account_details'), JSON.stringify(updatedAccountList));
+            localStorage.setItem(premiumDerivKey('clientAccounts'), JSON.stringify(accountsObj));
+            localStorage.setItem(premiumDerivKey('client.accounts'), JSON.stringify(accountsObj));
         } catch (error) {
             console.error('Error updating account list with balances:', error);
         }
@@ -1335,12 +1336,12 @@ export default class ClientStore {
 
         let tokenMap: Record<string, string> = {};
         try {
-            tokenMap = JSON.parse(localStorage.getItem('accountsList') || '{}');
+            tokenMap = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) || '{}');
         } catch {
             // The active session token below remains a valid fallback.
         }
-        const token = tokenMap[accountId] || localStorage.getItem('authToken') || this.getSessionToken() || '';
-        const appId = localStorage.getItem('config.app_id') || `${getAppId() || ''}`;
+        const token = tokenMap[accountId] || localStorage.getItem(premiumDerivKey('authToken')) || this.getSessionToken() || '';
+        const appId = localStorage.getItem(premiumDerivKey('config.app_id')) || `${getAppId() || ''}`;
 
         await resetDerivDemoBalance({ accountId, appId, token });
 
@@ -1377,14 +1378,14 @@ export default class ClientStore {
 
         this.all_accounts_balance = null;
 
-        localStorage.removeItem('active_loginid');
+        localStorage.removeItem(premiumDerivKey('active_loginid'));
         removeSessionToken(); // Also clears from cookies
-        localStorage.removeItem('authToken');
-        removeCookies('client_information');
+        localStorage.removeItem(premiumDerivKey('authToken'));
+        clearPremiumClientInformationCookie();
         
         // Clear sessionStorage token mapping
-        sessionStorage.removeItem('account_token_map');
-        sessionStorage.removeItem('active_loginid');
+        sessionStorage.removeItem(premiumDerivKey('account_token_map'));
+        sessionStorage.removeItem(premiumDerivKey('active_loginid'));
 
         // Clear copy trading data on logout (includes connection cleanup)
         // This disables all enabled copier tokens and trader tokens

@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { botNotification } from '@/components/bot-notification/bot-notification';
-import { LocalStorageConstants } from '@deriv-com/utils';
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 
 const DEV_SERVER_URL = 'qa197.deriv.dev';
 
@@ -14,7 +14,7 @@ const useDevMode = () => {
 
         // Delay localStorage change to allow snackbar to be read
         setTimeout(() => {
-            localStorage.setItem(LocalStorageConstants.configServerURL, DEV_SERVER_URL);
+            localStorage.setItem(premiumDerivKey('config.server_url'), DEV_SERVER_URL);
 
             // Manually reload page to apply server changes
             window.location.reload();

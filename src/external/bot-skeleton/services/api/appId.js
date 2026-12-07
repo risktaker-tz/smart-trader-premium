@@ -1,3 +1,4 @@
+import { isVerifiedPremiumDerivAccount, premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { getAppId, getSocketURL } from '@/components/shared';
 import { website_name } from '@/utils/site-config';
 import DerivAPIBasic from '@deriv/deriv-api/dist/DerivAPIBasic';
@@ -27,7 +28,7 @@ export const generateDerivApiInstance = ({ token, accountId } = {}) => {
 };
 
 export const getLoginId = () => {
-    const login_id = localStorage.getItem('active_loginid');
+    const login_id = localStorage.getItem(premiumDerivKey('active_loginid'));
     if (login_id && login_id !== 'null') return login_id;
     return null;
 };
@@ -35,14 +36,14 @@ export const getLoginId = () => {
 export const V2GetActiveToken = () => {
     // CRITICAL: active_loginid is the SINGLE SOURCE OF TRUTH
     // Fail fast if storage is corrupted - no fallbacks
-    const activeLoginid = localStorage.getItem('active_loginid');
+    const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
     
     if (!activeLoginid) {
         return null;
     }
     
     // Get token from accountsList (single source of truth)
-    const accountsListStr = localStorage.getItem('accountsList');
+    const accountsListStr = localStorage.getItem(premiumDerivKey('accountsList'));
     if (!accountsListStr) {
         console.error('No accountsList found - storage corrupted');
         return null;
@@ -58,7 +59,7 @@ export const V2GetActiveToken = () => {
             return null;
         }
         
-        return token;
+        return isVerifiedPremiumDerivAccount(token, activeLoginid) ? token : null;
     } catch (error) {
         console.error('Error parsing accountsList:', error);
         console.error('Storage is corrupted - trigger reauth');
@@ -67,13 +68,13 @@ export const V2GetActiveToken = () => {
 };
 
 export const V2GetActiveClientId = () => {
-    const activeLoginid = localStorage.getItem('active_loginid');
+    const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
     return activeLoginid || null;
 };
 
 export const getToken = () => {
     const active_loginid = getLoginId();
-    const client_accounts = JSON.parse(localStorage.getItem('accountsList')) ?? undefined;
+    const client_accounts = JSON.parse(localStorage.getItem(premiumDerivKey('accountsList'))) ?? undefined;
     const active_account = (client_accounts && client_accounts[active_loginid]) || {};
     return {
         token: active_account ?? undefined,

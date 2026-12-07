@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import React from 'react';
 import Cookies from 'js-cookie';
 import SplashScreen from '@/components/splash-screen';
@@ -11,16 +12,16 @@ const PersistentSplashScreen = () => {
         if (typeof window === 'undefined') return false;
 
         try {
-            const accountsList = JSON.parse(window.localStorage.getItem('accountsList') || '{}');
-            const clientAccounts = JSON.parse(window.localStorage.getItem('clientAccounts') || '{}');
+            const accountsList = JSON.parse(window.localStorage.getItem(premiumDerivKey('accountsList')) || '{}');
+            const clientAccounts = JSON.parse(window.localStorage.getItem(premiumDerivKey('clientAccounts')) || '{}');
             const hasAccounts =
                 Object.keys(accountsList).length > 0 ||
                 Object.keys(clientAccounts).length > 0 ||
-                Boolean(window.localStorage.getItem('authToken') || window.localStorage.getItem('session_token'));
+                Boolean(window.localStorage.getItem(premiumDerivKey('authToken')) || window.localStorage.getItem(premiumDerivKey('session_token')));
 
             return hasAccounts;
         } catch {
-            return Boolean(window.localStorage.getItem('authToken') || window.localStorage.getItem('session_token'));
+            return Boolean(window.localStorage.getItem(premiumDerivKey('authToken')) || window.localStorage.getItem(premiumDerivKey('session_token')));
         }
     };
     
@@ -30,7 +31,7 @@ const PersistentSplashScreen = () => {
     const isCallbackPage = pathname === '/callback';
     const isEndpointPage = pathname.includes('endpoint');
     const isSimpleRoute = pathname.startsWith('/admin_tz') || pathname.startsWith('/tutorials');
-    const isLoggedInCookie = Cookies.get('logged_state') === 'true';
+    const isLoggedInCookie = Cookies.get(premiumDerivKey('logged_state')) === 'true';
     const hasTradingSession = hasStoredTradingSession();
     const isPublicRoute =
         (!isLoggedInCookie || !hasTradingSession) && !isCallbackPage && !isEndpointPage && !isSimpleRoute;

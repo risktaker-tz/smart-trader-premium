@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 const PREMIUM_BASE_PATH = process.env.PREMIUM_BASE_PATH || '/premium';
 const CALLBACK_PATH = `${PREMIUM_BASE_PATH}/callback`;
 const HOME_PATH = `${PREMIUM_BASE_PATH}/home`;
@@ -152,7 +153,7 @@ export const normalizeDerivOAuthScopes = (scope?: string | null) => {
 };
 
 export const getOAuthScopes = () =>
-    normalizeDerivOAuthScopes(safeStorageGet(window.localStorage, 'config.oauth_scopes'));
+    normalizeDerivOAuthScopes(safeStorageGet(window.localStorage, premiumDerivKey('config.oauth_scopes')));
 
 export const generateDerivOAuthUrl = async (requestedScopes = 'trade') => {
     if (!window.crypto?.subtle) {

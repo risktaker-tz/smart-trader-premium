@@ -26,6 +26,7 @@ type TClientDetail = {
     profile: TClient;
     trading_enabled: boolean;
     access_controls: TAccessControls | null;
+    deriv_identity?: { consecutive_mismatches: number; suspended_at: string | null } | null;
     subscriptions: Array<{ id: string; plan_name: string; starts_at: string; expires_at: string; status: string; source: string; created_at: string }>;
     renewed_claim_ids?: string[];
     payment_claims: Array<{ id: string; method: string; reference: string | null; note: string | null; status: string; claimed_at: string; reviewed_at: string | null; reviewed_by: string | null; reject_reason: string | null }>;
@@ -401,6 +402,11 @@ const PremiumClientsPage = () => {
                     {selected.profile.status === 'approved' && (
                         <section className='premium-section' aria-label={localize('Client access controls')}>
                             <h3>{localize('Access and trading')}</h3>
+                            {selected.deriv_identity?.suspended_at && (
+                                <p role='status'>
+                                    {localize('Premium access was suspended after four consecutive Deriv sign-in mismatches. Reapproving resets the warnings and keeps the original Deriv account linked.')}
+                                </p>
+                            )}
                             {selected.access_controls?.access_revoked_at ? (
                                 <button className='premium-btn premium-btn--primary' disabled={busy} onClick={() => changeAccess('reapprove')}>
                                     <BadgeCheck size={14} /> {localize('Reapprove Premium access')}

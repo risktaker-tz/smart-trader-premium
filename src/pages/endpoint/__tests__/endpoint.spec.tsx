@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import Endpoint from '..';
@@ -12,8 +13,8 @@ Object.defineProperty(window, 'location', {
 // overrides into localStorage. Clear the two keys this page owns so the reset
 // test asserts the pure defaults rather than values leaked by an earlier test.
 beforeEach(() => {
-    localStorage.removeItem('config.server_url');
-    localStorage.removeItem('config.app_id');
+    localStorage.removeItem(premiumDerivKey('config.server_url'));
+    localStorage.removeItem(premiumDerivKey('config.app_id'));
 });
 
 describe('<Endpoint />', () => {
@@ -40,8 +41,8 @@ describe('<Endpoint />', () => {
         await userEvent.type(appIdInput, '123');
         await userEvent.click(submitButton);
 
-        expect(localStorage.getItem('config.server_url') ?? '').toBe('qa10.deriv.dev');
-        expect(localStorage.getItem('config.app_id') ?? '').toBe('123');
+        expect(localStorage.getItem(premiumDerivKey('config.server_url')) ?? '').toBe('qa10.deriv.dev');
+        expect(localStorage.getItem(premiumDerivKey('config.app_id')) ?? '').toBe('123');
     });
 
     it('should call getServerInfo and reset the inputs when user clicks on the reset button', async () => {
@@ -58,7 +59,7 @@ describe('<Endpoint />', () => {
         // Config defaults were intentionally changed from the upstream legacy values
         // (demov2.derivws.com / 65555) to ws.derivws.com / 33Iv4avyjrjcCHpv0zWZi —
         // see getDefaultServerURL and getAppId in src/components/shared/utils/config/config.ts.
-        expect(localStorage.getItem('config.server_url') ?? '').toBe('ws.derivws.com');
-        expect(localStorage.getItem('config.app_id') ?? '').toBe('33Iv4avyjrjcCHpv0zWZi');
+        expect(localStorage.getItem(premiumDerivKey('config.server_url')) ?? '').toBe('ws.derivws.com');
+        expect(localStorage.getItem(premiumDerivKey('config.app_id')) ?? '').toBe('33Iv4avyjrjcCHpv0zWZi');
     });
 });

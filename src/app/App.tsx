@@ -1,3 +1,4 @@
+import { isVerifiedPremiumDerivAccount, premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { lazy, Suspense } from 'react';
 import React from 'react';
 import { createBrowserRouter, createRoutesFromElements, Route, RouterProvider, Outlet } from 'react-router-dom';
@@ -103,22 +104,27 @@ function App() {
     React.useEffect(() => {
         // Wrap async logic in an async function
         const handleAccountSwitching = async () => {
+            if (!isVerifiedPremiumDerivAccount(
+                localStorage.getItem(premiumDerivKey('authToken')),
+                localStorage.getItem(premiumDerivKey('active_loginid'))
+            )) return;
+
             // Check if we just completed first account selection in AuthWrapper
-            const firstAccountSelected = sessionStorage.getItem('first_account_selected');
-            const firstAccountLoginid = sessionStorage.getItem('first_account_loginid');
+            const firstAccountSelected = sessionStorage.getItem(premiumDerivKey('first_account_selected'));
+            const firstAccountLoginid = sessionStorage.getItem(premiumDerivKey('first_account_loginid'));
             
             // If first account selection just happened, respect it and don't override
             if (firstAccountSelected === 'true' && firstAccountLoginid) {
                 // Clear the flag so future explicit account switches can work
-                sessionStorage.removeItem('first_account_selected');
+                sessionStorage.removeItem(premiumDerivKey('first_account_selected'));
                 return;
             }
             
             // Check if this is an explicit account switch (user navigated with account parameter)
-            const isExplicitSwitch = sessionStorage.getItem('explicit_account_switch') === 'true';
+            const isExplicitSwitch = sessionStorage.getItem(premiumDerivKey('explicit_account_switch')) === 'true';
             
-            const accounts_list = localStorage.getItem('accountsList');
-            const client_accounts = localStorage.getItem('clientAccounts');
+            const accounts_list = localStorage.getItem(premiumDerivKey('accountsList'));
+            const client_accounts = localStorage.getItem(premiumDerivKey('clientAccounts'));
             const url_params = new URLSearchParams(window.location.search);
             const account_currency = url_params.get('account');
             const validCurrencies = [...fiat_currencies_display_order, ...crypto_currencies_display_order];
@@ -129,13 +135,13 @@ function App() {
             
             // Only proceed with URL parameter logic if this is an explicit account switch
             // or if no active account is currently set
-            const currentActiveLoginid = localStorage.getItem('active_loginid');
+            const currentActiveLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
             if (currentActiveLoginid && !isExplicitSwitch) {
                 return;
             }
 
             if (!account_currency) {
-                sessionStorage.removeItem('explicit_account_switch');
+                sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
                 return;
             }
 
@@ -154,7 +160,7 @@ function App() {
                     }
                     
                     // Clear explicit switch flag
-                    sessionStorage.removeItem('explicit_account_switch');
+                    sessionStorage.removeItem(premiumDerivKey('explicit_account_switch'));
                 };
 
                 const isDemoAccount = (loginid: string, account?: any) =>

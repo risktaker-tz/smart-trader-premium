@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { V2GetActiveClientId, V2GetActiveToken } from '@/external/bot-skeleton/services/api/appId';
 
 export type CopyTradingStatus = 'pending' | 'approved' | 'rejected' | 'revoked';
@@ -55,8 +56,8 @@ export interface CopyTradingOverview {
     copying: CopyTradingSubscription[];
 }
 
-const LEGACY_STORAGE_KEYS = ['copy_trading_tokens', 'copy_trading_enabled', 'trader_accounts_states'];
-const SHARING_STORAGE_PREFIX = 'copy_trading_sharing:';
+const LEGACY_STORAGE_KEYS = [premiumDerivKey('copy_trading_tokens'), premiumDerivKey('copy_trading_enabled'), premiumDerivKey('trader_accounts_states')];
+const SHARING_STORAGE_PREFIX = premiumDerivKey('copy_trading_sharing:');
 const notifiedTransactions = new Set<string>();
 /** A cached "sharing off" marker suppresses dispatching only inside this
  * window; once per interval a real execute goes out as the probe, so
@@ -134,7 +135,7 @@ export const getTraderExecutionStatus = async () => {
     const { loginid } = getAuth();
     const status = await request<{ sharing_enabled: boolean; execution_token_registered?: boolean }>('shared_status');
     try {
-        const key = `copy_trading_purchase_route:${loginid}`;
+        const key = premiumDerivKey(`copy_trading_purchase_route:${loginid}`);
         localStorage.setItem(key, String(status.execution_token_registered === true));
         sessionStorage.setItem(key, String(status.execution_token_registered === true));
     } catch { /* The transport also maintains an in-memory status. */ }
@@ -348,8 +349,8 @@ export const notifyCopyTradingPurchase = async (
     // Never send a second fan-out alongside a shared-router purchase.
     try {
         const id = V2GetActiveClientId?.();
-        if (!options.independentTrader && (localStorage.getItem(`copy_trading_purchase_route:${id}`) === 'true'
-            || sessionStorage.getItem(`copy_trading_purchase_route:${id}`) === 'true')) return;
+        if (!options.independentTrader && (localStorage.getItem(premiumDerivKey(`copy_trading_purchase_route:${id}`)) === 'true'
+            || sessionStorage.getItem(premiumDerivKey(`copy_trading_purchase_route:${id}`)) === 'true')) return;
     } catch { /* The server also gates profiles with registered shared execution. */ }
     const transactionKey = `${V2GetActiveClientId?.() || ''}:${sourceTransactionId}`;
     if (notifiedTransactions.has(transactionKey)) return;
@@ -409,8 +410,8 @@ export const clearAllCopyTradingData = async (): Promise<void> => {
         localStorage.removeItem(`${SHARING_STORAGE_PREFIX}${loginid}`);
         // Legacy provider dispatch markers (pre-parallel-dispatch routing)
         // are cleared alongside the sharing marker.
-        sessionStorage.removeItem('copy_trading_provider:' + loginid);
-        localStorage.removeItem('copy_trading_provider:' + loginid);
+        sessionStorage.removeItem(premiumDerivKey('copy_trading_provider:') + loginid);
+        localStorage.removeItem(premiumDerivKey('copy_trading_provider:') + loginid);
     }
 };
 
