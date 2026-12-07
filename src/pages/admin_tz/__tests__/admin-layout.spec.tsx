@@ -1,4 +1,4 @@
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { clearAdminSession } from '@/utils/supabase/adminSession';
 import AdminLayout from '../AdminLayout';
@@ -149,7 +149,18 @@ const SHORTCUTS = [
 
 function CurrentLocation() {
     const location = useLocation();
-    return <div data-testid='admin-location'>{location.pathname + location.search + location.hash}</div>;
+    const navigate = useNavigate();
+    return (
+        <div>
+            <div data-testid='admin-location'>{location.pathname + location.search + location.hash}</div>
+            <button type='button' onClick={() => navigate(-1)}>
+                Test browser back
+            </button>
+            <button type='button' onClick={() => navigate(1)}>
+                Test browser forward
+            </button>
+        </div>
+    );
 }
 
 const renderLayout = (initialEntry = '/admin_tz', basename?: string) =>
@@ -169,7 +180,7 @@ const getCard = (group: string) => within(getHome()).getByRole('region', { name:
 function chooseGroup(group: string) {
     const card = getCard(group);
     fireEvent.click(within(card).getByRole('button', { name: group }));
-    return card;
+    return within(getContent()).getByRole('region', { name: group });
 }
 
 beforeEach(() => {
@@ -195,20 +206,20 @@ describe('Admin Home and grouped menu', () => {
         }
     );
 
-    it('reveals the correct choices in each card and closes the previous disclosure', () => {
+    it('shows only the selected category and returns to all five cards from Home', () => {
         renderLayout();
         for (const { group, tabs } of SHORTCUTS) {
-            const card = chooseGroup(group);
-            const buttons = within(card)
-                .getAllByRole('button')
-                .map(button => button.textContent);
-            expect(buttons).toEqual([group, ...tabs.map(([title]) => title)]);
-            for (const { group: other } of SHORTCUTS) {
-                expect(within(getCard(other)).getByRole('button', { name: other })).toHaveAttribute(
-                    'aria-expanded',
-                    other === group ? 'true' : 'false'
-                );
-            }
+            const category = chooseGroup(group);
+            expect(
+                within(category)
+                    .getAllByRole('button')
+                    .map(button => button.textContent)
+            ).toEqual(tabs.map(([title]) => title));
+            expect(within(getContent()).queryByRole('region', { name: 'Admin Home' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('navigation', { name: 'Admin shortcuts' })).not.toBeInTheDocument();
+            fireEvent.click(within(getContent()).getByRole('button', { name: 'Back to Admin Home' }));
+            expect(getHome()).toBeVisible();
+            expect(within(getHome()).getAllByRole('button')).toHaveLength(SHORTCUTS.length);
         }
     });
 
@@ -221,6 +232,9 @@ describe('Admin Home and grouped menu', () => {
             expect(screen.queryByRole('region', { name: 'Admin Home' })).not.toBeInTheDocument();
             if (label === 'Command Center') expect(screen.getByTestId('command-center-panel')).toBeInTheDocument();
             expect(getContent()).toHaveFocus();
+            fireEvent.click(within(getContent()).getByRole('button', { name: `Back to ${group}` }));
+            expect(within(getContent()).getByRole('region', { name: group })).toBeVisible();
+            expect(within(getContent()).getByRole('button', { name: label })).toBeVisible();
         }
     );
 
@@ -228,19 +242,49 @@ describe('Admin Home and grouped menu', () => {
         renderLayout('/premium/adminTZ#statics', '/premium');
         expect(screen.getByText('statistics-stub')).toBeInTheDocument();
         expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/adminTZ#statics$/);
-        fireEvent.click(within(getShortcuts()).getByRole('button', { name: 'Home' }));
+        fireEvent.click(within(getContent()).getByRole('button', { name: 'Back to Overview' }));
+        fireEvent.click(within(getContent()).getByRole('button', { name: 'Back to Admin Home' }));
         expect(getHome()).toBeInTheDocument();
         expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/adminTZ$/);
     });
 
-    it('opens the chosen Home group from the horizontal strip and focuses its disclosure', () => {
-        renderLayout('/premium/adminTZ#statics');
+    it('opens a dedicated category from the horizontal strip and moves focus to the workspace', () => {
+        renderLayout('/premium/adminTZ');
         fireEvent.click(within(getShortcuts()).getByRole('button', { name: 'Trading Tools' }));
-        const disclosure = within(getCard('Trading Tools')).getByRole('button', { name: 'Trading Tools' });
-        expect(disclosure).toHaveFocus();
-        expect(disclosure).toHaveAttribute('aria-expanded', 'true');
-        expect(within(getCard('Trading Tools')).getByRole('button', { name: 'Signal Lab' })).toBeInTheDocument();
-        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/premium\/adminTZ$/);
+        const category = within(getContent()).getByRole('region', { name: 'Trading Tools' });
+        expect(getContent()).toHaveFocus();
+        expect(within(category).getByRole('button', { name: 'Signal Lab' })).toBeVisible();
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/premium\/adminTZ#category-trading$/);
+    });
+
+    it.each(SHORTCUTS)('opens $group directly from the unchanged grouped menu', ({ group, tabs }) => {
+        renderLayout('/admin_tz#statics');
+        fireEvent.click(getToggle());
+        const menuGroup = within(getMenu()).getByRole('region', { name: group });
+        fireEvent.click(within(menuGroup).getByRole('button', { name: group }));
+        expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
+        const category = within(getContent()).getByRole('region', { name: group });
+        expect(
+            within(category)
+                .getAllByRole('button')
+                .map(button => button.textContent)
+        ).toEqual(tabs.map(([label]) => label));
+    });
+
+    it('supports category deep links, browser back/forward, and choosing a sibling in Overview', () => {
+        renderLayout('/premium/adminTZ?origin=test#category-overview', '/premium');
+        const category = () => within(getContent()).getByRole('region', { name: 'Overview' });
+        expect(category()).toBeVisible();
+        fireEvent.click(within(category()).getByRole('button', { name: 'Command Center' }));
+        expect(screen.getByTestId('command-center-panel')).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Test browser back' }));
+        expect(category()).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: 'Test browser forward' }));
+        expect(screen.getByTestId('command-center-panel')).toBeVisible();
+        fireEvent.click(within(getContent()).getByRole('button', { name: 'Back to Overview' }));
+        fireEvent.click(within(category()).getByRole('button', { name: 'Statistics' }));
+        expect(screen.getByText('statistics-stub')).toBeVisible();
+        expect(screen.getByTestId('admin-location')).toHaveTextContent('/adminTZ?origin=test#statics');
     });
 
     it('replaces the active panel with a full grouped menu and preserves the panel on Escape', () => {
@@ -264,7 +308,7 @@ describe('Admin Home and grouped menu', () => {
                 within(menuGroup)
                     .getAllByRole('button')
                     .map(button => button.textContent)
-            ).toEqual(tabs.map(([label]) => label));
+            ).toEqual([group, ...tabs.map(([label]) => label)]);
         }
         expect(within(getMenu()).getByRole('button', { name: 'Statistics' })).toHaveAttribute('aria-current', 'page');
         expect(within(getMenu()).queryByText('Competitions')).not.toBeInTheDocument();
@@ -312,7 +356,7 @@ describe('Admin Home and grouped menu', () => {
         }
     });
 
-    it.each(['#premium_signals', '#competitions', '#mobile-payments', '#unknown'])(
+    it.each(['#premium_signals', '#competitions', '#mobile-payments', '#category-unknown', '#unknown'])(
         'fails closed on excluded and unknown deep links (%s)',
         hash => {
             renderLayout(`/admin_tz${hash}`);

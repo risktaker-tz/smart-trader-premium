@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
     CandlestickChart,
-    ChevronDown,
+    ChevronLeft,
     ChevronRight,
     Download,
     FolderOpen,
@@ -56,7 +56,9 @@ const getAdminRoute = (pathname: string) => {
     return adminIndex >= 0 ? `/${segments.slice(0, adminIndex + 1).join('/')}` : '/admin_tz';
 };
 
-type AdminGroupId = 'overview' | 'members' | 'trading' | 'content' | 'system';
+const ADMIN_GROUP_IDS = ['overview', 'members', 'trading', 'content', 'system'] as const;
+type AdminGroupId = (typeof ADMIN_GROUP_IDS)[number];
+const getAdminGroup = (hash: string) => ADMIN_GROUP_IDS.find(id => hash === `#category-${id}`);
 const getAdminTab = (hash: string) => {
     const index = (ADMIN_TAB_NAMES as readonly string[]).indexOf(hash.slice(1));
     return index >= 0 && index !== ADMIN_TABS.PREMIUM_SIGNALS ? index : null;
@@ -68,9 +70,10 @@ const AdminLayout: React.FC = () => {
     const { localize } = useTranslations();
     const adminRoute = getAdminRoute(location.pathname);
     const activeTab = getAdminTab(location.hash);
-    const [openGroup, setOpenGroup] = useState<AdminGroupId | null>(null);
+    const categoryId = getAdminGroup(location.hash);
+    const isHome = activeTab === null && !categoryId;
     const [isMenuOpen, setIsMenuOpen] = useState(false);
-    const [focusRequest, setFocusRequest] = useState<{ target: 'content' | AdminGroupId } | null>(null);
+    const [focusRequest, setFocusRequest] = useState(false);
     const menuButtonRef = useRef<HTMLButtonElement>(null);
     const menuRef = useRef<HTMLElement>(null);
     const contentRef = useRef<HTMLElement>(null);
@@ -84,8 +87,7 @@ const AdminLayout: React.FC = () => {
         clearAdminSession();
         setIsLoggedIn(false);
         setIsMenuOpen(false);
-        setOpenGroup(null);
-        navigate(adminRoute);
+        navigate(adminRoute, { replace: true });
     };
 
     const onInstallAdminApp = () => {
@@ -97,18 +99,13 @@ const AdminLayout: React.FC = () => {
         setActivePresetId(preset_id);
     };
 
-    const openView = (tabIndex: number | null, group: AdminGroupId | null = null) => {
+    const openView = (tabIndex: number | null, group?: AdminGroupId) => {
         setIsMenuOpen(false);
-        setOpenGroup(group);
-        setFocusRequest({ target: group ?? 'content' });
-        navigate(
-            {
-                pathname: adminRoute,
-                search: location.search,
-                hash: tabIndex === null ? '' : `#${ADMIN_TAB_NAMES[tabIndex]}`,
-            },
-            { replace: true }
-        );
+        setFocusRequest(true);
+        const hash = group ? `#category-${group}` : tabIndex === null ? '' : `#${ADMIN_TAB_NAMES[tabIndex]}`;
+        if (location.hash !== hash || location.pathname !== adminRoute) {
+            navigate({ pathname: adminRoute, search: location.search, hash });
+        }
     };
 
     const closeMenu = () => {
@@ -133,21 +130,20 @@ const AdminLayout: React.FC = () => {
 
     useEffect(() => {
         if (!focusRequest || isMenuOpen) return;
-        if (focusRequest.target === 'content') {
-            contentRef.current?.focus();
-        } else {
-            if (activeTab !== null) return;
-            contentRef.current?.querySelector<HTMLButtonElement>(`#admin-shortcut-${focusRequest.target}`)?.focus();
-        }
-        setFocusRequest(null);
-    }, [activeTab, focusRequest, isMenuOpen]);
+        contentRef.current?.focus();
+        setFocusRequest(false);
+    }, [focusRequest, isMenuOpen, location.hash]);
 
-    // Keep all known legacy deep links. Excluded and unknown hashes lead to Home.
     useEffect(() => {
-        if (location.hash && activeTab === null) {
+        if (contentRef.current) contentRef.current.scrollTop = 0;
+    }, [location.hash]);
+
+    // Keep known legacy panel hashes and category deep links. Unknown routes lead to Home.
+    useEffect(() => {
+        if (location.hash && isHome) {
             navigate({ pathname: adminRoute, search: location.search }, { replace: true });
         }
-    }, [activeTab, adminRoute, location.hash, location.search, navigate]);
+    }, [isHome, adminRoute, location.hash, location.search, navigate]);
 
     useEffect(() => {
         validateAdminSession().then(setIsLoggedIn);
@@ -298,6 +294,7 @@ const AdminLayout: React.FC = () => {
     ] as const;
 
     const activeGroup = menuGroups.find(group => group.items.some(item => item.id === activeTab));
+    const category = menuGroups.find(group => group.id === categoryId);
     const groupLinks = (group: (typeof menuGroups)[number]) => (
         <ul>
             {group.items.map(tab => (
@@ -363,7 +360,7 @@ const AdminLayout: React.FC = () => {
                             <button
                                 type='button'
                                 className='admin-layout__menu-home'
-                                aria-current={activeTab === null ? 'page' : undefined}
+                                aria-current={isHome ? 'page' : undefined}
                                 onClick={() => openView(null)}
                             >
                                 <House size={18} aria-hidden='true' /> {localize('Home')}
@@ -376,7 +373,16 @@ const AdminLayout: React.FC = () => {
                                     key={group.id}
                                     aria-labelledby={`admin-menu-${group.id}`}
                                 >
-                                    <h3 id={`admin-menu-${group.id}`}>{group.label}</h3>
+                                    <h3 id={`admin-menu-${group.id}`}>
+                                        <button
+                                            type='button'
+                                            className='admin-layout__menu-category'
+                                            aria-current={categoryId === group.id ? 'page' : undefined}
+                                            onClick={() => openView(null, group.id)}
+                                        >
+                                            {group.label}
+                                        </button>
+                                    </h3>
                                     {groupLinks(group)}
                                 </section>
                             ))}
@@ -413,31 +419,31 @@ const AdminLayout: React.FC = () => {
                 </nav>
 
                 <div className='admin-layout__workspace' hidden={isMenuOpen}>
-                    <nav className='admin-layout__shortcut-nav' aria-label={localize('Admin shortcuts')}>
-                        <button
-                            type='button'
-                            aria-current={activeTab === null ? 'page' : undefined}
-                            onClick={() => openView(null)}
-                        >
-                            <House size={17} aria-hidden='true' /> {localize('Home')}
-                        </button>
-                        {menuGroups.map(group => (
-                            <button
-                                type='button'
-                                key={group.id}
-                                aria-controls={activeTab === null ? `admin-shortcut-list-${group.id}` : undefined}
-                                aria-expanded={activeTab === null ? openGroup === group.id : undefined}
-                                data-selected={activeGroup?.id === group.id}
-                                onClick={() =>
-                                    openView(null, activeTab === null && openGroup === group.id ? null : group.id)
-                                }
-                            >
-                                {group.label}
+                    {isHome && (
+                        <nav className='admin-layout__shortcut-nav' aria-label={localize('Admin shortcuts')}>
+                            <button type='button' aria-current='page' onClick={() => openView(null)}>
+                                <House size={17} aria-hidden='true' /> {localize('Home')}
                             </button>
-                        ))}
-                    </nav>
+                            {menuGroups.map(group => (
+                                <button type='button' key={group.id} onClick={() => openView(null, group.id)}>
+                                    {group.label}
+                                </button>
+                            ))}
+                        </nav>
+                    )}
                     <main ref={contentRef} className='admin-layout__content' tabIndex={-1}>
-                        {activeTab === null && (
+                        {(category || activeGroup) && (
+                            <nav
+                                className='admin-layout__shortcut-nav admin-layout__return-nav'
+                                aria-label={localize('Admin return navigation')}
+                            >
+                                <button type='button' onClick={() => openView(null, activeGroup?.id)}>
+                                    <ChevronLeft size={17} aria-hidden='true' />
+                                    {localize('Back to')} {activeGroup?.label ?? localize('Admin Home')}
+                                </button>
+                            </nav>
+                        )}
+                        {isHome && (
                             <section className='admin-layout__home' aria-labelledby='admin-home-heading'>
                                 <div className='admin-layout__home-intro'>
                                     <p className='admin-layout__eyebrow'>{localize('Premium administration')}</p>
@@ -455,36 +461,33 @@ const AdminLayout: React.FC = () => {
                                                 <button
                                                     type='button'
                                                     id={`admin-shortcut-${group.id}`}
-                                                    aria-expanded={openGroup === group.id}
-                                                    aria-controls={`admin-shortcut-list-${group.id}`}
-                                                    onClick={() =>
-                                                        setOpenGroup(current =>
-                                                            current === group.id ? null : group.id
-                                                        )
-                                                    }
+                                                    onClick={() => openView(null, group.id)}
                                                 >
                                                     <span className='admin-layout__shortcut-icon' aria-hidden='true'>
                                                         {group.icon}
                                                     </span>
                                                     <span className='admin-layout__shortcut-title'>{group.label}</span>
-                                                    {openGroup === group.id ? (
-                                                        <ChevronDown size={17} aria-hidden='true' />
-                                                    ) : (
-                                                        <ChevronRight size={17} aria-hidden='true' />
-                                                    )}
+                                                    <ChevronRight size={17} aria-hidden='true' />
                                                 </button>
                                             </h3>
                                             <p>{group.summary}</p>
-                                            <div
-                                                id={`admin-shortcut-list-${group.id}`}
-                                                hidden={openGroup !== group.id}
-                                                className='admin-layout__shortcut-list'
-                                            >
-                                                {groupLinks(group)}
-                                            </div>
                                         </section>
                                     ))}
                                 </div>
+                            </section>
+                        )}
+                        {category && (
+                            <section className='admin-layout__home-intro' aria-labelledby='admin-category-heading'>
+                                <div className='admin-layout__category-heading'>
+                                    <span className='admin-layout__shortcut-icon' aria-hidden='true'>
+                                        {category.icon}
+                                    </span>
+                                    <div>
+                                        <h2 id='admin-category-heading'>{category.label}</h2>
+                                        <p>{category.summary}</p>
+                                    </div>
+                                </div>
+                                <div className='admin-layout__shortcut-list'>{groupLinks(category)}</div>
                             </section>
                         )}
                         {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}

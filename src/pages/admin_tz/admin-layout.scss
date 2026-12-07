@@ -269,6 +269,41 @@
         }
     }
 
+    &__menu-category {
+        padding: 0;
+        border: 0;
+        border-radius: 0.35rem;
+        color: inherit;
+        background: transparent;
+        font: inherit;
+        letter-spacing: inherit;
+        text-align: start;
+        cursor: pointer;
+
+        &:hover,
+        &[aria-current='page'] {
+            text-decoration: underline;
+        }
+    }
+
+    &__category-heading {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+
+        p {
+            margin: 0;
+            font-size: 1.35rem;
+        }
+    }
+
+    &__return-nav {
+        margin-block-end: 1rem;
+        padding: 0;
+        border: 0;
+        background: transparent;
+    }
+
     &__menu-group ul,
     &__shortcut-list ul {
         display: grid;
@@ -322,6 +357,7 @@
     &__tab:focus-visible,
     &__menu-toggle:focus-visible,
     &__menu-home:focus-visible,
+    &__menu-category:focus-visible,
     &__shortcut-nav button:focus-visible,
     &__shortcut-card button:focus-visible,
     &__navigation:focus-visible,
