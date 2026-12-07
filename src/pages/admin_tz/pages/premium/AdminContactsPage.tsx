@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ArrowDown, ArrowUp, Eye, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
-    ArrowDown, ArrowUp, Eye, Facebook, Globe, Instagram, Link2, Mail,
-    MessageCircle, Music2, Phone, Plus, RefreshCw, Send, Trash2, Twitter, Youtube,
-} from 'lucide-react';
+    CONTACT_ICON_OPTIONS, getContactIconPreset, PremiumContactIcon, type TPublicContactChannel,
+} from '@/components/premium/PremiumContactIcon';
+import { normalizeContactIconUpload } from '@/utils/premium/contact-icon-upload';
 import { useTranslations } from '@deriv-com/translations';
 import { premiumAdminAction } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
@@ -14,6 +15,7 @@ type TChannel = {
     description: string | null;
     destination: string;
     icon_name: string | null;
+    icon_image?: string | null;
     is_published: boolean;
     is_enabled: boolean;
     is_featured: boolean;
@@ -36,22 +38,8 @@ const TYPE_OPTIONS = [
     { value: 'custom', label: 'Custom link', hint: 'https://…' },
 ];
 
-export const channelIcon = (type: string, size = 16) => {
-    const props = { size, 'aria-hidden': true };
-    switch (type) {
-        case 'whatsapp': return <MessageCircle {...props} />;
-        case 'telegram': return <Send {...props} />;
-        case 'phone': return <Phone {...props} />;
-        case 'email': return <Mail {...props} />;
-        case 'facebook': return <Facebook {...props} />;
-        case 'instagram': return <Instagram {...props} />;
-        case 'youtube': return <Youtube {...props} />;
-        case 'tiktok': return <Music2 {...props} />;
-        case 'x': return <Twitter {...props} />;
-        case 'custom': return <Link2 {...props} />;
-        default: return <Globe {...props} />;
-    }
-};
+// Keep the existing named export for any other consumer.
+export const channelIcon = (type: string, size = 16) => <PremiumContactIcon type={type} size={size} />;
 
 const emptyDraft = {
     id: '',
@@ -60,6 +48,7 @@ const emptyDraft = {
     description: '',
     destination: '',
     icon_name: '',
+    icon_image: null as string | null,
     is_enabled: true,
     is_featured: false,
     private_admin_note: '',
@@ -68,11 +57,13 @@ const emptyDraft = {
 const AdminContactsPage = () => {
     const { localize } = useTranslations();
     const [channels, setChannels] = useState<TChannel[]>([]);
-    const [publicPreview, setPublicPreview] = useState<Array<{ id: string; type: string; label: string; href: string; description: string | null; featured: boolean }>>([]);
+    const [publicPreview, setPublicPreview] = useState<TPublicContactChannel[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [busy, setBusy] = useState(false);
+    const [uploadingIcon, setUploadingIcon] = useState(false);
+    const [iconError, setIconError] = useState('');
     const [draft, setDraft] = useState(emptyDraft);
     const [showForm, setShowForm] = useState(false);
     const [previewPublic, setPreviewPublic] = useState(true);
@@ -100,6 +91,7 @@ const AdminContactsPage = () => {
     }, [load]);
 
     const act = async (fn: () => Promise<{ ok: boolean; data: any; error?: string }>, successMessage: string) => {
+        if (uploadingIcon) return;
         setBusy(true);
         setError('');
         setNotice('');
@@ -117,7 +109,22 @@ const AdminContactsPage = () => {
         }
     };
 
+    const selectIconFile = async (file?: File) => {
+        if (!file) return;
+        setUploadingIcon(true);
+        setIconError('');
+        try {
+            const image = await normalizeContactIconUpload(file);
+            setDraft(current => ({ ...current, icon_image: image }));
+        } catch (err) {
+            setIconError(localize((err as Error)?.message || 'This icon could not be uploaded.'));
+        } finally {
+            setUploadingIcon(false);
+        }
+    };
+
     const saveDraft = () => {
+        if (uploadingIcon) return;
         const isEdit = Boolean(draft.id);
         const payload = { ...draft, reason: isEdit ? 'channel edited' : 'channel created' };
         return act(
@@ -134,10 +141,12 @@ const AdminContactsPage = () => {
             description: channel.description || '',
             destination: channel.destination,
             icon_name: channel.icon_name || '',
+            icon_image: channel.icon_image || null,
             is_enabled: channel.is_enabled,
             is_featured: channel.is_featured,
             private_admin_note: channel.private_admin_note || '',
         });
+        setIconError('');
         setShowForm(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -146,7 +155,7 @@ const AdminContactsPage = () => {
         act(
             () =>
                 premiumAdminAction('contact_update', {
-                    ...channel,
+                    id: channel.id,
                     [field]: !channel[field],
                     reason: `${field} → ${!channel[field]}`,
                 }),
@@ -173,10 +182,14 @@ const AdminContactsPage = () => {
         );
     };
 
-    const publicNow = useMemo(
-        () => channels.filter(c => c.is_published && c.is_enabled && c.validation_status === 'approved'),
+    const publicNow = useMemo<TPublicContactChannel[]>(
+        () => channels.filter(c => c.is_published && c.is_enabled && c.validation_status === 'approved').map(c => ({
+            id: c.id, type: c.channel_type, label: c.display_label, href: c.destination,
+            description: c.description, featured: c.is_featured, icon: c.icon_name, icon_image: c.icon_image,
+        })),
         [channels]
     );
+    const previewChannels = previewPublic ? publicPreview : publicNow;
 
     return (
         <div className='premium-page'>
@@ -190,7 +203,7 @@ const AdminContactsPage = () => {
                     </p>
                 </div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                    <button className='premium-btn premium-btn--primary' onClick={() => { setDraft(emptyDraft); setShowForm(!showForm); }}>
+                    <button className='premium-btn premium-btn--primary' disabled={busy || uploadingIcon} onClick={() => { setDraft(emptyDraft); setIconError(''); setShowForm(!showForm); }}>
                         <Plus size={14} /> {localize('Add channel')}
                     </button>
                     <button className='premium-btn premium-btn--ghost' onClick={load} disabled={busy}>
@@ -230,6 +243,56 @@ const AdminContactsPage = () => {
                             <input value={draft.description} onChange={e => setDraft({ ...draft, description: e.target.value })} />
                         </label>
                     </div>
+                    <fieldset className='premium-section' style={{ minWidth: 0, margin: '12px 0' }}>
+                        <legend>{localize('Channel icon')}</legend>
+                        <div className='premium-grid-2'>
+                            <label className='premium-field'>
+                                <span>{localize('Icon style')}</span>
+                                <select
+                                    value={getContactIconPreset(draft.icon_name)}
+                                    disabled={busy || uploadingIcon}
+                                    onChange={e => setDraft({ ...draft, icon_name: e.target.value, icon_image: null })}
+                                >
+                                    <option value=''>{localize('Platform default')}</option>
+                                    {CONTACT_ICON_OPTIONS.map(([value, label]) => (
+                                        <option key={value} value={value}>{localize(label)}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            <label className='premium-field'>
+                                <span>{localize('Upload custom icon')}</span>
+                                <input
+                                    type='file'
+                                    accept='image/png,image/jpeg,image/webp'
+                                    disabled={busy || uploadingIcon}
+                                    aria-describedby='premium-contact-icon-help'
+                                    onChange={event => {
+                                        const file = event.currentTarget.files?.[0];
+                                        event.currentTarget.value = '';
+                                        void selectIconFile(file);
+                                    }}
+                                />
+                            </label>
+                        </div>
+                        <p id='premium-contact-icon-help' className='premium-page__hint'>
+                            {localize('PNG, JPEG or WebP, up to 1 MB. The image replaces the chosen icon until you remove it.')}
+                        </p>
+                        <div className='premium-card__actions'>
+                            <PremiumContactIcon type={draft.channel_type} icon={draft.icon_name} image={draft.icon_image} size={28} />
+                            <span>{localize(uploadingIcon ? 'Processing icon…' : 'Icon preview')}</span>
+                            {draft.icon_image && (
+                                <button
+                                    type='button'
+                                    className='premium-btn premium-btn--ghost'
+                                    disabled={busy || uploadingIcon}
+                                    onClick={() => setDraft(current => ({ ...current, icon_image: null }))}
+                                >
+                                    {localize('Remove uploaded icon')}
+                                </button>
+                            )}
+                        </div>
+                        {iconError && <p role='alert'>{iconError}</p>}
+                    </fieldset>
                     <label className='premium-field' style={{ maxWidth: 420 }}>
                         <span>{localize('Private admin note (never shown publicly)')}</span>
                         <textarea rows={2} value={draft.private_admin_note} onChange={e => setDraft({ ...draft, private_admin_note: e.target.value })} />
@@ -247,10 +310,10 @@ const AdminContactsPage = () => {
                         )}
                     </div>
                     <div className='premium-card__actions'>
-                        <button className='premium-btn premium-btn--primary' disabled={busy} onClick={saveDraft}>
+                        <button className='premium-btn premium-btn--primary' disabled={busy || uploadingIcon} onClick={saveDraft}>
                             {draft.id ? localize('Save changes') : localize('Create channel')}
                         </button>
-                        <button className='premium-btn premium-btn--ghost' onClick={() => { setDraft(emptyDraft); setShowForm(false); }}>
+                        <button className='premium-btn premium-btn--ghost' disabled={busy || uploadingIcon} onClick={() => { setDraft(emptyDraft); setIconError(''); setShowForm(false); }}>
                             {localize('Cancel')}
                         </button>
                     </div>
@@ -288,7 +351,7 @@ const AdminContactsPage = () => {
                                             </button>
                                         </td>
                                         <td>
-                                            {channelIcon(channel.channel_type)}{' '}
+                                            <PremiumContactIcon type={channel.channel_type} icon={channel.icon_name} image={channel.icon_image} size={16} />{' '}
                                             <strong>{channel.display_label}</strong>
                                             {channel.is_featured && <span className='premium-chip premium-chip--approved'> {localize('featured')}</span>}
                                         </td>
@@ -313,7 +376,7 @@ const AdminContactsPage = () => {
                                             <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => toggleField(channel, 'is_enabled')}>
                                                 {channel.is_enabled ? localize('Disable') : localize('Enable')}
                                             </button>
-                                            <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => editChannel(channel)}>
+                                            <button className='premium-btn premium-btn--ghost' disabled={busy || uploadingIcon} onClick={() => editChannel(channel)}>
                                                 <Eye size={12} /> {localize('Edit')}
                                             </button>
                                             <button className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => removeChannel(channel)}>
@@ -331,21 +394,21 @@ const AdminContactsPage = () => {
                 <div className='premium-page__header' style={{ marginBottom: 8 }}>
                     <h3>{localize('Public preview')}</h3>
                     <button className='premium-btn premium-btn--ghost' onClick={() => setPreviewPublic(!previewPublic)}>
-                        {previewPublic ? localize('Show live endpoint data') : localize('Show admin view')}
+                        {previewPublic ? localize('Show admin view') : localize('Show live endpoint data')}
                     </button>
                 </div>
                 <p className='premium-page__hint'>
                     {previewPublic
                         ? localize('Exactly what an anonymous visitor of the Contact page receives from the public endpoint right now.')
-                        : localize('Admin view — including drafts and hidden channels.')}
+                        : localize('Preview based on current published channels in Admin.')}
                 </p>
                 <div className='premium-filters' style={{ marginTop: 8 }}>
-                    {(previewPublic ? publicPreview : publicNow.map(c => ({ id: c.id, type: c.channel_type, label: c.display_label, href: c.destination, description: c.description, featured: c.is_featured }))).length === 0 && (
+                    {previewChannels.length === 0 && (
                         <span className='premium-page__hint'>{localize('Nothing published yet — visitors see the friendly empty state.')}</span>
                     )}
-                    {(previewPublic ? publicPreview : publicNow.map(c => ({ id: c.id, type: c.channel_type, label: c.display_label, href: c.destination, description: c.description, featured: c.is_featured }))).map(channel => (
+                    {previewChannels.map(channel => (
                         <a key={channel.id} className='premium-btn premium-btn--ghost' href={channel.href} target={channel.href.startsWith('http') ? '_blank' : undefined} rel='noopener noreferrer'>
-                            {channelIcon(channel.type)} {channel.label}{channel.featured ? ' ★' : ''}
+                            <PremiumContactIcon type={channel.type} icon={channel.icon} image={channel.icon_image} size={16} /> {channel.label}{channel.featured ? ' ★' : ''}
                         </a>
                     ))}
                 </div>

@@ -1,12 +1,12 @@
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle } from 'lucide-react';
+import { PremiumContactIcon, type TPublicContactChannel } from '@/components/premium/PremiumContactIcon';
 import { RiskNotice } from './MarketingLayout';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
-type TChannel = { id: string; type: string; label: string; href: string; featured: boolean };
 
 // Check mark used by the hero membership panel (login-page pattern).
 const CheckIcon = () => (
@@ -88,7 +88,7 @@ const MktStats = () => {
  * Detail lives on the dedicated pages.
  */
 const MarketingHome = () => {
-    const [featured, setFeatured] = useState<TChannel | null>(null);
+    const [featured, setFeatured] = useState<TPublicContactChannel | null>(null);
     const [strategies, setStrategies] = useState<TPublishedStrategy[]>([]);
 
     useEffect(() => {
@@ -189,7 +189,7 @@ const MarketingHome = () => {
                                 target='_blank'
                                 rel='noopener noreferrer'
                             >
-                                <span className='mkt-contact-card__icon'><MessageCircle size={20} aria-hidden /></span>
+                                <span className='mkt-contact-card__icon'><PremiumContactIcon type={featured.type} icon={featured.icon} image={featured.icon_image} /></span>
                                 <span>
                                     <strong>{featured.label}</strong>
                                     <span>Featured WhatsApp — fastest response for membership questions.</span>
