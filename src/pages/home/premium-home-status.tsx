@@ -37,25 +37,20 @@ export default function PremiumHomeStatus({ me }: { me: StatusSnapshot | null })
                         : access === 'restricted' ? localize('Premium access restricted') : localize('Checking Premium access')}
                 </span>
                 <span className='smart-home__status-chip' data-state={trading?.enabled ? 'positive' : trading ? 'warning' : 'neutral'}>
-                    {trading?.enabled ? localize('Trading enabled')
-                        : trading ? localize('Trading disabled') : localize('Checking trading permissions')}
+                    {trading?.enabled ? localize('Trading Lab enabled')
+                        : trading ? localize('Trading Lab disabled') : localize('Checking Trading Lab')}
                 </span>
             </div>
             {access === 'granted' && (
-                <dl className='smart-home__status-expiry'>
-                    <dt>{localize('Subscription expires')}</dt>
-                    <dd>
-                        {expiry ? (
-                            <time dateTime={expiry.toISOString()}>{expiryFormatter.format(expiry)}</time>
-                        ) : localize('Expiry date unavailable')}
-                    </dd>
-                    {planName && (
+                <p className='smart-home__status-expiry'>
+                    {expiry ? (
                         <>
-                            <dt className='smart-home__status-plan-label'>{localize('Plan')}</dt>
-                            <dd className='smart-home__status-plan'>{planName}</dd>
+                            {planName && <>{planName}{' · '}</>}
+                            {localize('Expires')}{' '}
+                            <time dateTime={expiry.toISOString()}>{expiryFormatter.format(expiry)}</time>
                         </>
-                    )}
-                </dl>
+                    ) : localize('Expiry date unavailable')}
+                </p>
             )}
         </section>
     );

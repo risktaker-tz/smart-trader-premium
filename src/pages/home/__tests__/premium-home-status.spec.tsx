@@ -29,14 +29,15 @@ test('displays the server grant, explicit subscription expiry, timezone, and pla
         render(<PremiumHomeStatus me={buildSnapshot()} />);
         expect(screen.getByRole('region', { name: 'Premium status' })).toBeTruthy();
         expect(screen.getByText('Premium access active')).toBeTruthy();
-        expect(screen.getByText('Trading enabled')).toBeTruthy();
-        expect(screen.getByText('Subscription expires')).toBeTruthy();
+        expect(screen.getByText('Trading Lab enabled')).toBeTruthy();
+        expect(screen.getByText(/Expires/)).toBeTruthy();
         const displayed = screen.getByText(new Intl.DateTimeFormat(undefined, {
             year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
         }).format(new Date(validUntil)));
         expect(displayed.tagName).toBe('TIME');
         expect(displayed.getAttribute('datetime')).toBe(validUntil);
-        expect(screen.getByText('Standard plan')).toBeTruthy();
+        expect(displayed.parentElement?.textContent).toBe(`Standard plan · Expires ${displayed.textContent}`);
+        expect(screen.queryByText('Plan')).toBeNull();
     } finally {
         now.mockRestore();
     }
@@ -45,12 +46,12 @@ test('displays the server grant, explicit subscription expiry, timezone, and pla
 test('separates active access from disabled trading and never shows an old plan as granted access', () => {
     const view = render(<PremiumHomeStatus me={buildSnapshot({ trading: { enabled: false, paused: true, permission: null } })} />);
     expect(screen.getByText('Premium access active')).toBeTruthy();
-    expect(screen.getByText('Trading disabled')).toBeTruthy();
-    expect(screen.getByText('Subscription expires')).toBeTruthy();
+    expect(screen.getByText('Trading Lab disabled')).toBeTruthy();
+    expect(screen.getByText(/Expires/)).toBeTruthy();
     view.rerender(<PremiumHomeStatus me={buildSnapshot({ access: 'restricted', trading: { enabled: false, permission: null } })} />);
     expect(screen.getByText('Premium access restricted')).toBeTruthy();
-    expect(screen.getByText('Trading disabled')).toBeTruthy();
-    expect(screen.queryByText('Subscription expires')).toBeNull();
+    expect(screen.getByText('Trading Lab disabled')).toBeTruthy();
+    expect(screen.queryByText(/Expires/)).toBeNull();
     expect(screen.queryByText('Standard plan')).toBeNull();
 });
 
@@ -66,6 +67,16 @@ test.each([null, 'unparseable', '2026-11-01T00:00:00.000Z'])('does not manufactu
 test('shows a checking state until the account entitlement is available', () => {
     render(<PremiumHomeStatus me={null} />);
     expect(screen.getByText('Checking Premium access')).toBeTruthy();
-    expect(screen.getByText('Checking trading permissions')).toBeTruthy();
-    expect(screen.queryByText('Subscription expires')).toBeNull();
+    expect(screen.getByText('Checking Trading Lab')).toBeTruthy();
+    expect(screen.queryByText(/Expires/)).toBeNull();
+});
+
+test('uses the same single expiry line when no plan name was provided', () => {
+    const snapshot = buildSnapshot();
+    if (!snapshot.subscription) throw new Error('Fixture subscription is required');
+    const { container } = render(
+        <PremiumHomeStatus me={{ ...snapshot, subscription: { ...snapshot.subscription, plan_name: ' ' } }} />
+    );
+    expect(screen.getByText('Expires').textContent).toMatch(/^Expires [^·]+$/);
+    expect(container.querySelectorAll('.smart-home__status-expiry')).toHaveLength(1);
 });
