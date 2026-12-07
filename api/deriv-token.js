@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const TOKEN_ENDPOINT = 'https://auth.deriv.com/oauth2/token';
 const { consumeRateLimit, isOriginAllowed, readJsonBody, sendJson } = require('./_security');
 const { getUserFromRequest, serviceClient } = require('./_premium_handlers/_prem');
@@ -111,6 +112,14 @@ module.exports = async (request, response) => {
             return sendJson(response, 403, { error: 'Active Premium membership is required' });
         }
 
+        const changeMode = parsedBody.member_relink === true;
+        const state = parsedBody.change_state;
+        const hash = value => createHash('sha256').update(value).digest('hex');
+        if (changeMode && (typeof state !== 'string' || !/^prchg_[A-Za-z0-9_-]{43}$/.test(state))) {
+            return sendJson(response, 400, { error: 'Invalid account-change state' });
+        }
+        if (!changeMode && state !== undefined) return sendJson(response, 400, { error: 'Invalid account-change mode' });
+
         const form = new URLSearchParams();
         form.set('grant_type', 'authorization_code');
         form.set('client_id', normalizedClientId);
@@ -137,6 +146,17 @@ module.exports = async (request, response) => {
         // No Deriv token is released to the browser until the account set and
         // membership binding have both been verified on the server.
         const accounts = await listVerifiedDerivAccounts(payload.access_token, normalizedClientId);
+        if (changeMode) {
+            const { data: proved, error } = await supabase.rpc('fn_premium_prove_deriv_change', {
+                p_user_id: user.id,
+                p_state_digest: hash(state),
+                p_verifier_digest: hash(normalizedVerifier),
+                p_ids: accounts.map(account => account.account_id),
+            });
+            if (error) return sendJson(response, 503, { error: 'Could not record account verification.' });
+            if (!proved) return sendJson(response, 409, { error: 'The account could not be verified for this request. Try again from the Members Area.' });
+            return sendJson(response, 200, { verified_for_review: true });
+        }
         const decision = await checkDerivIdentity(supabase, user.id, accounts, normalizedCode);
         if (decision.code !== 'DERIV_IDENTITY_MATCHED') {
             const denied = identityError(decision);

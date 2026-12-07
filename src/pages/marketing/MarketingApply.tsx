@@ -13,6 +13,8 @@ import {
 import { PREMIUM_MEMBER_HOME } from '@/utils/premium/member-home';
 import { readPremiumAccess } from '@/utils/premium/read-premium-access';
 
+import MemberAccountMenu from './MemberAccountMenu';
+
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
 type TMode = 'signup' | 'signin' | 'request_reset' | 'reset';
@@ -69,7 +71,21 @@ const MarketingApply = () => {
         initialized.current = true;
 
         const params = new URLSearchParams(window.location.hash.slice(1));
+        if (params.get('type') === 'email_change') {
+            window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+            setNotice('Email confirmation received. Use your new email once both confirmations are complete.');
+            void refresh();
+            return;
+        }
         if (params.get('type') !== 'recovery' && !params.has('error_code')) {
+            const request = new URLSearchParams(window.location.search).get('account_request');
+            if (request === 'verified') setNotice('Your replacement Deriv login was verified and sent for admin review.');
+            if (request === 'unverified') setError('Deriv verification did not complete. Your current link is unchanged.');
+            if (request) {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('account_request');
+                window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+            }
             void refresh();
             return;
         }
@@ -228,6 +244,8 @@ const MarketingApply = () => {
 
     return (
                     <main className='mkt-page' data-reveal>
+                {!checking && !isPasswordReset && approved && me?.email_confirmed && me.profile.status === 'approved' &&
+                    !me.access_revoked && !me.deriv_identity_suspended && <MemberAccountMenu key={me.profile.id} profile={me.profile} />}
                 <p className='mkt-eyebrow'>Apply / Member Login</p>
                 <h1 className='mkt-title'>{isPasswordReset ? 'Reset your Premium password'
                     : renewing ? 'Renew your Premium membership.' : 'Start your Premium membership application.'}</h1>
@@ -468,6 +486,8 @@ const MarketingApply = () => {
 
                 {!checking && approved && (
                     <div className='mkt-form-card'>
+                        {notice && <p className='mkt-alert mkt-alert--info' role='status'>{notice}</p>}
+                        {error && <p className='mkt-alert mkt-alert--error' role='alert'>{error}</p>}
                         <div className='mkt-alert mkt-alert--info' role='status'>
                             Your membership is active. Open the trading workspace to continue — you will be
                             asked to authorize your Deriv account if it is not linked yet.

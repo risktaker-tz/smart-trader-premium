@@ -1,0 +1,52 @@
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { premiumAdminAction } from '@/utils/premium/api';
+import { AssistedMemberEmail } from '../AssistedMemberEmail';
+import { MemberChangeQueue } from '../MemberChangeQueue';
+
+jest.mock('@/utils/premium/api', () => ({ premiumAdminAction: jest.fn() }));
+
+const send = premiumAdminAction as jest.Mock;
+const request = {
+    id: 'fixture-request',
+    user_id: 'fixture-member',
+    kind: 'deriv',
+    state: 'ready_for_review',
+    verified_deriv_ids: ['FIXTURE1234'],
+    created_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 60_000).toISOString(),
+};
+
+beforeEach(() => send.mockReset());
+
+test('the review queue requires a reason and approves only the selected request', async () => {
+    send.mockResolvedValueOnce({ ok: true, data: { requests: [request], total: 1 } })
+        .mockResolvedValueOnce({ ok: true })
+        .mockResolvedValueOnce({ ok: true, data: { requests: [], total: 0 } });
+    render(<MemberChangeQueue />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review request' }));
+    const approve = screen.getByRole<HTMLButtonElement>('button', { name: 'Approve' });
+    expect(approve.disabled).toBe(true);
+    expect(screen.queryByText('FIXTURE1234')).toBeNull();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Reason' }), { target: { value: ' Ownership reviewed ' } });
+    fireEvent.click(approve);
+    expect(await screen.findByText(/current account remains in use/i)).toBeTruthy();
+    expect(send).toHaveBeenCalledWith('member_change_review', {
+        id: request.id, decision: 'approved', reason: 'Ownership reviewed',
+    });
+});
+
+test('assisted email changes create a review request, not a password reset or direct update', async () => {
+    send.mockResolvedValue({ ok: true });
+    render(<AssistedMemberEmail memberId='fixture-member' />);
+    fireEvent.click(screen.getByText('Help change member email'));
+    fireEvent.change(screen.getByRole('textbox', { name: /replacement email/i }), {
+        target: { value: 'replacement@example.test' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit assisted request' }));
+    expect(await screen.findByText(/must confirm both email addresses after approval/i)).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith('member_change_assist_email', {
+        user_id: 'fixture-member', email: 'replacement@example.test',
+    });
+});

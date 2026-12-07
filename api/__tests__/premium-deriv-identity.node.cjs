@@ -14,7 +14,7 @@ const authorizationCode = 'synthetic-oauth-code';
 const real = 'CR100001', demo = 'VRTC100001';
 const brokerAccounts = { data: [{ account_id: real, currency: 'USD' }, { account_id: demo }] };
 
-function callback({ member = true, entitled = true, accountPayload = brokerAccounts, brokerStatus = 200, decision } = {}) {
+function callback({ member = true, entitled = true, accountPayload = brokerAccounts, brokerStatus = 200, decision, relink, proved = true } = {}) {
     const calls = [];
     const result = (status, payload) => ({ ok: status === 200, status, json: async () => payload });
     const broker = load('../_premium_handlers/_deriv_identity', {
@@ -28,6 +28,7 @@ function callback({ member = true, entitled = true, accountPayload = brokerAccou
     });
     const handler = load('../deriv-token', {
         require: name => {
+            if (name === 'node:crypto') return require(name);
             if (name === './_premium_handlers/_deriv_identity') return broker;
             if (name === './_security') return {
                 isOriginAllowed: () => true, consumeRateLimit: () => ({ allowed: true }),
@@ -36,6 +37,7 @@ function callback({ member = true, entitled = true, accountPayload = brokerAccou
                     code: authorizationCode, code_verifier: 's'.repeat(43),
                     redirect_uri: 'https://dsmarttraders.com/premium/callback',
                     client_id: '3558zVCzEQFe4ptsXiUHR',
+                    ...(relink ? { member_relink: true, change_state: relink } : {}),
                 }),
             };
             assert.equal(name, './_premium_handlers/_prem');
@@ -45,6 +47,14 @@ function callback({ member = true, entitled = true, accountPayload = brokerAccou
                     from: () => ({ select() { return this }, eq() { return this }, async maybeSingle() { return { data: null }; } }),
                     rpc: async (name, args) => {
                         if (name === 'fn_has_active_subscription') return { data: entitled };
+                        if (name === 'fn_premium_prove_deriv_change') {
+                            assert.equal(args.p_user_id, 'member');
+                            assert.equal(args.p_state_digest, createHash('sha256').update(relink).digest('hex'));
+                            assert.equal(args.p_verifier_digest, createHash('sha256').update('s'.repeat(43)).digest('hex'));
+                            assert.equal(JSON.stringify(args.p_ids), JSON.stringify([real, demo]));
+                            calls.push('record-relink-proof');
+                            return { data: proved };
+                        }
                         assert.equal(name, 'fn_premium_check_deriv_identity');
                         assert.equal(args.p_user_id, 'member');
                         assert.equal(args.p_attempt_digest, createHash('sha256').update(authorizationCode).digest('hex'));
@@ -86,6 +96,19 @@ test('Deriv token is returned only after verifying the broker account set and Pr
     assert.equal(response.data.refresh_token, undefined);
     assert.equal(response.data.accounts[1].account_type, 'demo');
     assert.deepEqual(calls, ['token-exchange', 'list-accounts', 'check-identity']);
+});
+
+test('relink records verified accounts for review without issuing tokens or applying mismatch strikes', async () => {
+    const relink = 'prchg_' + 's'.repeat(43);
+    for (const proved of [true, false]) {
+        const { run, calls } = callback({ relink, proved });
+        const response = await run();
+        assert.equal(response.code, proved ? 200 : 409);
+        assert.equal(response.data.verified_for_review, proved ? true : undefined);
+        assert.equal(response.data.access_token, undefined);
+        assert.equal(response.data.refresh_token, undefined);
+        assert.deepEqual(calls, ['token-exchange', 'list-accounts', 'record-relink-proof']);
+    }
 });
 
 test('warnings and suspension never expose credentials; upstream and partial results are not strikes', async () => {

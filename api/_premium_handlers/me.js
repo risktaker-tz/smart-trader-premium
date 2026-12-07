@@ -1,3 +1,4 @@
+const { createHash, randomBytes } = require('node:crypto');
 const { listVerifiedDerivAccounts, checkDerivIdentity, identityError, validDerivBearer } = require('./_deriv_identity');
 const {
     consumeRateLimit,
@@ -50,8 +51,93 @@ module.exports = async (req, res) => {
 
         const emailConfirmed = Boolean(user.email_confirmed_at || user.confirmed_at);
         const status = user.premiumMembershipStatus || profile.status;
+        if (req.method === 'GET' && query.get('view') === 'member_settings') {
+            if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+            const [entitlement, identity] = await Promise.all([
+                supabase.rpc('fn_has_active_subscription', { p_user_id: user.id }),
+                supabase.from('premium_deriv_identity').select('suspended_at').eq('user_id', user.id).maybeSingle(),
+            ]);
+            if (entitlement.error || identity.error) return sendJson(res, 503, { error: 'Could not verify Premium access' });
+            if (entitlement.data !== true || identity.data?.suspended_at) {
+                return sendJson(res, 403, { error: 'Premium access required' });
+            }
+            const [requests, accounts] = await Promise.all([
+                supabase.from('premium_member_change_requests')
+                    .select('id,kind,state,requested_email,created_at,expires_at,review_reason,completed_at')
+                    .eq('user_id', user.id).order('created_at', { ascending: false }).limit(50),
+                supabase.from('premium_deriv_identity_accounts').select('account_id')
+                    .eq('user_id', user.id).order('account_id').limit(64),
+            ]);
+            if (requests.error || accounts.error) return sendJson(res, 503, { error: 'Could not load your settings' });
+            return sendJson(res, 200, {
+                requests: requests.data ?? [],
+                linked_accounts: (accounts.data ?? []).map(row => ({
+                    label: `••••${row.account_id.slice(-4)}`,
+                })),
+            });
+        }
         if (req.method === 'POST') {
             const body = await readJsonBody(req);
+            if (body?.action === 'request_email_change') {
+                if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+                if (!consumeRateLimit(req, 'premium:email-change-start', 6, 300000).allowed) {
+                    return sendJson(res, 429, { error: 'Please wait before starting another request.' });
+                }
+                const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+                if (!email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    return sendJson(res, 400, { error: 'Enter a valid replacement email.' });
+                }
+                const { data, error } = await supabase.rpc('fn_premium_request_email_change', {
+                    p_user_id: user.id, p_email: email, p_admin_username: null,
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not submit the request.' });
+                if (!data) return sendJson(res, 409, { error: 'This email cannot be requested or a request is already open.' });
+                return sendJson(res, 200, { id: data, state: 'ready_for_review' });
+            }
+            if (body?.action === 'finalize_deriv_change') {
+                if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+                if (typeof body.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.id)) {
+                    return sendJson(res, 400, { error: 'Invalid request' });
+                }
+                const { data, error } = await supabase.rpc('fn_premium_finalize_deriv_change', {
+                    p_user_id: user.id, p_request_id: body.id,
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not apply the Deriv change.' });
+                if (data === 'trading_in_progress') {
+                    return sendJson(res, 409, { error: 'A Premium run or trade is still active. Let it finish before applying the new link.' });
+                }
+                if (data !== 'completed') return sendJson(res, 409, { error: 'The Deriv change is no longer available.' });
+                return sendJson(res, 200, { state: 'completed' });
+            }
+            if (body?.action === 'start_deriv_change') {
+                if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+                if (!consumeRateLimit(req, 'premium:deriv-change-start', 6, 300000).allowed) {
+                    return sendJson(res, 429, { error: 'Please wait before starting another verification.' });
+                }
+                const state = `prchg_${randomBytes(32).toString('base64url')}`;
+                const verifier = randomBytes(48).toString('base64url');
+                const hash = value => createHash('sha256').update(value).digest('hex');
+                const { data, error } = await supabase.rpc('fn_premium_start_deriv_change', {
+                    p_user_id: user.id, p_state_digest: hash(state), p_verifier_digest: hash(verifier),
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not start Deriv verification.' });
+                if (!data) return sendJson(res, 409, { error: 'No eligible linked Deriv account or a request is already under review.' });
+                return sendJson(res, 200, { state, verifier });
+            }
+            if (body?.action === 'edit_display_name') {
+                if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+                const name = typeof body.display_name === 'string' ? body.display_name.normalize('NFC').trim() : '';
+                if (!name || Array.from(name).length > 40 || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)) {
+                    return sendJson(res, 400, { error: 'Enter a username between 1 and 40 characters without invisible controls.' });
+                }
+                const { data, error } = await supabase.rpc('fn_premium_edit_display_name', {
+                    p_user_id: user.id,
+                    p_display_name: name,
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not save your username.' });
+                if (!data?.[0]) return sendJson(res, 403, { error: 'Premium access required' });
+                return sendJson(res, 200, { display_name: data[0].display_name });
+            }
             if (body?.action === 'verify_deriv_identity') {
                 if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
                 const { allowed: verifyAllowed } = consumeRateLimit(req, 'premium:verify-deriv-identity', 30, 60000);

@@ -38,6 +38,7 @@ async function getMe({ status = 'approved', confirmed = true, revoked = false, s
         }),
     };
     runInNewContext(source, { module: mod, URL, require: name => {
+        if (name === 'node:crypto') return require(name);
         if (name === "./_deriv_identity") return {};
         assert.equal(name, './_prem');
         return deps;

@@ -1,0 +1,91 @@
+name: Verify Premium member account settings
+
+on:
+  push:
+    branches: [codex/premium-members-settings-verify-2215929]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-traders-premium-member-settings-verification
+  cancel-in-progress: false
+
+env:
+  PREMIUM_BASE_PATH: /premium
+  APP_ID: '3558zVCzEQFe4ptsXiUHR'
+  SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
+  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
+  LIVE_BASELINE: '2215929f63d56155ce7daae2551c7ca9cdee226b'
+
+
+jobs:
+  release:
+    if: github.repository == 'risktaker-tz/smart-trader-premium'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Confirm exact Premium live baseline and scoped release files
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git merge-base HEAD "$LIVE_BASELINE")" = "$LIVE_BASELINE"
+          actual="$(git -c core.quotepath=false diff --name-only "$LIVE_BASELINE" HEAD | LC_ALL=C sort)"
+          expected="$(cat <<'FILES'
+          .github/workflows/ci.yml
+          .github/workflows/deploy-premium-member-settings.yml
+          api/__tests__/premium-deriv-identity.node.cjs
+          api/__tests__/premium-expired-access.node.cjs
+          api/_premium_handlers/admin.js
+          api/_premium_handlers/me.js
+          api/deriv-token.js
+          src/components/premium/__tests__/premium-membership-navigation.spec.tsx
+          src/pages/admin_tz/pages/premium/AssistedMemberEmail.tsx
+          src/pages/admin_tz/pages/premium/MemberChangeQueue.tsx
+          src/pages/admin_tz/pages/premium/PremiumClientsPage.tsx
+          src/pages/admin_tz/pages/premium/__tests__/member-change-queue.spec.tsx
+          src/pages/callback/callback-page.tsx
+          src/pages/marketing/MarketingApply.tsx
+          src/pages/marketing/MemberAccountMenu.tsx
+          src/pages/marketing/MemberPasswordForm.tsx
+          src/utils/premium/change-member-password.spec.ts
+          src/utils/premium/change-member-password.ts
+          src/utils/premium/deriv-member-relink.ts
+          src/utils/premium/member-change-types.ts
+          supabase/migrations/premium/20261207143000_member_account_settings.sql
+          supabase/migrations/premium/20261207143100_member_change_requests.sql
+          supabase/migrations/premium/20261207143200_member_deriv_change_proof.sql
+          supabase/migrations/premium/20261207143300_member_email_change.sql
+          supabase/migrations/premium/20261207143400_member_deriv_change_finalize.sql
+          FILES
+          )"
+          test "$actual" = "$expected"
+          curl -fsS --max-time 15 'https://dsmarttraders.com/premium/release.json' |
+            jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'
+      - run: npm ci
+      - run: npx --no-install tsc --noEmit
+      - run: node --test api/__tests__/premium-deriv-identity.node.cjs api/__tests__/premium-expired-access.node.cjs api/__tests__/premium-admin-memberships.node.cjs
+      - run: node --test scripts/test-premium-pwa.cjs
+      - name: Verify account settings and adjacent Premium surfaces
+        run: >-
+          npx --no-install jest --runInBand --ci --coverage=false --runTestsByPath
+          src/utils/premium/change-member-password.spec.ts
+          src/pages/admin_tz/pages/premium/__tests__/member-change-queue.spec.tsx
+          src/components/premium/__tests__/premium-membership-navigation.spec.tsx
+          src/components/premium/__tests__/premium-expired-gate.spec.tsx
+          src/pages/admin_tz/pages/premium/__tests__/premium-command-center.spec.tsx
+          src/utils/__tests__/premium-deriv-session.spec.ts
+          src/utils/__tests__/premium-logout-isolation.spec.ts
+          src/utils/premium/__tests__/read-premium-access.spec.ts
+      - name: Build the exact Premium candidate
+        run: WORKERS_CI_COMMIT_SHA="$GITHUB_SHA" npm run build
+      - name: Verify candidate Worker bundle
+        run: npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml

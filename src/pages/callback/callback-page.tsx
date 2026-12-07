@@ -9,6 +9,7 @@ import {
     getStoredOauthState,
     storeDerivOAuthExpiry,
 } from '@/utils/deriv-oauth';
+import { completeMemberRelink, DERIV_RELINK_STATE_PREFIX } from '@/utils/premium/deriv-member-relink';
 import { supabase } from '@/utils/supabase/client';
 import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { discardPaymentPermissionSnapshot } from '@/utils/payment-permission';
@@ -305,6 +306,16 @@ const CallbackPage = () => {
             }
         };
 
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('state')?.startsWith(DERIV_RELINK_STATE_PREFIX)) {
+            window.history.replaceState({}, document.title, CALLBACK_PATH);
+            completeMemberRelink(params).then(() => {
+                window.location.replace(`${PREMIUM_BASE_PATH}/apply?account_request=verified`);
+            }).catch(() => {
+                window.location.replace(`${PREMIUM_BASE_PATH}/apply?account_request=unverified`);
+            });
+            return;
+        }
         processOAuthTokens();
     }, []);
 

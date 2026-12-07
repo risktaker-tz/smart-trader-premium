@@ -5,6 +5,7 @@
  * by the SQL functions themselves; role checks are enforced here (owner-admin
  * only in this release).
  */
+const { createHash } = require('node:crypto');
 const { GOLD_MIN_SETTING, parseGoldMinimum } = require('../../src/lib/range-trader/gold-rise-fall');
 const { parseMinAutonomousSeconds } = require('./_autonomous_duration');
 const { RISE_FALL_SERVER_SETTING, RISE_FALL_SERVER_DEFAULT } = require('./_rise_fall_control');
@@ -25,7 +26,7 @@ const {
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'client_remove', 'client_ban', 'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
-    'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
+    'member_change_review', 'member_change_assist_email', 'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
 ]);
 
 module.exports = async (req, res) => {
@@ -58,7 +59,59 @@ module.exports = async (req, res) => {
             return data;
         };
 
+        const readReviewer = async () => {
+            const digest = createHash('sha256').update(getBearerToken(req)).digest('hex');
+            return supabase.from('admin_sessions').select('username').eq('token_hash', digest).is('revoked_at', null)
+                .gt('expires_at', new Date().toISOString()).maybeSingle();
+        };
         switch (action) {
+            case 'member_change_assist_email': {
+                const email = typeof args.email === 'string' ? args.email.trim().toLowerCase() : '';
+                if (typeof args.user_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.user_id)
+                    || !email || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+                    return sendJson(res, 400, { error: 'Select a member and enter a valid replacement email.' });
+                }
+                const { data: actor, error: actorError } = await readReviewer();
+                if (actorError) return sendJson(res, 503, { error: 'Could not verify the administrator' });
+                if (!actor?.username) return sendJson(res, 401, { error: 'Admin authentication required' });
+                const { data, error } = await supabase.rpc('fn_premium_request_email_change', {
+                    p_user_id: args.user_id, p_email: email, p_admin_username: actor.username,
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not submit the assisted request.' });
+                if (!data) return sendJson(res, 409, { error: 'The member or replacement email is not eligible, or a request is already open.' });
+                return sendJson(res, 200, { id: data, state: 'ready_for_review' });
+            }
+            case 'member_changes': {
+                const permitted = ['awaiting_proof', 'ready_for_review', 'approved', 'rejected', 'completed', 'expired', 'canceled'];
+                const state = args.state;
+                if (state && !permitted.includes(state)) return sendJson(res, 400, { error: 'Invalid request status' });
+                const page = Number(args.page ?? 1);
+                if (!Number.isSafeInteger(page) || page < 1 || page > 1000) return sendJson(res, 400, { error: 'Invalid page' });
+                const from = 25 * (page - 1);
+                let query = supabase.from('premium_member_change_requests')
+                    .select('id,user_id,kind,state,initiated_by,requested_email,verified_deriv_ids,created_at,expires_at,reviewed_at,reviewed_by,review_reason,completed_at', { count: 'exact' })
+                    .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, from + 24);
+                if (state) query = query.eq('state', state);
+                const { data, count, error } = await query;
+                if (error) return sendJson(res, 503, { error: 'Could not load member requests' });
+                return sendJson(res, 200, { requests: data ?? [], total: count ?? 0 });
+            }
+            case 'member_change_review': {
+                if (typeof args.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.id)
+                    || !['approved', 'rejected'].includes(args.decision) || typeof args.reason !== 'string'
+                    || !args.reason.trim() || args.reason.trim().length > 500) {
+                    return sendJson(res, 400, { error: 'Choose a decision and enter a reason (up to 500 characters).' });
+                }
+                const { data: actor, error: actorError } = await readReviewer();
+                if (actorError) return sendJson(res, 503, { error: 'Could not verify the reviewer' });
+                if (!actor?.username) return sendJson(res, 401, { error: 'Admin authentication required' });
+                const { data, error } = await supabase.rpc('fn_premium_review_member_change', {
+                    p_request_id: args.id, p_decision: args.decision, p_actor_id: actor.username, p_reason: args.reason.trim(),
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not save the review' });
+                if (!data) return sendJson(res, 409, { error: 'This request is no longer eligible for that decision.' });
+                return sendJson(res, 200, { state: args.decision });
+            }
             case 'overview': {
                 const nowIso = new Date().toISOString();
                 const soon = new Date(Date.parse(nowIso) + 7 * 86400000).toISOString();

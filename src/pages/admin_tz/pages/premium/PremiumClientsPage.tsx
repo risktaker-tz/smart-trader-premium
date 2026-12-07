@@ -3,6 +3,8 @@ import { BadgeCheck, Ban, PauseCircle, PlayCircle, RefreshCw, ShieldOff, Trash2,
 import { useTranslations } from '@deriv-com/translations';
 import { premiumAdminAction } from '@/utils/premium/api';
 import '@/components/premium/premium.scss';
+import { AssistedMemberEmail } from './AssistedMemberEmail';
+import { MemberChangeQueue } from './MemberChangeQueue';
 
 type TAccessControls = { trading_paused_at: string | null; access_revoked_at: string | null };
 type TAccessChange = 'pause' | 'resume' | 'revoke' | 'reapprove';
@@ -41,6 +43,7 @@ const statusChip = (status: string) => {
 
 const PremiumClientsPage = () => {
     const { localize } = useTranslations();
+    const [showChanges, setShowChanges] = useState(false);
     const [clients, setClients] = useState<TClient[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -244,6 +247,11 @@ const PremiumClientsPage = () => {
                     <RefreshCw size={14} /> {localize('Refresh')}
                 </button>
             </div>
+            <button type='button' className='premium-btn premium-btn--ghost'
+                aria-expanded={showChanges} onClick={() => setShowChanges(value => !value)}>
+                {showChanges ? 'Hide member account requests' : 'Member account requests'}
+            </button>
+            {showChanges && <MemberChangeQueue />}
             {notice && <div className='premium-alert premium-alert--info' role='status'>{notice}</div>}
             {error && <div className='premium-alert premium-alert--error' role='alert'>{error}</div>}
             <div className='premium-filters'>
@@ -364,6 +372,11 @@ const PremiumClientsPage = () => {
                             </p>
                         </div>
                     </div>
+
+                    {selected.profile.status === 'approved' && !selected.access_controls?.access_revoked_at
+                        && !selected.deriv_identity?.suspended_at && (
+                        <AssistedMemberEmail key={selected.profile.id} memberId={selected.profile.id} />
+                    )}
 
                     {canRenew && (
                         <section className='premium-section' aria-label={localize('Paid renewal')}>
