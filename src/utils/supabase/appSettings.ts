@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { normalizeDerivAffiliateUrl } from '../../lib/deriv-affiliate.js';
 import { adminRpc } from './adminApi';
 import { supabase } from './client';
@@ -184,7 +185,7 @@ export const getAppIdFromDatabase = async (): Promise<string | null> => {
     }
 
     // Fallback chain: localStorage -> env var
-    const localStorageAppId = window.localStorage.getItem('config.app_id');
+    const localStorageAppId = window.localStorage.getItem(premiumDerivKey('config.app_id'));
     if (localStorageAppId) {
         return localStorageAppId;
     }

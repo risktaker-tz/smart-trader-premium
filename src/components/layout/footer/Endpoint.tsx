@@ -1,10 +1,10 @@
 import { Link } from 'react-router-dom';
 import { standalone_routes } from '@/components/shared';
 import Text from '@/components/shared_ui/text';
-import { LocalStorageConstants, LocalStorageUtils } from '@deriv-com/utils';
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 
 const Endpoint = () => {
-    const serverURL = LocalStorageUtils.getValue<string>(LocalStorageConstants.configServerURL);
+    const serverURL = localStorage.getItem(premiumDerivKey('config.server_url'));
 
     if (serverURL) {
         return (

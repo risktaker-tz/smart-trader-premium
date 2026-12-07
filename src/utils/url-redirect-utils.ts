@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 /**
  * Generate URL with redirect parameter back to current page and account_type if available
  * @param baseUrl - The base URL to add parameters to
@@ -14,7 +15,7 @@ export const generateUrlWithRedirect = (baseUrl: string): string => {
 
         // Derive account_type from the active account's is_virtual property
         // This ensures correct account type even after account switching
-        const activeLoginid = localStorage.getItem('active_loginid');
+        const activeLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
         if (activeLoginid) {
             // Check if the active account is virtual by checking the loginid prefix
             // Virtual accounts start with 'VRT' or 'VR', real accounts start with 'CR', 'MF', etc.

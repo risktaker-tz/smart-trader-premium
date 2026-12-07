@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 jest.mock('@/external/bot-skeleton/services/api/appId', () => ({
     V2GetActiveClientId: () => 'VRTC1234',
     V2GetActiveToken: () => 'active-account-token',
@@ -48,19 +49,19 @@ describe('copy trading purchase notification', () => {
     it('persists registered shared mode as metadata and suppresses legacy purchase notifications', async () => {
         (fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ sharing_enabled: true, execution_token_registered: true }) });
         await getTraderExecutionStatus();
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC1234')).toBe('true');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC1234'))).toBe('true');
         await notifyCopyTradingPurchase(parameters, 'shared-suppressed');
         expect(fetch).toHaveBeenCalledTimes(1);
     });
     it('allows the Lab independent-trader protocol to notify copiers without changing shared registration', async () => {
-        localStorage.setItem('copy_trading_purchase_route:VRTC1234', 'true');
+        localStorage.setItem(premiumDerivKey('copy_trading_purchase_route:VRTC1234'), 'true');
         (fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ copied: 1 }) });
         await notifyCopyTradingPurchase(parameters, 'lab-independent', { independentTrader: true });
         expect(fetch).toHaveBeenCalledTimes(1);
         expect(JSON.parse((fetch as jest.Mock).mock.calls[0][1].body)).toMatchObject({
             action: 'execute', purchase_protocol: 'independent-trader-v1', source_transaction_id: 'lab-independent',
         });
-        expect(localStorage.getItem('copy_trading_purchase_route:VRTC1234')).toBe('true');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_purchase_route:VRTC1234'))).toBe('true');
     });
 
     it('registers a trader PAT only through the authenticated API without storing it in browser storage', async () => {
@@ -88,8 +89,8 @@ describe('copy trading purchase notification', () => {
         );
         // The server's own answer is authoritative: the off state persists
         // across stores so future sessions skip the probe instantly.
-        expect(sessionStorage.getItem('copy_trading_sharing:VRTC1234')).toBe('false');
-        expect(localStorage.getItem('copy_trading_sharing:VRTC1234')).toBe('false');
+        expect(sessionStorage.getItem(premiumDerivKey('copy_trading_sharing:VRTC1234'))).toBe('false');
+        expect(localStorage.getItem(premiumDerivKey('copy_trading_sharing:VRTC1234'))).toBe('false');
 
         // Inside the recheck window the cached-off marker stays silent.
         await notifyCopyTradingPurchase(parameters, 102);
@@ -103,13 +104,13 @@ describe('copy trading purchase notification', () => {
         // Cached 'false' marker (e.g. sharing was paused in this tab) — the
         // interval-elapsed probe is a REAL execute of the accepted trade, and
         // the copied response flips the marker to 'true' on the spot.
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'false');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'false');
         await notifyCopyTradingPurchase(parameters, 401);
 
         expect(global.fetch).toHaveBeenCalledTimes(1);
         const firstAction = JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).action;
         expect(firstAction).toBe('execute');
-        expect(sessionStorage.getItem('copy_trading_sharing:VRTC1234')).toBe('true');
+        expect(sessionStorage.getItem(premiumDerivKey('copy_trading_sharing:VRTC1234'))).toBe('true');
 
         // Sharing is on: the very next trade dispatches immediately too.
         await notifyCopyTradingPurchase(parameters, 402);
@@ -118,7 +119,7 @@ describe('copy trading purchase notification', () => {
     });
 
     it('dispatches the accepted transaction once sharing is active', async () => {
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ copied: 1 }) });
 
         await notifyCopyTradingPurchase(parameters, 202);
@@ -139,7 +140,7 @@ describe('copy trading purchase notification', () => {
         // A previous session persisted the marker; the fresh session has an
         // empty sessionStorage. The first accepted trade must dispatch
         // IMMEDIATELY — no overview round trip in front of the fan-out.
-        localStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        localStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ copied: 1 }) });
 
         await notifyCopyTradingPurchase(parameters, 909);
@@ -147,11 +148,11 @@ describe('copy trading purchase notification', () => {
         expect(global.fetch).toHaveBeenCalledTimes(1);
         expect(JSON.parse((global.fetch as jest.Mock).mock.calls[0][1].body).action).toBe('execute');
         expect((global.fetch as jest.Mock).mock.calls[0][1].keepalive).toBe(true);
-        expect(sessionStorage.getItem('copy_trading_sharing:VRTC1234')).toBe('true');
+        expect(sessionStorage.getItem(premiumDerivKey('copy_trading_sharing:VRTC1234'))).toBe('true');
     });
 
     it('does not dispatch the same accepted transaction twice', async () => {
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ copied: 1 }) });
 
         await Promise.all([notifyCopyTradingPurchase(parameters, 303), notifyCopyTradingPurchase(parameters, 303)]);
@@ -401,12 +402,12 @@ describe('copy trading activity journal', () => {
 
     it('pushes a fire-and-forget settlement sync only while sharing is on', async () => {
         // Sharing off — the marker gate must skip the request entirely.
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'false');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'false');
         await notifyCopyTradingSettlement();
         expect(global.fetch).not.toHaveBeenCalled();
 
         // Sharing on — one keepalive journal_sync for the trader role.
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValue({
             ok: true,
             json: async () => ({ settled: 3, pending: 0, synced_at: '2026-01-01T00:00:00.000Z' }),
@@ -424,7 +425,7 @@ describe('copy trading activity journal', () => {
     });
 
     it('dispatches exactly ONE execute call even when the server reports a remaining tail', async () => {
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValue({
             ok: true,
             json: async () => ({ copied: 40, requested: 40, failed: 0, remaining: 61, execution_id: 'execution-1' }),
@@ -444,7 +445,7 @@ describe('copy trading activity journal', () => {
     });
 
     it('never re-fires or resumes after a failed execute — no browser-side retries', async () => {
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValueOnce({
             // The fan-out died mid-way — the server preserves the execution and
             // reports its id, but the client must NOT retry: only the
@@ -470,7 +471,7 @@ describe('copy trading activity journal', () => {
     });
 
     it('gives up without resuming when a failure carries no execution id', async () => {
-        sessionStorage.setItem('copy_trading_sharing:VRTC1234', 'true');
+        sessionStorage.setItem(premiumDerivKey('copy_trading_sharing:VRTC1234'), 'true');
         (global.fetch as jest.Mock).mockResolvedValueOnce({
             ok: false,
             status: 500,

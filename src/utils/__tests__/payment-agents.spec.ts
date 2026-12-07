@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import {
     createPaymentAgentWithdrawalRequestId,
     fetchPaymentAccountNickname,
@@ -45,10 +46,10 @@ describe('payment agent integration', () => {
     });
 
     it('uses the active account token, currency, and country', () => {
-        localStorage.setItem('active_loginid', 'CR12345');
-        localStorage.setItem('accountsList', JSON.stringify({ CR12345: 'account-token' }));
+        localStorage.setItem(premiumDerivKey('active_loginid'), 'CR12345');
+        localStorage.setItem(premiumDerivKey('accountsList'), JSON.stringify({ CR12345: 'account-token' }));
         localStorage.setItem(
-            'client.accounts',
+            premiumDerivKey('client.accounts'),
             JSON.stringify([{ loginid: 'CR12345', currency: 'usd', country: 'TZ', is_virtual: 0 }])
         );
 

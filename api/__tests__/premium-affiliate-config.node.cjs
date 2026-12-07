@@ -66,6 +66,7 @@ const newFixture = () => {
     }).outputText, dep => {
         if (dep === '../../lib/deriv-affiliate.js') return affiliate;
         if (dep === './adminApi' || dep === './client') return {};
+        if (dep === '@/utils/premium/deriv-session-storage') return { premiumDerivKey: name => 'premium.deriv.' + name };
         throw Error('Unexpected dependency ' + dep);
     }, { env: { PREMIUM_BASE_PATH: '/premium' } }, async (url, options) => {
         fetchCalls.push([url, options.cache, options.credentials]);

@@ -146,7 +146,7 @@ module.exports = async (req, res) => {
                 const profile = await supabase.from('profiles').select('*').eq('id', id).neq('status', 'removed').maybeSingle();
                 if (profile.error) throw profile.error;
                 if (!profile.data) return sendJson(res, 404, { error: 'Client not found' });
-                const [subs, claims, sessions, contracts, commands, accessControls, trading, renewals] = await Promise.all([
+                const [subs, claims, sessions, contracts, commands, accessControls, trading, renewals, derivIdentity] = await Promise.all([
                     supabase.from('subscriptions').select('*').eq('user_id', id).order('created_at', { ascending: false }).order('id'),
                     supabase.from('payment_claims').select('id,method,reference,note,status,claimed_at,reviewed_at,reviewed_by,reject_reason').eq('user_id', id).order('claimed_at', { ascending: false }).order('id'),
                     supabase.from('bot_sessions').select('*').eq('user_id', id).order('created_at', { ascending: false }).order('id').limit(20),
@@ -156,14 +156,16 @@ module.exports = async (req, res) => {
                     supabase.rpc('fn_is_trading_enabled', { p_user_id: id }),
                     supabase.from('admin_audit_events').select('request_id').eq('target_type', 'profile').eq('target_id', id)
                         .eq('action', 'renew_membership'),
+                    supabase.from('premium_deriv_identity').select('consecutive_mismatches,suspended_at').eq('user_id', id).maybeSingle(),
                 ]);
-                for (const result of [subs, claims, sessions, contracts, commands, accessControls, trading, renewals]) {
+                for (const result of [subs, claims, sessions, contracts, commands, accessControls, trading, renewals, derivIdentity]) {
                     if (result.error) throw result.error;
                 }
                 return sendJson(res, 200, {
                     profile: profile.data,
                     trading_enabled: trading.data === true,
                     access_controls: accessControls.data || null,
+                    deriv_identity: derivIdentity.data || null,
                     subscriptions: subs.data || [],
                     payment_claims: claims.data || [],
                     renewed_claim_ids: (renewals.data || []).map(row => row.request_id?.replace(/^renewal:/, '')).filter(Boolean),

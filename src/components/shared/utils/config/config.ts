@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import brandConfig from '../../../../../brand.config.json';
 import { normalizeDerivOAuthScopes } from '@/utils/deriv-oauth';
 
@@ -45,11 +46,11 @@ export const getDefaultAppIdAndUrl = () => {
  */
 export const getAppId = () => {
     // Read from localStorage (populated from Supabase database on page load)
-    return window.localStorage.getItem('config.app_id') || '33Iv4avyjrjcCHpv0zWZi';
+    return window.localStorage.getItem(premiumDerivKey('config.app_id')) || '33Iv4avyjrjcCHpv0zWZi';
 };
 
 export const getSocketURL = () => {
-    const local_storage_server_url = window.localStorage.getItem('config.server_url');
+    const local_storage_server_url = window.localStorage.getItem(premiumDerivKey('config.server_url'));
 
     if (local_storage_server_url) {
         return local_storage_server_url;
@@ -72,8 +73,8 @@ export const checkAndSetEndpointFromUrl = () => {
             url_params.delete('app_id');
 
             if (/^(^(www\.)?qa[0-9]{1,4}\.deriv.dev|(.*)\.derivws\.com)$/.test(qa_server) && /^[0-9]+$/.test(app_id)) {
-                localStorage.setItem('config.app_id', app_id);
-                localStorage.setItem('config.server_url', qa_server.replace(/"/g, ''));
+                localStorage.setItem(premiumDerivKey('config.app_id'), app_id);
+                localStorage.setItem(premiumDerivKey('config.server_url'), qa_server.replace(/"/g, ''));
             }
 
             const params = url_params.toString();
@@ -100,7 +101,7 @@ export const getDebugServiceWorker = () => {
 export const generateOAuthURL = () => {
     const app_id = getAppId();
     const redirect_uri = `${window.location.origin}/callback`;
-    const scope = normalizeDerivOAuthScopes(window.localStorage.getItem('config.oauth_scopes'));
+    const scope = normalizeDerivOAuthScopes(window.localStorage.getItem(premiumDerivKey('config.oauth_scopes')));
     return `https://auth.deriv.com/oauth2/auth?response_type=code&client_id=${app_id}&redirect_uri=${encodeURIComponent(
         redirect_uri
     )}&scope=${encodeURIComponent(scope)}`;

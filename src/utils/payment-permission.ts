@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 // Layered payment permissions, session side.
 //
 // The everyday app logs in with the `trade` scope only. When the user
@@ -8,7 +9,7 @@
 // deposit/withdraw area then offers a real disconnect: restore the snapshot
 // and the app is back on the trade-only permission with no re-login.
 
-const PAYMENT_PERMISSION_SNAPSHOT_KEY = 'payment_permission_primary_session';
+const PAYMENT_PERMISSION_SNAPSHOT_KEY = premiumDerivKey('payment_permission_primary_session');
 
 // The session-defining keys, mirroring what the OAuth callback stores
 // (callback-page storeUserAccounts) and what a full logout clears
@@ -76,11 +77,11 @@ const readSnapshot = (): TSessionSnapshot | null => {
 const captureCurrentSession = (activeLoginid: string): TSessionSnapshot => ({
     active_loginid: activeLoginid,
     local: SNAPSHOT_LOCAL_KEYS.reduce<Record<string, string | null>>((acc, key) => {
-        acc[key] = readStorage(localStorage, key);
+        acc[key] = readStorage(localStorage, premiumDerivKey(key));
         return acc;
     }, {}),
     session: SNAPSHOT_SESSION_KEYS.reduce<Record<string, string | null>>((acc, key) => {
-        acc[key] = readStorage(sessionStorage, key);
+        acc[key] = readStorage(sessionStorage, premiumDerivKey(key));
         return acc;
     }, {}),
 });
@@ -93,7 +94,7 @@ const captureCurrentSession = (activeLoginid: string): TSessionSnapshot => ({
  * user reconnects more than once. Switching accounts replaces it.
  */
 export const snapshotPrimarySessionForPaymentReconnect = () => {
-    const activeLoginid = readStorage(localStorage, 'active_loginid');
+    const activeLoginid = readStorage(localStorage, premiumDerivKey('active_loginid'));
     if (!activeLoginid) return;
     const existing = readSnapshot();
     if (existing && existing.active_loginid === activeLoginid) return;
@@ -123,13 +124,13 @@ export type TPaymentPermissionRestoreOutcome = 'restored' | 'missing' | 'account
 export const restorePrimarySession = (): TPaymentPermissionRestoreOutcome => {
     const snapshot = readSnapshot();
     if (!snapshot) return 'missing';
-    const activeLoginid = readStorage(localStorage, 'active_loginid');
+    const activeLoginid = readStorage(localStorage, premiumDerivKey('active_loginid'));
     if (!activeLoginid || snapshot.active_loginid !== activeLoginid) {
         discardPaymentPermissionSnapshot();
         return 'account-mismatch';
     }
-    SNAPSHOT_LOCAL_KEYS.forEach(key => writeStorage(localStorage, key, snapshot.local?.[key] ?? null));
-    SNAPSHOT_SESSION_KEYS.forEach(key => writeStorage(sessionStorage, key, snapshot.session?.[key] ?? null));
+    SNAPSHOT_LOCAL_KEYS.forEach(key => writeStorage(localStorage, premiumDerivKey(key), snapshot.local?.[key] ?? null));
+    SNAPSHOT_SESSION_KEYS.forEach(key => writeStorage(sessionStorage, premiumDerivKey(key), snapshot.session?.[key] ?? null));
     discardPaymentPermissionSnapshot();
     return 'restored';
 };
@@ -142,9 +143,9 @@ export const restorePrimarySession = (): TPaymentPermissionRestoreOutcome => {
 export const hasActivePaymentPermission = () => {
     const snapshot = readSnapshot();
     if (snapshot) {
-        const activeLoginid = readStorage(localStorage, 'active_loginid');
+        const activeLoginid = readStorage(localStorage, premiumDerivKey('active_loginid'));
         if (activeLoginid && snapshot.active_loginid === activeLoginid) return true;
     }
-    const scopes = readStorage(localStorage, 'auth.token_scopes') || '';
+    const scopes = readStorage(localStorage, premiumDerivKey('auth.token_scopes')) || '';
     return scopes.split(/\s+/).includes('payment');
 };

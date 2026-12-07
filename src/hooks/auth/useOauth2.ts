@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import { useState } from 'react';
 import { useEffect } from 'react';
 import Cookies from 'js-cookie';
@@ -29,9 +30,9 @@ export const useOauth2 = ({
     const [isSingleLoggingIn, setIsSingleLoggingIn] = useState(false);
     const getStoredAccountsList = () => {
         try {
-            return JSON.parse(localStorage.getItem('accountsList') ?? '{}');
+            return JSON.parse(localStorage.getItem(premiumDerivKey('accountsList')) ?? '{}');
         } catch {
-            localStorage.removeItem('accountsList');
+            localStorage.removeItem(premiumDerivKey('accountsList'));
             return {};
         }
     };
@@ -41,7 +42,7 @@ export const useOauth2 = ({
     const isSilentLoginExcluded =
         window.location.pathname.includes('callback') || window.location.pathname.includes('endpoint');
 
-    const loggedState = Cookies.get('logged_state');
+    const loggedState = Cookies.get(premiumDerivKey('logged_state'));
 
     useEffect(() => {
         // A named handler that the effect removes on unmount. The previous anonymous

@@ -1,9 +1,10 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 // Transport-level routing covers proposal-ID buys and parameter buys alike.
 // No trade rule, proposal price, stake calculation, or settlement is changed.
 export const createCopyPurchaseRouter = (token: string, loginid: string) => {
     if (!token || !loginid) return null;
-    const markerKey = `copy_trading_sharing:${loginid}`;
-    const routeKey = `copy_trading_purchase_route:${loginid}`;
+    const markerKey = premiumDerivKey(`copy_trading_sharing:${loginid}`);
+    const routeKey = premiumDerivKey(`copy_trading_purchase_route:${loginid}`);
     let memoryMarker: string | null = null;
     let memoryRegistration: string | null = null;
     let uncertainPurchase: Error | null = null;

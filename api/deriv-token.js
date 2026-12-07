@@ -1,11 +1,14 @@
 const TOKEN_ENDPOINT = 'https://auth.deriv.com/oauth2/token';
 const { consumeRateLimit, isOriginAllowed, readJsonBody, sendJson } = require('./_security');
+const { getUserFromRequest, serviceClient } = require('./_premium_handlers/_prem');
+const { listVerifiedDerivAccounts, checkDerivIdentity, identityError } = require('./_premium_handlers/_deriv_identity');
 const ALLOWED_CLIENT_IDS = new Set([process.env.APP_ID?.trim() || '3558zVCzEQFe4ptsXiUHR']);
 const MAX_BODY_BYTES = 16 * 1024;
 const OAUTH_CODE_PATTERN = /^[A-Za-z0-9._~-]{10,2048}$/;
 const PKCE_VERIFIER_PATTERN = /^[A-Za-z0-9._~-]{43,128}$/;
 
 module.exports = async (request, response) => {
+    response.setHeader('Cache-Control', 'private, no-store');
     const requestOrigin = request.headers.origin;
     const requestHost = request.headers.host;
     const originAllowed = isOriginAllowed(requestOrigin, requestHost);
@@ -17,7 +20,7 @@ module.exports = async (request, response) => {
 
     if (request.method === 'OPTIONS') {
         response.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
-        response.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+        response.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
         response.setHeader('Access-Control-Max-Age', '600');
         response.statusCode = originAllowed ? 204 : 403;
         response.end();
@@ -91,6 +94,23 @@ module.exports = async (request, response) => {
             return;
         }
 
+        const user = await getUserFromRequest(request);
+        if (!user || user.premiumMembershipStatus !== 'approved' || !(user.email_confirmed_at || user.confirmed_at)) {
+            return sendJson(response, 403, { error: 'Sign in to your approved Premium membership first' });
+        }
+        const supabase = serviceClient();
+        const { data: entitled, error: entitlementError } = await supabase.rpc('fn_has_active_subscription', { p_user_id: user.id });
+        if (entitlementError) return sendJson(response, 503, { error: 'Premium access could not be verified' });
+        if (entitled !== true) {
+            const { data: link } = await supabase.from('premium_deriv_identity').select('suspended_at')
+                .eq('user_id', user.id).maybeSingle();
+            if (link?.suspended_at) {
+                const denied = identityError({ code: 'DERIV_IDENTITY_SUSPENDED', attempts: 4 });
+                return sendJson(response, denied.status, denied.body);
+            }
+            return sendJson(response, 403, { error: 'Active Premium membership is required' });
+        }
+
         const form = new URLSearchParams();
         form.set('grant_type', 'authorization_code');
         form.set('client_id', normalizedClientId);
@@ -102,6 +122,7 @@ module.exports = async (request, response) => {
             method: 'POST',
             headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
             body: form.toString(),
+            signal: AbortSignal.timeout(8000),
         });
 
         const payload = await derivResponse.json().catch(() => ({}));
@@ -113,7 +134,19 @@ module.exports = async (request, response) => {
             return;
         }
 
-        sendJson(response, 200, payload);
+        // No Deriv token is released to the browser until the account set and
+        // membership binding have both been verified on the server.
+        const accounts = await listVerifiedDerivAccounts(payload.access_token, normalizedClientId);
+        const decision = await checkDerivIdentity(supabase, user.id, accounts, normalizedCode);
+        if (decision.code !== 'DERIV_IDENTITY_MATCHED') {
+            const denied = identityError(decision);
+            return sendJson(response, denied.status, denied.body);
+        }
+        const approvedAccounts = accounts.filter(account => decision.account_ids?.includes(account.account_id));
+        if (!approvedAccounts.length) return sendJson(response, 503, { error: 'Premium could not verify the linked Deriv account' });
+        sendJson(response, 200, {
+            access_token: payload.access_token, scope: payload.scope, expires_in: payload.expires_in, accounts: approvedAccounts,
+        });
     } catch (error) {
         const statusCode = Number(error?.statusCode) || 500;
         sendJson(response, statusCode, {

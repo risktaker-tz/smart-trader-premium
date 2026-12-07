@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import React, { useCallback, useEffect, useState } from 'react';
 import Autocomplete from '@/components/shared_ui/autocomplete';
 import Button from '@/components/shared_ui/button';
@@ -379,9 +380,9 @@ const PlatformSettingsSection: React.FC = () => {
         try {
             const success = await upsertAppSetting(field.key, normalizedValue, field.description);
             if (success) {
-                if (field.key === 'app_id') localStorage.setItem('config.app_id', normalizedValue);
-                if (field.key === 'redirect_url') localStorage.setItem('config.redirect_url', normalizedValue);
-                if (field.key === 'oauth_scopes') localStorage.setItem('config.oauth_scopes', normalizedValue);
+                if (field.key === 'app_id') localStorage.setItem(premiumDerivKey('config.app_id'), normalizedValue);
+                if (field.key === 'redirect_url') localStorage.setItem(premiumDerivKey('config.redirect_url'), normalizedValue);
+                if (field.key === 'oauth_scopes') localStorage.setItem(premiumDerivKey('config.oauth_scopes'), normalizedValue);
                 clearAppSettingsCache();
                 setFieldStatus(field.key, 'saved');
                 setTimeout(() => setFieldStatus(field.key, 'idle'), 2000);

@@ -1,8 +1,8 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import Cookies from 'js-cookie';
 import CommonStore from '@/stores/common-store';
 import { TAuthData } from '@/types/api-types';
 import { clearAuthData, setLoggedInCookie } from '@/utils/auth-utils';
-import { setSessionToken } from '@/utils/session-token-utils';
 import { clearInvalidTokenParams } from '@/utils/url-utils';
 import { tradingTimesService } from '../../../../components/shared/services/trading-times-service';
 import { ACTIVE_SYMBOLS, generateDisplayName, MARKET_MAPPINGS } from '../../../../components/shared/utils/common-data';
@@ -108,65 +108,10 @@ class APIBase {
     onsocketopen() {
         setConnectionStatus(CONNECTION_STATUS.OPENED);
 
-        this.handleTokenExchangeIfNeeded();
-    }
-
-    private async handleTokenExchangeIfNeeded() {
-        // Check URL directly for one-time token (no localStorage needed)
-        const urlParams = new URLSearchParams(window.location.search);
-        const oneTimeToken = urlParams.get('token');
-        const accountType = urlParams.get('account_type');
-
-        // Only save account_type when BOTH token and account_type are present
-        if (oneTimeToken && accountType) {
-            localStorage.setItem('account_type', accountType);
-        }
-        // If no token or account_type, don't save anything - will fallback to demo server
-
-        if (oneTimeToken) {
-            // Remove token from URL immediately for security
-            const url = new URL(window.location.href);
-            url.searchParams.delete('token');
-            // Also remove account_type from URL after processing
-            if (accountType) {
-                url.searchParams.delete('account_type');
-            }
-            window.history.replaceState({}, document.title, url.toString());
-
-            // Exchange the token
-            setIsAuthorizing(true);
-
-            try {
-                const response = await this.getSessionToken(oneTimeToken);
-
-                if (response?.error) {
-                    console.error('Token exchange failed:', response.error);
-                    // Clear URL query parameters and emit InvalidToken event for invalid URL parameter tokens
-                    clearInvalidTokenParams();
-                    globalObserver.emit('InvalidToken', { error: response.error });
-                    setIsAuthorizing(false);
-                    return;
-                }
-
-                if (response?.get_session_token?.token) {
-                    const sessionToken = response.get_session_token.token;
-                    const expires = response.get_session_token.expires;
-                    setSessionToken(sessionToken, expires);
-                }
-            } catch (error) {
-                console.error('Error exchanging token:', error);
-                // Clear URL query parameters and emit InvalidToken event for any token exchange errors
-                clearInvalidTokenParams();
-                globalObserver.emit('InvalidToken', { error });
-                setIsAuthorizing(false);
-                return;
-            }
-        }
-
-        // Now proceed with normal authorization if we have a token
+        // Authentication comes from the verified Premium OAuth session, never a URL token.
         if (V2GetActiveToken()) {
             setIsAuthorizing(true);
-            await this.authorizeAndSubscribe();
+            void this.authorizeAndSubscribe();
         }
     }
 
@@ -304,8 +249,8 @@ class APIBase {
             (this.api as any).accountId = this.account_id;
         }
 
-        const expectedActiveLoginid = localStorage.getItem('active_loginid');
-        const isExplicitAccountSwitch = sessionStorage.getItem('explicit_account_switch') === 'true';
+        const expectedActiveLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
+        const isExplicitAccountSwitch = sessionStorage.getItem(premiumDerivKey('explicit_account_switch')) === 'true';
 
         setIsAuthorizing(true);
 
@@ -317,7 +262,7 @@ class APIBase {
                 if (error.code === 'InvalidToken') {
                     // Clear URL query parameters for InvalidToken errors
                     clearInvalidTokenParams();
-                    if (Cookies.get('logged_state') === 'true') {
+                    if (Cookies.get(premiumDerivKey('logged_state')) === 'true') {
                         globalObserver.emit('InvalidToken', { error });
                     } else {
                         clearAuthData();
@@ -353,7 +298,7 @@ class APIBase {
                 : null;
 
             // Check if we have existing accounts in localStorage
-            const existingAccountDetails = localStorage.getItem('client_account_details');
+            const existingAccountDetails = localStorage.getItem(premiumDerivKey('client_account_details'));
             let accountList = [];
 
             // First, check if authorize response includes account_list (all user accounts)
@@ -435,8 +380,8 @@ class APIBase {
             this.is_authorized = true;
 
             // Store country and account details (READ-ONLY metadata, not auth tokens)
-            localStorage.setItem('client_account_details', JSON.stringify(accountList));
-            localStorage.setItem('client.country', authorize?.country);
+            localStorage.setItem(premiumDerivKey('client_account_details'), JSON.stringify(accountList));
+            localStorage.setItem(premiumDerivKey('client.country'), authorize?.country);
 
             // NOTE: NO token or active_loginid writes here!
             // ClientStore is the ONLY component that writes account state
@@ -450,8 +395,8 @@ class APIBase {
         } catch (e) {
             console.error('authorizeAndSubscribe - Error during authorization:', e);
             const storedAccountDetails =
-                localStorage.getItem('client_account_details') || localStorage.getItem('client.accounts');
-            const storedActiveLoginid = localStorage.getItem('active_loginid');
+                localStorage.getItem(premiumDerivKey('client_account_details')) || localStorage.getItem(premiumDerivKey('client.accounts'));
+            const storedActiveLoginid = localStorage.getItem(premiumDerivKey('active_loginid'));
 
             if (storedAccountDetails && storedActiveLoginid) {
                 try {
@@ -484,16 +429,6 @@ class APIBase {
         } finally {
             setIsAuthorizing(false);
         }
-    }
-
-    async getSessionToken(oneTimeToken: string) {
-        if (!this.api) {
-            throw new Error('API connection not available');
-        }
-
-        return this.api.send({
-            get_session_token: oneTimeToken,
-        });
     }
 
     async subscribe() {

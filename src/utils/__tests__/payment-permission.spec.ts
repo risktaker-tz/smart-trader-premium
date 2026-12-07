@@ -1,3 +1,4 @@
+import { premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import {
     discardPaymentPermissionSnapshot,
     hasActivePaymentPermission,
@@ -5,30 +6,30 @@ import {
     snapshotPrimarySessionForPaymentReconnect,
 } from '../payment-permission';
 
-const SNAPSHOT_KEY = 'payment_permission_primary_session';
+const SNAPSHOT_KEY = premiumDerivKey('payment_permission_primary_session');
 
 const seedPrimarySession = () => {
-    localStorage.setItem('accountsList', JSON.stringify({ CR9001: 'trade-token' }));
-    localStorage.setItem('clientAccounts', JSON.stringify({ CR9001: { token: 'trade-token' } }));
-    localStorage.setItem('client_account_details', '[]');
-    localStorage.setItem('client.accounts', '[]');
-    localStorage.setItem('callback_token', 'trade-token');
-    localStorage.setItem('authToken', 'trade-token');
-    localStorage.setItem('session_token', 'trade-token');
-    localStorage.setItem('currency', 'USD');
-    localStorage.setItem('active_loginid', 'CR9001');
-    localStorage.setItem('auth.api_mode', 'deriv_v1');
-    sessionStorage.setItem('account_token_map', JSON.stringify({ CR9001: 'trade-token' }));
-    sessionStorage.setItem('first_account_selected', 'true');
-    sessionStorage.setItem('first_account_loginid', 'CR9001');
+    localStorage.setItem(premiumDerivKey('accountsList'), JSON.stringify({ CR9001: 'trade-token' }));
+    localStorage.setItem(premiumDerivKey('clientAccounts'), JSON.stringify({ CR9001: { token: 'trade-token' } }));
+    localStorage.setItem(premiumDerivKey('client_account_details'), '[]');
+    localStorage.setItem(premiumDerivKey('client.accounts'), '[]');
+    localStorage.setItem(premiumDerivKey('callback_token'), 'trade-token');
+    localStorage.setItem(premiumDerivKey('authToken'), 'trade-token');
+    localStorage.setItem(premiumDerivKey('session_token'), 'trade-token');
+    localStorage.setItem(premiumDerivKey('currency'), 'USD');
+    localStorage.setItem(premiumDerivKey('active_loginid'), 'CR9001');
+    localStorage.setItem(premiumDerivKey('auth.api_mode'), 'deriv_v1');
+    sessionStorage.setItem(premiumDerivKey('account_token_map'), JSON.stringify({ CR9001: 'trade-token' }));
+    sessionStorage.setItem(premiumDerivKey('first_account_selected'), 'true');
+    sessionStorage.setItem(premiumDerivKey('first_account_loginid'), 'CR9001');
 };
 
 const elevateSession = () => {
-    localStorage.setItem('authToken', 'payment-token');
-    localStorage.setItem('session_token', 'payment-token');
-    localStorage.setItem('callback_token', 'payment-token');
-    localStorage.setItem('auth.token_scopes', 'trade payment account_manage');
-    sessionStorage.setItem('account_token_map', JSON.stringify({ CR9001: 'payment-token' }));
+    localStorage.setItem(premiumDerivKey('authToken'), 'payment-token');
+    localStorage.setItem(premiumDerivKey('session_token'), 'payment-token');
+    localStorage.setItem(premiumDerivKey('callback_token'), 'payment-token');
+    localStorage.setItem(premiumDerivKey('auth.token_scopes'), 'trade payment account_manage');
+    sessionStorage.setItem(premiumDerivKey('account_token_map'), JSON.stringify({ CR9001: 'payment-token' }));
 };
 
 describe('payment permission session snapshot', () => {
@@ -60,8 +61,8 @@ describe('payment permission session snapshot', () => {
         seedPrimarySession();
         snapshotPrimarySessionForPaymentReconnect();
 
-        localStorage.setItem('active_loginid', 'CR9002');
-        localStorage.setItem('authToken', 'cr2-trade-token');
+        localStorage.setItem(premiumDerivKey('active_loginid'), 'CR9002');
+        localStorage.setItem(premiumDerivKey('authToken'), 'cr2-trade-token');
         snapshotPrimarySessionForPaymentReconnect();
 
         const replaced = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || '{}');
@@ -80,10 +81,10 @@ describe('payment permission session snapshot', () => {
         elevateSession();
 
         expect(restorePrimarySession()).toBe('restored');
-        expect(localStorage.getItem('authToken')).toBe('trade-token');
-        expect(localStorage.getItem('session_token')).toBe('trade-token');
-        expect(localStorage.getItem('auth.token_scopes')).toBeNull();
-        expect(sessionStorage.getItem('account_token_map')).toBe(JSON.stringify({ CR9001: 'trade-token' }));
+        expect(localStorage.getItem(premiumDerivKey('authToken'))).toBe('trade-token');
+        expect(localStorage.getItem(premiumDerivKey('session_token'))).toBe('trade-token');
+        expect(localStorage.getItem(premiumDerivKey('auth.token_scopes'))).toBeNull();
+        expect(sessionStorage.getItem(premiumDerivKey('account_token_map'))).toBe(JSON.stringify({ CR9001: 'trade-token' }));
         expect(localStorage.getItem(SNAPSHOT_KEY)).toBeNull();
     });
 
@@ -92,11 +93,11 @@ describe('payment permission session snapshot', () => {
         snapshotPrimarySessionForPaymentReconnect();
 
         // A different account logged in after the snapshot was taken.
-        localStorage.setItem('active_loginid', 'CR9002');
-        localStorage.setItem('authToken', 'cr2-token');
+        localStorage.setItem(premiumDerivKey('active_loginid'), 'CR9002');
+        localStorage.setItem(premiumDerivKey('authToken'), 'cr2-token');
 
         expect(restorePrimarySession()).toBe('account-mismatch');
-        expect(localStorage.getItem('authToken')).toBe('cr2-token');
+        expect(localStorage.getItem(premiumDerivKey('authToken'))).toBe('cr2-token');
         expect(localStorage.getItem(SNAPSHOT_KEY)).toBeNull();
     });
 
@@ -117,11 +118,11 @@ describe('payment permission session snapshot', () => {
         expect(hasActivePaymentPermission()).toBe(false);
 
         // A stored grant that carries the payment scope: elevated.
-        localStorage.setItem('auth.token_scopes', 'trade payment account_manage');
+        localStorage.setItem(premiumDerivKey('auth.token_scopes'), 'trade payment account_manage');
         expect(hasActivePaymentPermission()).toBe(true);
 
         // A trade-only grant: not elevated.
-        localStorage.setItem('auth.token_scopes', 'trade');
+        localStorage.setItem(premiumDerivKey('auth.token_scopes'), 'trade');
         expect(hasActivePaymentPermission()).toBe(false);
 
         // A snapshot for the current account is enough on its own (older
@@ -132,9 +133,9 @@ describe('payment permission session snapshot', () => {
 
         // A snapshot for ANOTHER account does not elevate this session.
         discardPaymentPermissionSnapshot();
-        localStorage.setItem('active_loginid', 'CR9002');
+        localStorage.setItem(premiumDerivKey('active_loginid'), 'CR9002');
         snapshotPrimarySessionForPaymentReconnect();
-        localStorage.setItem('active_loginid', 'CR9001');
+        localStorage.setItem(premiumDerivKey('active_loginid'), 'CR9001');
         expect(hasActivePaymentPermission()).toBe(false);
     });
 

@@ -198,13 +198,13 @@ class DerivBroker {
         return { id: p.id, ask_price: p.ask_price, payout: p.payout, expiryMs: p.expiry_time, longcode: p.longcode || '' };
     }
 
-    async buy(proposalId, maxPrice) {
+    async buy(proposalId, maxPrice, { sessionId, generation } = {}) {
         try {
             const b = await this.withSocket(socket => deriv.buyContract(this.creds,
                 {
                     proposal_id: proposalId, max_price: maxPrice,
                     authorize: () => this.supabase && this.creds.userId
-                        ? authorizePurchase(this.supabase, { userId: this.creds.userId, engine: 'range' })
+                        ? authorizePurchase(this.supabase, { userId: this.creds.userId, engine: 'range', sessionId, generation, loginid: this.creds.loginid })
                         : { reason: 'unavailable' },
                 }, Promise.resolve(socket)));
             return {
