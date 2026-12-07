@@ -1,3 +1,4 @@
+const { normalizeDerivAffiliateUrl } = require('../../src/lib/deriv-affiliate');
 const { GOLD_MIN_SETTING, goldMinimum } = require('../../src/lib/range-trader/gold-rise-fall');
 const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
 const { getStrategyPosts, readStrategySettings } = require('./_strategy_posts');
@@ -15,6 +16,21 @@ module.exports = async (req, res) => {
     const { allowed } = consumeRateLimit(req, 'premium:config', 120, 60000);
         if (!allowed) {
             return sendJson(res, 429, { error: 'Too many requests' });
+    }
+    if (req.query?.view === 'affiliate') {
+        try {
+            // Read only this deliberately public signup destination. The
+            // general settings cache must not delay a newly saved link.
+            const { data, error } = await serviceClient()
+                .from('app_settings')
+                .select('value')
+                .eq('key', 'affiliate_link')
+                .maybeSingle();
+            if (error) return sendJson(res, 503, { affiliate_link: null });
+            return sendJson(res, 200, { affiliate_link: normalizeDerivAffiliateUrl(data?.value) });
+        } catch {
+            return sendJson(res, 503, { affiliate_link: null });
+        }
     }
     try {
         const supabase = serviceClient();

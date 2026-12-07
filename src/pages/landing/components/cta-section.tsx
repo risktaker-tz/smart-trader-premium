@@ -3,7 +3,7 @@ import { useAuthActions } from '@/hooks/useAuthActions';
 import './cta-section.scss';
 
 const CtaSection = () => {
-    const { handleLogin, handleSignUp } = useAuthActions();
+    const { handleLogin, handleSignUp, signupPending, signupUnavailable } = useAuthActions();
     const [isVisible, setIsVisible] = useState(false);
     const sectionRef = useRef<HTMLElement>(null);
 
@@ -56,10 +56,12 @@ const CtaSection = () => {
                             type="button"
                             className="cta-section__button cta-section__button--signup"
                             onClick={handleSignUp}
+                            disabled={signupPending}
                         >
                             Create Deriv account
                         </button>
                     </div>
+                    {signupUnavailable && <p role="alert">Deriv signup is unavailable. Please try again.</p>}
                 </div>
             </div>
         </section>

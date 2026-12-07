@@ -7,7 +7,7 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 const BRAND_MARK_SRC = `${BASE}/custom-logos/128X128-TST.png`;
 
 const LandingHeader = () => {
-    const { handleLogin, handleSignUp } = useAuthActions();
+    const { handleLogin, handleSignUp, signupPending, signupUnavailable } = useAuthActions();
 
     return (
         <header className="landing-header">
@@ -32,11 +32,13 @@ const LandingHeader = () => {
                         type="button"
                         className="landing-header__cta"
                         onClick={handleSignUp}
+                        disabled={signupPending}
                     >
                         Get started
                     </button>
                 </nav>
             </div>
+            {signupUnavailable && <p role="alert">Deriv signup is unavailable. Please try again.</p>}
         </header>
     );
 };
