@@ -1,9 +1,8 @@
 .mkt-service-motion {
     position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr);
     align-items: center;
-    gap: clamp(0.5rem, 1.5vw, 1rem);
     width: 100%;
     margin-block: 1.1rem 1.4rem;
 
@@ -13,6 +12,30 @@
         overflow: hidden;
         perspective: 74rem;
         border-radius: 0.95rem;
+    }
+
+    &__stage--interactive {
+        width: 100%;
+        padding: 0;
+        border: 0;
+        color: inherit;
+        font: inherit;
+        text-align: start;
+        background: transparent;
+        cursor: pointer;
+        touch-action: pan-y pinch-zoom;
+        user-select: none;
+
+        &:focus-visible {
+            outline: 2px solid #d8b67f;
+            outline-offset: 2px;
+        }
+    }
+
+    &__visual {
+        display: grid;
+        min-width: 0;
+        perspective: inherit;
         pointer-events: none;
     }
 
@@ -64,23 +87,6 @@
 
         &[data-artwork='ready']:not(.mkt-service-motion__art--premium):not(.mkt-service-motion__art--materials) {
             mask-image: radial-gradient(ellipse at center, #000 65%, transparent 99%);
-        }
-    }
-
-    &__pause {
-        display: grid;
-        place-items: center;
-        min-width: 3.4rem;
-        min-height: 3.4rem;
-        border: 1px solid var(--mkt-line, #d8b67f);
-        border-radius: 0.6rem;
-        color: var(--mkt-text, #f9efdf);
-        background: transparent;
-        cursor: pointer;
-
-        &:focus-visible {
-            outline: 2px solid #d8b67f;
-            outline-offset: 2px;
         }
     }
 

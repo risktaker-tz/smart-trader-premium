@@ -35,22 +35,27 @@ it('starts with the Premium logo, loops in the original artwork order and never 
         const card = active(container)!;
         expect(card).toHaveAttribute('data-service-slide', id);
         expect(card.querySelector('a, button, [tabindex], [role=button]')).toBeNull();
-        const path = window.location.href;
-        fireEvent.click(card);
-        expect(window.location.href).toBe(path);
     }
     const region = screen.getByRole('region', { name: 'Premium tools and services' });
     expect(within(region).queryByRole('link')).not.toBeInTheDocument();
+    const stage = within(region).getByRole('button', { name: 'Pause icon animation' });
+    expect(stage).toHaveClass('mkt-service-motion__stage--interactive');
+    expect(region.querySelector('.mkt-service-motion__pause')).toBeNull();
     expect(within(region).getAllByRole('button')).toHaveLength(1);
 });
 
 it('pauses without changing the slide, and keeps the logo static for reduced motion', () => {
     const { container, unmount } = render(<MarketingServiceShowcase />);
     advance();
-    fireEvent.click(screen.getByRole('button', { name: 'Pause icon animation' }));
+    const stage = screen.getByRole('button', { name: 'Pause icon animation', pressed: false });
+    const path = window.location.href;
+    fireEvent.click(active(container)!);
+    expect(window.location.href).toBe(path);
+    expect(stage).toHaveAttribute('aria-pressed', 'true');
     advance();
     expect(active(container)).toHaveAttribute('data-service-slide', 'bot-builder');
-    fireEvent.click(screen.getByRole('button', { name: 'Resume icon animation' }));
+    fireEvent.click(stage);
+    expect(stage).toHaveAttribute('aria-pressed', 'false');
     advance();
     expect(active(container)).toHaveAttribute('data-service-slide', 'trading-lab');
     unmount();
@@ -59,6 +64,40 @@ it('pauses without changing the slide, and keeps the logo static for reduced mot
     advance();
     expect(active(still.container)).toHaveAttribute('data-service-slide', 'premium');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('swipes in both directions, wraps, and never mistakes a swipe for a pause tap', () => {
+    const { container } = render(<MarketingServiceShowcase />);
+    const stage = screen.getByRole('button', { name: 'Pause icon animation' });
+    const point = (type: string, x: number, y = 45) => {
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+        Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true } });
+        fireEvent(stage, event);
+    };
+    const swipe = (start: number, end: number) => {
+        point('pointerdown', start);
+        point('pointerup', end);
+        fireEvent.click(stage, { detail: 1 });
+    };
+    swipe(40, 130);
+    expect(active(container)).toHaveAttribute('data-service-slide', 'materials');
+    swipe(130, 40);
+    expect(active(container)).toHaveAttribute('data-service-slide', 'premium');
+    expect(stage).toHaveAttribute('aria-pressed', 'false');
+    advance();
+    expect(active(container)).toHaveAttribute('data-service-slide', 'bot-builder');
+    point('pointerdown', 50);
+    point('pointerup', 52, 145);
+    fireEvent.click(stage, { detail: 1 });
+    expect(stage).toHaveAttribute('aria-pressed', 'false');
+    fireEvent.click(stage);
+    swipe(100, 25);
+    expect(active(container)).toHaveAttribute('data-service-slide', 'trading-lab');
+    advance();
+    expect(active(container)).toHaveAttribute('data-service-slide', 'trading-lab');
+    expect(stage).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.keyDown(stage, { key: 'ArrowLeft' });
+    expect(active(container)).toHaveAttribute('data-service-slide', 'bot-builder');
 });
 
 it('replaces the highlighted hero text and preserves all copy in a card above Trading Lab', async () => {
