@@ -1,19 +1,17 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import {
-    Blocks,
-    BookOpen,
-    ChartCandlestick,
-    ChartNoAxesCombined,
-    Gem,
-    NotebookTabs,
-    Pause,
-    Play,
-    Radar,
-} from 'lucide-react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import './marketing-service-showcase.scss';
 
 const ROTATION_MS = 5500;
+const TAP_SLOP_PX = 12;
+const SWIPE_MIN_PX = 44;
+
+const step = (state: { current: number; previous: number; count: number }, direction: 1 | -1) => ({
+    current: (state.current + direction + SLIDES.length) % SLIDES.length,
+    previous: state.current,
+    count: state.count + 1,
+});
 const TRANSITION_MS = 650;
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 const art = `${BASE}/static/signal-lab`;
@@ -74,7 +72,7 @@ const Slide = ({ slide, ready, leaving }: { slide: TSlide; ready: boolean; leavi
               }
             : undefined;
     return (
-        <div
+        <span
             className={`mkt-service-motion__slide${leaving ? ' mkt-service-motion__slide--leaving' : ''}`}
             data-service-slide={slide.id}
             data-leaving={leaving ? 'true' : undefined}
@@ -88,12 +86,14 @@ const Slide = ({ slide, ready, leaving }: { slide: TSlide; ready: boolean; leavi
                 {!ready && <Icon size={27} aria-hidden='true' />}
             </span>
             <strong>{slide.label}</strong>
-        </div>
+        </span>
     );
 };
 
 const MarketingServiceShowcase = () => {
     const root = useRef<HTMLElement>(null);
+    const gesture = useRef<{ id: number; x: number; y: number } | null>(null);
+    const suppressClick = useRef(false);
     const [inView, setInView] = useState(false);
     const [shown, setShown] = useState(() => typeof document === 'undefined' || document.visibilityState !== 'hidden');
     const [reduced, setReduced] = useState(
@@ -146,15 +146,7 @@ const MarketingServiceShowcase = () => {
 
     useEffect(() => {
         if (!inView || !shown || paused || reduced) return;
-        const timer = window.setTimeout(
-            () =>
-                setRotation(state => ({
-                    current: (state.current + 1) % SLIDES.length,
-                    previous: state.current,
-                    count: state.count + 1,
-                })),
-            ROTATION_MS
-        );
+        const timer = window.setTimeout(() => setRotation(state => step(state, 1)), ROTATION_MS);
         return () => window.clearTimeout(timer);
     }, [inView, shown, paused, reduced, rotation.count]);
 
@@ -164,27 +156,79 @@ const MarketingServiceShowcase = () => {
         return () => window.clearTimeout(timer);
     }, [rotation.count, rotation.previous]);
 
+    const beginGesture = (event: PointerEvent<HTMLButtonElement>) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        suppressClick.current = false;
+        gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+    };
+
+    const endGesture = (event: PointerEvent<HTMLButtonElement>) => {
+        const start = gesture.current;
+        if (!start || start.id !== event.pointerId) return;
+        gesture.current = null;
+        const dx = event.clientX - start.x;
+        const dy = event.clientY - start.y;
+        const dragged = Math.max(Math.abs(dx), Math.abs(dy)) > TAP_SLOP_PX;
+        const directTap = event.pointerType === 'touch' || event.pointerType === 'pen';
+        // The platform may omit or delay the synthesized click after a swipe.
+        suppressClick.current = dragged || directTap;
+        if (Math.abs(dx) >= SWIPE_MIN_PX && Math.abs(dx) > Math.abs(dy)) {
+            setRotation(state => step(state, dx < 0 ? 1 : -1));
+        } else if (directTap && !dragged) {
+            setPaused(value => !value);
+        }
+    };
+
     const slide = SLIDES[reduced ? 0 : rotation.current];
     const last = rotation.previous >= 0 ? SLIDES[rotation.previous] : null;
+    const slides = (
+        <>
+            {!reduced && last && (
+                <Slide key={`previous-${rotation.count}`} slide={last} ready={loaded.has(last.source)} leaving />
+            )}
+            <Slide key={rotation.count} slide={slide} ready={loaded.has(slide.source)} leaving={false} />
+        </>
+    );
+
     return (
         <section ref={root} className='mkt-service-motion' aria-label='Premium tools and services'>
             <span className='mkt-service-motion__sr'>
                 Bot Builder, Trading Lab, Signal Lab, TradingView, Guides, and Extra Learning Materials.
             </span>
-            <div className='mkt-service-motion__stage' aria-hidden='true'>
-                {!reduced && last && (
-                    <Slide key={`previous-${rotation.count}`} slide={last} ready={loaded.has(last.source)} leaving />
-                )}
-                <Slide key={rotation.count} slide={slide} ready={loaded.has(slide.source)} leaving={false} />
-            </div>
-            {!reduced && (
+            {reduced ? (
+                <div className='mkt-service-motion__stage' aria-hidden='true'>
+                    {slides}
+                </div>
+            ) : (
                 <button
-                    className='mkt-service-motion__pause'
+                    className='mkt-service-motion__stage mkt-service-motion__stage--interactive'
                     type='button'
-                    aria-label={paused ? 'Resume icon animation' : 'Pause icon animation'}
-                    onClick={() => setPaused(value => !value)}
+                    aria-label='Pause icon animation'
+                    aria-pressed={paused}
+                    onPointerDown={beginGesture}
+                    onPointerUp={endGesture}
+                    onPointerCancel={event => {
+                        if (gesture.current?.id !== event.pointerId) return;
+                        gesture.current = null;
+                        suppressClick.current = true;
+                    }}
+                    onClick={event => {
+                        if (event.detail !== 0 && suppressClick.current) {
+                            suppressClick.current = false;
+                            return;
+                        }
+                        setPaused(value => !value);
+                    }}
+                    onKeyDown={event => {
+                        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                        event.preventDefault();
+                        setRotation(state => step(state, event.key === 'ArrowRight' ? 1 : -1));
+                    }}
                 >
-                    {paused ? <Play size={15} aria-hidden='true' /> : <Pause size={15} aria-hidden='true' />}
+                    <span className='mkt-service-motion__visual' aria-hidden='true'>
+                        {slides}
+                    </span>
                 </button>
             )}
         </section>
