@@ -69,10 +69,12 @@ const messageByReason: Record<string, string> = {
     purchase_control_or_limit: 'New entry blocked by permissions or shared limits',
     buy_outcome_unknown: 'Purchase outcome needs review; no retry was sent',
 };
+// A stopped run can still have an open position until the broker settles it.
+const showLiveLayer = (layer: Layer) => Boolean(layer.open_contract) || !isTerminal(layer.session.status);
+
 const layerState = (layer: Layer) => {
     if (layer.open_contract) return layer.open_contract.expiry_time && Date.parse(layer.open_contract.expiry_time) <= Date.now()
         ? 'Awaiting settlement' : 'Open';
-    if (isTerminal(layer.session.status)) return layer.session.status === 'error' ? 'Failed' : layer.session.trade_count ? 'Settled' : 'Stopped';
     if (layer.arm_confirmed === false) return 'Entry not confirmed';
     if (layer.session.status === 'waiting_contract') return 'Waiting for Deriv';
     return 'Waiting for entry';
@@ -211,6 +213,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const [more, setMore] = useState(false);
     const [page, setPage] = useState(0);
     const [runs, setRuns] = useState<Runs>({ groups: [], layers: [], has_more: false });
+    const liveLayers = runs.layers.filter(showLiveLayer);
     const [runsPage, setRunsPage] = useState(0);
     const [connections, setConnections] = useState<Connection[]>();
     const [selected, setSelected] = useState<Signal>();
@@ -306,7 +309,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         return () => window.clearTimeout(timer);
     }, [signals, page, loadFeed]);
     useEffect(() => {
-        const relevant = runs.layers.filter(layer => layer.open_contract || !isTerminal(layer.session.status));
+        const relevant = runs.layers.filter(showLiveLayer);
         if (!relevant.length) return;
         const next = Math.min(...relevant.map(layer => {
             const value = Date.parse(layer.open_contract?.expiry_time ?? layer.session.scheduled_entry ?? '');
@@ -622,12 +625,11 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             )}
             <section className='premium-card signal-lab__live' aria-label='Live Trades'>
                 <h2>Live Trades</h2>
-                <p className='premium-page__hint'>Signal Lab runs stay here after a signal closes.</p>
-                {!runs.layers.length && !errors.runs && <p>No Signal Lab layers yet.</p>}
-                {runs.layers.map(layer => (
+                {!liveLayers.length && !errors.runs && <p>No active Signal Lab runs{runsPage > 0 || runs.has_more ? ' on this page' : ''}.</p>}
+                {liveLayers.map(layer => (
                     <div key={layer.session_id} className='signal-lab__layer'>
                         <div><strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
-                            <p>{layerState(layer)} · {layer.session.trade_count} settled</p>
+                            <p>{layerState(layer)}</p>
                             {layer.open_contract?.expiry_time && <p>Contract expiry: {time(layer.open_contract.expiry_time)}</p>}
                             {!layer.open_contract && !isTerminal(layer.session.status) && layer.session.scheduled_entry && <p>Entry: {time(layer.session.scheduled_entry)}</p>}
                             {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
@@ -640,7 +642,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                                         disabled={busy || !connection || layer.session.loginid !== connection.loginid}
                                         onClick={() => void retrySaved(layer)}>Retry saved entry</button>
                                     {(!connection || layer.session.loginid !== connection.loginid) && <p className='signal-lab__constraint'>
-                                        Select {layer.session.loginid || 'this layer’s original account'} in the header to retry.
+                                        Switch to the original account in the header to retry.
                                     </p>}
                                 </>}
                             <button type='button' className='premium-btn premium-btn--ghost signal-lab__stop-action'
@@ -648,8 +650,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         </div>}
                     </div>
                 ))}
-                {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1, selected?.id)}>Previous runs</button>}
-                {runs.has_more && <button type='button' onClick={() => void loadRuns(runsPage + 1, selected?.id)}>More runs</button>}
+                {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1, selected?.id)}>Previous page</button>}
+                {runs.has_more && <button type='button' onClick={() => void loadRuns(runsPage + 1, selected?.id)}>Next page</button>}
             </section>
         </section>
     );

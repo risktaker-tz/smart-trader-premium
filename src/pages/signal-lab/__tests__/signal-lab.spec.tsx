@@ -240,10 +240,12 @@ test('Stop targets only the chosen live layer and does not stop its neighbour', 
     render(<SignalLab />);
     const stop = await screen.findAllByRole('button', { name: 'Stop layer' });
     const liveTrades = screen.getByRole('region', { name: 'Live Trades' });
-    expect(liveTrades.textContent).toContain('0 settled');
+    expect(liveTrades.textContent).toContain('Waiting for entry');
     expect(liveTrades.textContent).not.toMatch(/\b(?:Demo|Real)\b/);
     fireEvent.click(stop[1]);
     await waitFor(() => expect(screen.getAllByRole('button', { name: 'Stop layer' })).toHaveLength(1));
+    expect(liveTrades.textContent).not.toContain('R_100');
+    expect(liveTrades.textContent).toContain('R_50');
     expect(request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body)).toEqual([
         { action: 'stop', id: 'second' },
     ]);
@@ -362,4 +364,34 @@ test('a refreshed account cannot retarget an unconfirmed Start or its existing r
     const bodies = request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body);
     expect(bodies).toHaveLength(2);
     expect(bodies[0]).toEqual(bodies[1]);
+});
+
+test('Live Trades hides terminal runs but keeps an open position until settlement, without exposing account IDs', async () => {
+    const layer = (id: string, symbol: string, status: string, isOpen = false) => ({
+        session_id: id, group_id: 'group', arm_confirmed: id !== 'retry',
+        session: { loginid: 'CR123456', symbol, contract_type: 'CALL', status, is_virtual: false, trade_count: 1 },
+        open_contract: isOpen ? { expiry_time: '2099-01-01T00:00:00Z', stake: 1 } : null,
+    });
+    let layers = [
+        layer('done', 'SETTLED_MARKET', 'completed'),
+        layer('stopped', 'STOPPED_MARKET', 'stopped'),
+        layer('open', 'OPEN_MARKET', 'stopped', true),
+        layer('retry', 'RETRY_MARKET', 'ready'),
+    ];
+    request.mockImplementation(async path => ({
+        ok: true, data: path === '/signal-lab'
+            ? { signals: [], has_more: false }
+            : { groups: [], layers, has_more: false },
+    }));
+    render(<SignalLab />);
+    expect(await screen.findByText('OPEN_MARKET · Rise')).toBeTruthy();
+    expect(screen.getByText('RETRY_MARKET · Rise')).toBeTruthy();
+    const live = screen.getByRole('region', { name: 'Live Trades' });
+    expect(live.textContent).not.toMatch(/SETTLED_MARKET|STOPPED_MARKET|CR123456|\bDemo\b|\bReal\b/);
+    expect(live.textContent).toContain('Switch to the original account in the header to retry.');
+    expect(screen.getAllByRole('button', { name: 'Stop layer' })).toHaveLength(1);
+    layers = [layer('done', 'SETTLED_MARKET', 'completed'), layer('open', 'OPEN_MARKET', 'stopped')];
+    await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+    await screen.findByText('No active Signal Lab runs.');
+    expect(screen.queryByText('OPEN_MARKET · Rise')).toBeNull();
 });
