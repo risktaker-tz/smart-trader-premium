@@ -167,39 +167,42 @@ function useGalleryArtwork(active: boolean, showMaterials: boolean) {
     return ready;
 }
 
-function CarouselArtwork({ source, icon: Icon, className, enabled }: {
-    source: string;
-    icon: LucideIcon;
-    className: string;
-    enabled: boolean;
-}) {
-    const [paintable, setPaintable] = useState(false);
-    const reveal = (image: HTMLImageElement) => {
-        if (image.naturalWidth > 0) setPaintable(true);
-    };
-    const checkCachedImage = useCallback((image: HTMLImageElement | null) => {
-        if (image?.complete && image.naturalWidth > 0) setPaintable(true);
-    }, []);
+const workspaceArt = (workspace: SignalLabWorkspace, sourceReady: (source: string) => boolean) => {
+    const { source, icon: Icon } = artworkByWorkspace[workspace];
+    const ready = sourceReady(source);
     return (
-        <span aria-hidden='true' className={`signal-lab__artwork ${className}`}
-            data-artwork={enabled && paintable ? 'ready' : 'fallback'}>
-            {enabled && <img className='signal-lab__artwork-image' ref={checkCachedImage} src={source}
-                alt='' draggable={false} onLoad={event => reveal(event.currentTarget)} onError={() => setPaintable(false)} />}
-            <Icon className='signal-lab__artwork-fallback' aria-hidden='true' focusable='false' strokeWidth={1.5} />
+        <span aria-hidden='true' className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`}
+            data-artwork={ready ? 'ready' : 'fallback'}
+            style={ready ? { backgroundImage: `url(${source})` } : undefined}>
+            {!ready && <Icon className='signal-lab__artwork-fallback' focusable='false' strokeWidth={1.5} />}
         </span>
     );
-}
-
-const workspaceArt = (workspace: SignalLabWorkspace, sourceReady: (source: string) => boolean) => {
-    const { source, icon } = artworkByWorkspace[workspace];
-    const enabled = sourceReady(source);
-    return <CarouselArtwork key={`${workspace}-${enabled}`} source={source} icon={icon} enabled={enabled}
-        className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`} />;
 };
 const workspaceText = (card: typeof carouselCards[number]) => (
     <><span className='signal-lab__workspace-copy'><strong>{card.title}</strong><span>{card.detail}</span></span>
         <span className='signal-lab__workspace-arrow' aria-hidden='true'>›</span></>
 );
+function GalleryBrandMark({ theme, source, enabled }: { theme: 'light' | 'dark'; source: string; enabled: boolean }) {
+    const [paintable, setPaintable] = useState(false);
+    const [failed, setFailed] = useState(false);
+    const checkCachedImage = useCallback((image: HTMLImageElement | null) => {
+        if (image?.complete && image.naturalWidth > 0) setPaintable(true);
+    }, []);
+    const className = `premium-in-app-brand premium-in-app-brand--${theme}`;
+    const ready = enabled && paintable && !failed;
+    return (
+        <>
+            {enabled && !failed && (
+                <img className={className} data-brand-artwork={ready ? 'ready' : 'pending'} src={source} alt=''
+                    ref={checkCachedImage} onLoad={event => setPaintable(event.currentTarget.naturalWidth > 0)}
+                    onError={() => setFailed(true)} />
+            )}
+            {!ready && <Gem className={`${className} signal-lab__brand-fallback`} data-artwork='fallback'
+                aria-hidden='true' focusable='false' strokeWidth={1.5} />}
+        </>
+    );
+}
+
 const premiumLogoSlide = (sourceReady: (source: string) => boolean) => (
     <div className='signal-lab__showcase'>
         {([
@@ -207,8 +210,7 @@ const premiumLogoSlide = (sourceReady: (source: string) => boolean) => (
             ['dark', SMART_TRADERS_DARK_MARK_SRC],
         ] as const).map(([theme, source]) => {
             const enabled = sourceReady(source);
-            return <CarouselArtwork key={`${theme}-${enabled}`} source={source} icon={Gem} enabled={enabled}
-                className={`signal-lab__brand-art premium-in-app-brand premium-in-app-brand--${theme}`} />;
+            return <GalleryBrandMark key={`${theme}-${enabled}`} theme={theme} source={source} enabled={enabled} />;
         })}
         <strong>Smart Traders Premium</strong>
     </div>

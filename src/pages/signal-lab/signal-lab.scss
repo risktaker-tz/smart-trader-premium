@@ -238,15 +238,19 @@
         perspective: 400px;
         animation: signal-lab-reveal .42s ease-out;
     }
-    &__brand-art {
+    &__showcase img { width: 6.4rem; height: 6.4rem; object-fit: contain; transform: rotateY(-14deg) rotateX(8deg); }
+    // Keep the original logo as a direct, in-flow image. The fallback shares
+    // its grid cell and never becomes a clipping or sizing wrapper.
+    &__showcase > .premium-in-app-brand { grid-area: 1 / 1; }
+    &__showcase > [data-brand-artwork='pending'] { visibility: hidden; }
+    &__brand-fallback {
         inline-size: 6.4rem;
         block-size: 6.4rem;
-        transform: rotateY(-14deg) rotateX(8deg);
-    }
-    &__brand-art &__artwork-image {
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
+        padding: 1.2rem;
+        border: 1px solid #d8b67f;
+        border-radius: 1rem;
+        background: radial-gradient(ellipse at 20% 10%, #513b2c, #242126 78%);
+        color: #f4d596;
     }
     &__carousel { width: min(100%, 46rem); touch-action: pan-y pinch-zoom; user-select: none; }
     &__carousel:focus-visible { outline: 2px solid var(--text-general); outline-offset: .4rem; border-radius: 1.2rem; }
@@ -301,15 +305,17 @@
     &__workspace-copy { display: grid; gap: .25rem; font-size: clamp(1.15rem, 3vw, 1.4rem); line-height: 1.35; position: relative; z-index: 2; }
     &__workspace-copy strong { font-size: clamp(1.65rem, 5vw, 2.25rem); }
     &__workspace-arrow { font-size: 2.6rem; line-height: 1; color: #eaca98; position: relative; z-index: 2; }
-    &__artwork {
+    &__workspace-icon {
         position: relative;
-        display: block;
-        overflow: hidden;
-        pointer-events: none;
+        inline-size: 100%;
+        aspect-ratio: 1;
+        background-repeat: no-repeat;
+        background-size: var(--sprite-scale, 640%) auto;
+        background-position: var(--sprite-x) var(--sprite-y);
+        mask-image: radial-gradient(ellipse at center, #000 65%, transparent 99%);
     }
-    &__artwork-image, &__artwork-fallback { position: absolute; }
-    &__artwork-image { max-width: none; visibility: hidden; }
     &__artwork-fallback {
+        position: absolute;
         top: 50%;
         left: 50%;
         transform: translate(-50%, -50%);
@@ -321,35 +327,14 @@
         background: radial-gradient(ellipse at 20% 10%, #513b2c, #242126 78%);
         color: #f4d596;
     }
-    &__artwork[data-artwork='ready'] &__artwork-image { visibility: visible; }
-    &__artwork[data-artwork='ready'] &__artwork-fallback { visibility: hidden; }
-    &__workspace-icon {
-        inline-size: 100%;
-        aspect-ratio: 1;
-        mask-image: radial-gradient(ellipse at center, #000 65%, transparent 99%);
-    }
-    // Match the existing background-size and background-position sprite crops:
-    // background positioning offsets are a percentage of (frame minus image).
-    &__workspace-icon &__artwork-image {
-        width: var(--sprite-scale, 640%);
-        height: auto;
-        left: var(--sprite-x);
-        top: var(--sprite-y);
-        transform: translate(calc(0% - var(--sprite-x)), calc(0% - var(--sprite-y)));
-    }
     &__workspace-icon--bot-builder { --sprite-x: 3.4%; --sprite-y: 30.2%; }
     &__workspace-icon--signal-lab { --sprite-x: 80%; --sprite-y: 30.4%; }
     &__workspace-icon--tradingview { --sprite-x: 15.4%; --sprite-y: 72%; }
     &__workspace-icon--guides { --sprite-x: 61.8%; --sprite-y: 71.8%; }
     &__workspace-icon--materials {
+        background-size: contain;
+        background-position: center;
         mask-image: none;
-    }
-    &__workspace-icon--materials &__artwork-image {
-        inset: 0;
-        width: 100%;
-        height: 100%;
-        object-fit: contain;
-        transform: none;
     }
     &__workspace-icon--trading-lab {
         --sprite-scale: 309%; --sprite-x: 11.9%; --sprite-y: 47%;

@@ -453,7 +453,7 @@ test('shows distinct cold-cache artwork fallbacks immediately and keeps the card
     try {
         render(<SignalLab active onOpenWorkspace={open} />);
         expect(await screen.findByText('Smart Traders Premium')).toBeTruthy();
-        expect(carousel().querySelector('.signal-lab__showcase [data-artwork] svg')).toBeTruthy();
+        expect(carousel().querySelector('.signal-lab__showcase > svg[data-artwork]')).toBeTruthy();
         expect(ControlledArtwork.started).toHaveLength(5);
         expect(getPreload('carousel-materials.webp')).toBeTruthy();
         expect(getPreload('carousel-trading-lab.webp')).toBeTruthy();
@@ -482,7 +482,7 @@ test('shows distinct cold-cache artwork fallbacks immediately and keeps the card
     }
 });
 
-test('reveals the actual sprite only after decode and mounted image success, and falls back on either kind of failure', async () => {
+test('retains the original background crops, paints after preload decode, and keeps a fallback on failure', async () => {
     const restore = setUpColdArtwork();
     try {
         render(<SignalLab active />);
@@ -495,14 +495,11 @@ test('reveals the actual sprite only after decode and mounted image success, and
         expect(sprite.decode).toHaveBeenCalledTimes(1);
         expect(currentArt('Bot Builder').querySelector('img')).toBeNull();
         await act(async () => { sprite.resolveDecode(); });
-        const rendered = currentArt('Bot Builder').querySelector<HTMLImageElement>('img')!;
-        expect(rendered.src).toContain('/premium/static/signal-lab/carousel-workspaces.webp');
-        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'fallback');
-        Object.defineProperty(rendered, 'naturalWidth', { value: 1536 });
-        fireEvent.load(rendered);
-        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'ready');
-        fireEvent.error(rendered);
-        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'fallback');
+        const rendered = currentArt('Bot Builder');
+        expect(rendered).toHaveAttribute('data-artwork', 'ready');
+        expect(rendered.style.backgroundImage).toContain('/premium/static/signal-lab/carousel-workspaces.webp');
+        expect(rendered.querySelector('img')).toBeNull();
+        expect(rendered.querySelector('svg')).toBeNull();
 
         const trading = getPreload('carousel-trading-lab.webp');
         fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
@@ -511,7 +508,7 @@ test('reveals the actual sprite only after decode and mounted image success, and
         expect(currentArt('Trading Lab')).toHaveAttribute('data-artwork', 'fallback');
         expect(currentArt('Trading Lab').querySelector('img')).toBeNull();
         fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
-        expect(currentArt('Signal Lab').querySelector('img')?.src).toContain('carousel-workspaces.webp');
+        expect(currentArt('Signal Lab').style.backgroundImage).toContain('carousel-workspaces.webp');
         expect(sprite.decode).toHaveBeenCalledTimes(1);
         expect(ControlledArtwork.started).toHaveLength(5);
     } finally {
@@ -544,6 +541,29 @@ test('does not start artwork requests on hidden tabs, hidden documents, or for i
     } finally {
         if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
         else Reflect.deleteProperty(document, 'visibilityState');
+        restore();
+    }
+});
+
+test('renders original logo images directly without clipping wrappers and retains the fallback after an image error', async () => {
+    const restore = setUpColdArtwork();
+    try {
+        render(<SignalLab active />);
+        await screen.findByText('Smart Traders Premium');
+        const logo = getPreload('mark.png');
+        await act(async () => { logo.loaded(); });
+        await act(async () => { logo.resolveDecode(); });
+        const logoScene = carousel().querySelector('.signal-lab__showcase')!;
+        const mark = logoScene.querySelector<HTMLImageElement>(':scope > img.premium-in-app-brand--light')!;
+        expect(mark).toBeTruthy();
+        expect(mark.getAttribute('data-brand-artwork')).toBe('pending');
+        Object.defineProperty(mark, 'naturalWidth', { value: 192 });
+        fireEvent.load(mark);
+        expect(mark.getAttribute('data-brand-artwork')).toBe('ready');
+        expect(logoScene.querySelector(':scope > svg.premium-in-app-brand--light')).toBeNull();
+        fireEvent.error(mark);
+        expect(logoScene.querySelector(':scope > svg.premium-in-app-brand--light')).toBeTruthy();
+    } finally {
         restore();
     }
 });
