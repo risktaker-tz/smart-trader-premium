@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { premiumRequest } from '@/utils/premium/api';
-import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { supabase } from '@/utils/supabase/client';
 import './signal-lab.scss';
 
@@ -93,19 +92,21 @@ const carouselCards = [
     { workspace: 'guides', title: 'Guides', detail: 'Learn how Premium works' },
     { workspace: 'materials', title: 'Extra Learning Materials', detail: 'Explore member resources' },
 ] as const;
-const artworkPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/static/signal-lab`;
-const workspaceSprite = `${artworkPath}/carousel-workspaces.webp`;
-const tradingLabSprite = `${artworkPath}/carousel-trading-lab.webp`;
-const materialsArtwork = `${artworkPath}/carousel-materials.webp`;
-const coreArtwork = [SMART_TRADERS_MARK_SRC, SMART_TRADERS_DARK_MARK_SRC, workspaceSprite, tradingLabSprite];
+const premiumBasePath = process.env.PREMIUM_BASE_PATH || '/premium';
+const standaloneArtworkPath = `${premiumBasePath}/static/premium-home-icons`;
+const materialsArtwork = `${premiumBasePath}/static/signal-lab/carousel-materials.webp`;
+const brandArtwork = `${premiumBasePath}/custom-logos/gilded-porcelain-full-transparent.png`;
 const artworkByWorkspace: Record<SignalLabWorkspace, { source: string; icon: LucideIcon }> = {
-    'bot-builder': { source: workspaceSprite, icon: Blocks },
-    'trading-lab': { source: tradingLabSprite, icon: ChartCandlestick },
-    'signal-lab': { source: workspaceSprite, icon: Radar },
-    tradingview: { source: workspaceSprite, icon: ChartNoAxesCombined },
-    guides: { source: workspaceSprite, icon: BookOpen },
+    'bot-builder': { source: `${standaloneArtworkPath}/bot-builder.webp`, icon: Blocks },
+    'trading-lab': { source: `${standaloneArtworkPath}/trading-lab.webp`, icon: ChartCandlestick },
+    'signal-lab': { source: `${standaloneArtworkPath}/signal-lab.webp`, icon: Radar },
+    tradingview: { source: `${standaloneArtworkPath}/tradingview.webp`, icon: ChartNoAxesCombined },
+    guides: { source: `${standaloneArtworkPath}/guides.webp`, icon: BookOpen },
     materials: { source: materialsArtwork, icon: NotebookTabs },
 };
+const coreArtwork = [brandArtwork, ...carouselCards
+    .filter(card => card.workspace !== 'materials')
+    .map(card => artworkByWorkspace[card.workspace].source)];
 
 function preloadArtwork(source: string) {
     const image = new Image();
@@ -125,7 +126,7 @@ function preloadArtwork(source: string) {
         image.decoding = 'async';
         image.src = source;
     });
-    // Hold the completed image for the gallery lifetime so sibling sprite crops reuse it.
+    // Keep decoded artwork warm for repeat rotations.
     return { image, decoded };
 }
 
@@ -167,33 +168,41 @@ function useGalleryArtwork(active: boolean, showMaterials: boolean) {
     return ready;
 }
 
-const workspaceArt = (workspace: SignalLabWorkspace, sourceReady: (source: string) => boolean) => {
+function WorkspaceArtwork({ workspace, enabled }: { workspace: SignalLabWorkspace; enabled: boolean }) {
     const { source, icon: Icon } = artworkByWorkspace[workspace];
-    const ready = sourceReady(source);
+    const [failed, setFailed] = useState(false);
+    const ready = enabled && !failed;
     return (
         <span aria-hidden='true' className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`}
-            data-artwork={ready ? 'ready' : 'fallback'}
-            style={ready ? { backgroundImage: `url(${source})` } : undefined}>
-            {!ready && <Icon className='signal-lab__artwork-fallback' focusable='false' strokeWidth={1.5} />}
+            data-artwork={ready ? 'ready' : 'fallback'}>
+            {ready ? (
+                <img src={source} alt='' draggable={false} onError={() => setFailed(true)} />
+            ) : (
+                <Icon className='signal-lab__artwork-fallback' focusable='false' strokeWidth={1.5} />
+            )}
         </span>
     );
-};
+}
+
+const workspaceArt = (workspace: SignalLabWorkspace, sourceReady: (source: string) => boolean) => (
+    <WorkspaceArtwork key={workspace} workspace={workspace} enabled={sourceReady(artworkByWorkspace[workspace].source)} />
+);
 const workspaceText = (card: typeof carouselCards[number]) => (
     <><span className='signal-lab__workspace-copy'><strong>{card.title}</strong><span>{card.detail}</span></span>
         <span className='signal-lab__workspace-arrow' aria-hidden='true'>›</span></>
 );
-function GalleryBrandMark({ theme, source, enabled }: { theme: 'light' | 'dark'; source: string; enabled: boolean }) {
+function GalleryBrandMark({ enabled }: { enabled: boolean }) {
     const [paintable, setPaintable] = useState(false);
     const [failed, setFailed] = useState(false);
     const checkCachedImage = useCallback((image: HTMLImageElement | null) => {
         if (image?.complete && image.naturalWidth > 0) setPaintable(true);
     }, []);
-    const className = `premium-in-app-brand premium-in-app-brand--${theme}`;
+    const className = 'signal-lab__brand-artwork';
     const ready = enabled && paintable && !failed;
     return (
         <>
             {enabled && !failed && (
-                <img className={className} data-brand-artwork={ready ? 'ready' : 'pending'} src={source} alt=''
+                <img className={className} data-brand-artwork={ready ? 'ready' : 'pending'} src={brandArtwork} alt='' draggable={false}
                     ref={checkCachedImage} onLoad={event => setPaintable(event.currentTarget.naturalWidth > 0)}
                     onError={() => setFailed(true)} />
             )}
@@ -205,13 +214,7 @@ function GalleryBrandMark({ theme, source, enabled }: { theme: 'light' | 'dark';
 
 const premiumLogoSlide = (sourceReady: (source: string) => boolean) => (
     <div className='signal-lab__showcase'>
-        {([
-            ['light', SMART_TRADERS_MARK_SRC],
-            ['dark', SMART_TRADERS_DARK_MARK_SRC],
-        ] as const).map(([theme, source]) => {
-            const enabled = sourceReady(source);
-            return <GalleryBrandMark key={`${theme}-${enabled}`} theme={theme} source={source} enabled={enabled} />;
-        })}
+        <GalleryBrandMark key={String(sourceReady(brandArtwork))} enabled={sourceReady(brandArtwork)} />
         <strong>Smart Traders Premium</strong>
     </div>
 );
