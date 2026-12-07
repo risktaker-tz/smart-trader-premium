@@ -1,3 +1,4 @@
+const { GOLD_MIN_SETTING, goldMinimum } = require('../../src/lib/range-trader/gold-rise-fall');
 const { resolveMinAutonomousSeconds } = require('./_autonomous_duration');
 const { getStrategyPosts, readStrategySettings } = require('./_strategy_posts');
 const { serviceClient, getAppSettings, consumeRateLimit, prepareCors, sendJson } = require('./_prem');
@@ -27,6 +28,7 @@ module.exports = async (req, res) => {
             app_name: settings.app_name || 'Smart Traders Premium',
             theme_selector_enabled: settings.theme_selector_enabled !== 'false',
             community_modal_enabled: settings.community_modal_enabled !== 'false',
+            gold_min_autonomous_seconds: goldMinimum(settings[GOLD_MIN_SETTING]),
             min_autonomous_seconds: resolveMinAutonomousSeconds(settings.premium_min_autonomous_seconds),
             server_time: new Date().toISOString(),
         });

@@ -5,6 +5,7 @@
  * by the SQL functions themselves; role checks are enforced here (owner-admin
  * only in this release).
  */
+const { GOLD_MIN_SETTING, parseGoldMinimum } = require('../../src/lib/range-trader/gold-rise-fall');
 const { parseMinAutonomousSeconds } = require('./_autonomous_duration');
 const { RISE_FALL_SERVER_SETTING, RISE_FALL_SERVER_DEFAULT } = require('./_rise_fall_control');
 const { publishStrategy } = require('./_strategy_posts');
@@ -357,6 +358,9 @@ module.exports = async (req, res) => {
                 const value = String(args.value);
                 if (key === 'premium_min_autonomous_seconds' && parseMinAutonomousSeconds(value) === null) {
                     return sendJson(res, 400, { error: 'Minimum autonomous contract seconds must be a positive whole number' });
+                }
+                if (key === GOLD_MIN_SETTING && parseGoldMinimum(value) === null) {
+                    return sendJson(res, 400, { error: 'Gold’s autonomous minimum must be a whole number from 300 to 31536000 seconds' });
                 }
                 if (key === RISE_FALL_SERVER_SETTING && !['true', 'false'].includes(value)) {
                     return sendJson(res, 400, { error: 'Rise/Fall server trading must be true or false' });

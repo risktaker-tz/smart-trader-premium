@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { TextDecoder, TextEncoder } = require('node:util');
 const { URL } = require('node:url');
 const ts = require('typescript');
+const goldPolicy = require('../../src/lib/range-trader/gold-rise-fall.js');
 const options = { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS };
 const compile = path => ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: options }).outputText;
 
@@ -104,12 +105,28 @@ function setup() {
     let balanceError;
     let quoteError;
     const proposals = [];
+    const goldRequests = [];
+    let goldOpen = true;
+    let goldMinimum = '300';
+    let goldCatalog = [{
+        underlying_symbol: 'frxXAUUSD', contract_type: 'CALL', contract_category: 'callput',
+        expiry_type: 'intraday', min_contract_duration: '5m', max_contract_duration: '1d',
+    }];
     const deriv = {
         connectAuthenticatedSocket: async () => ({close(){}}),
+        sendDeriv: async (_socket, payload) => {
+            goldRequests.push(payload);
+            if (payload.active_symbols) return { active_symbols: [{ underlying_symbol: 'frxXAUUSD',
+                exchange_is_open: goldOpen ? 1 : 0, is_trading_suspended: 0 }] };
+            if (payload.contracts_for === 'frxXAUUSD') return { contracts_for: { available: goldCatalog } };
+            if (payload.trading_times) return {};
+            throw new Error('Unexpected Gold market-data request');
+        },
         getBalance: async () => { if (balanceError) throw balanceError; return 200; },
         getProposal: async (creds, input) => {
             proposals.push(input);
-            if (quoteError) throw quoteError;
+            const rejection = typeof quoteError === 'function' ? quoteError(input) : quoteError;
+            if (rejection) throw rejection;
             return { id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 };
         },
         buyContract: async (creds, input) => {
@@ -141,7 +158,10 @@ function setup() {
         require: path => {
             if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx, bindings) { this.ctx = ctx; this.env = bindings; } } };
             if (path.endsWith('_deriv.js')) return deriv;
-            if (path.endsWith('_prem.js')) return { serviceClient: () => db, decryptSecret: () => 'fixture' };
+            if (path.endsWith('_prem.js')) return { serviceClient: () => db, decryptSecret: () => 'fixture',
+                getAppSettings: async () => ({ premium_gold_min_autonomous_seconds: goldMinimum }) };
+            if (path.endsWith('/gold-rise-fall.js')) return goldPolicy;
+            if (path.endsWith('_signal_lab_schedule.js')) return { SIGNAL_LAB_MIN_SECONDS: 300 };
             return sutMoney.exports;
         },
     };
@@ -180,7 +200,9 @@ function setup() {
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
-    return { db, session, buys, contractStatuses, settledHistory, proposals, setBalanceError(e) { balanceError = e; }, setQuoteError(e) { quoteError = e; }, setLostAck(value) { lostAck = value; } };
+    return { db, session, buys, contractStatuses, settledHistory, proposals, goldRequests,
+        setGoldOpen(v) { goldOpen = v; }, setGoldMinimum(v) { goldMinimum = v; }, setGoldCatalog(v) { goldCatalog = v; },
+        setBalanceError(e) { balanceError = e; }, setQuoteError(e) { quoteError = e; }, setLostAck(value) { lostAck = value; } };
 }
 
 test('Rise/Fall Worker isolates settlements and stops and blocks a second buy when the first outcome is unknown', async () => {
@@ -259,7 +281,7 @@ test('the Rise/Fall resale quote comes from the open bid, even when the settled 
         close() {}
     }
     const context = {
-        module: { exports: {} }, process: { env: {} }, URL, setTimeout, clearTimeout, WebSocket: FixtureSocket,
+        module: { exports: {} }, require: () => goldPolicy, process: { env: {} }, URL, setTimeout, clearTimeout, WebSocket: FixtureSocket,
         fetch: async () => ({ ok: true, json: async () => ({ url: 'wss://fixture.example' }) }),
     };
     vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
@@ -331,7 +353,7 @@ test('an expired contract missing from open-contract status settles once from ex
 });
 
 test('settlement history uses actual resale proceeds and the exact broker contract ID', async () => {
-    const context = { module: { exports: {} }, process: { env: {} }, URL, setTimeout, clearTimeout };
+    const context = { module: { exports: {} }, require: () => goldPolicy, process: { env: {} }, URL, setTimeout, clearTimeout };
     vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
     const { getSettledContract } = context.module.exports;
     class FixtureSocket extends EventTarget {
@@ -462,7 +484,7 @@ test('socket close resolves the pending read as a retryable transport error, not
     class FixtureSocket extends EventTarget {
         send() { queueMicrotask(() => this.dispatchEvent(new Event('close'))); }
     }
-    const context = { module: { exports: {} }, process: { env: {} }, setTimeout, clearTimeout };
+    const context = { module: { exports: {} }, require: () => goldPolicy, process: { env: {} }, setTimeout, clearTimeout };
     vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_deriv.js', 'utf8'), context);
     await assert.rejects(context.module.exports.getBalance({}, Promise.resolve(new FixtureSocket())), error =>
         error.brokerStage === 'deriv_websocket' && !error.derivCode);
@@ -614,5 +636,69 @@ test('an authorized member can recover exactly the saved layer after closing wit
     now = due;
     await layer.tick();
     await layer.tick();
+    expect(env.buys).toHaveLength(1);
+});
+
+
+test('Gold worker pauses closed market without quote/claim then quotes only exact open Gold', async () => {
+    const env = setup();
+    const gold = env.session('gold', true);
+    Object.assign(gold.state, { symbol: 'frxXAUUSD', duration_seconds: 300, strategy_config: { ...config, goldRiseFall: true, duration: 5, unit: 'm' } });
+    env.setGoldOpen(false);
+    await gold.command('arm');
+    await gold.tick();
+    expect(env.proposals).toHaveLength(0);
+    expect(env.buys).toHaveLength(0);
+    expect(env.db.tables.trade_intents).toHaveLength(0);
+    expect(gold.alarm).toBe(now + 900_000);
+    expect(gold.state.last_error).toBe('gold_market_closed');
+    env.setGoldOpen(true);
+    now = gold.alarm;
+    await gold.tick();
+    expect(env.proposals).toHaveLength(1);
+    expect(env.proposals[0]).toMatchObject({ symbol: 'frxXAUUSD', contract_type: 'CALL',
+        duration: 5, duration_unit: 'm', gold_rise_fall: true });
+    expect(env.buys).toHaveLength(1);
+});
+
+test('Gold worker rejects cross-symbol, admin floor edits or missing/equals-only quote capability', async () => {
+    const env = setup();
+    const inputs = [
+        { symbol: 'R_100', duration: 5, min: '300', catalog: [] },
+        { symbol: 'frxXAUUSD', duration: 5, min: '600', catalog: [] },
+        { symbol: 'frxXAUUSD', duration: 5, min: '300', catalog: [{ underlying_symbol: 'frxXAUUSD',
+            contract_type: 'CALLE', contract_category: 'callput', expiry_type: 'intraday',
+            min_contract_duration: '5m', max_contract_duration: '1d' }] },
+    ];
+    for (const [i, item] of inputs.entries()) {
+        const layer = env.session('gold-fence-' + i, false);
+        Object.assign(layer.state, { symbol: item.symbol, duration_seconds: item.duration * 60,
+            strategy_config: { ...config, goldRiseFall: true, duration: item.duration, unit: 'm' } });
+        env.setGoldMinimum(item.min);
+        env.setGoldCatalog(item.catalog);
+        await layer.command('arm');
+        await layer.tick();
+        expect(layer.state.stop_reason).toBe('gold_duration_not_eligible');
+    }
+    expect(env.proposals).toHaveLength(0);
+    expect(env.buys).toHaveLength(0);
+});
+
+
+test('mid-cycle Gold 5-minute Force Sync falls back to one fresh full five-minute quote', async () => {
+    const env = setup();
+    const layer = env.session('gold-sync-five', true);
+    now += 17_000;
+    Object.assign(layer.state, { symbol: 'frxXAUUSD', created_at: new Date(now).toISOString(), duration_seconds: 300,
+        strategy_config: { ...config, goldRiseFall: true, duration: 5, unit: 'm', forceSync: true } });
+    env.setQuoteError(input => input.force_sync_period_seconds
+        ? Object.assign(new Error('Too little time remains'), { derivCode: 'ForceSyncExpiryPassed', syncWindowTooShort: true })
+        : undefined);
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.proposals).toHaveLength(2);
+    expect(env.proposals[0]).toMatchObject({ force_sync_period_seconds: 300, gold_rise_fall: true });
+    expect(env.proposals[1]).toMatchObject({ duration: 5, duration_unit: 'm', gold_rise_fall: true });
+    expect(env.proposals[1]).not.toHaveProperty('force_sync_period_seconds');
     expect(env.buys).toHaveLength(1);
 });

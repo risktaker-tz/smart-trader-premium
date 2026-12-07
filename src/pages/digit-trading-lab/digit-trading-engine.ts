@@ -146,6 +146,7 @@ export type DigitContractType =
     // / Over 2) through the shared engine — never a new broker code.
     | 'signal_seeker'
     | 'rise_fall'
+    | 'rise_fall_gold'
     // Rise/Fall Boom and Crash Indices — an application-level interface for
     // the EXISTING standard Rise/Fall option (CALL / PUT) on the Boom / Crash
     // indices Deriv offers it on. Same proposal → buy path as Rise/Fall;
@@ -1202,7 +1203,7 @@ export const DEFAULT_CONFIG: ContractTypeConfig = {
 
 // Rise/Fall and its Boom and Crash Indices sibling share the CALL / PUT execution paths.
 export const isRiseFallFamily = (contractType: DigitContractType): boolean =>
-    contractType === 'rise_fall' || contractType === 'rise_fall_boom_crash';
+    contractType === 'rise_fall' || contractType === 'rise_fall_gold' || contractType === 'rise_fall_boom_crash';
 
 export const hasExecutionPrediction = (
     contractType: DigitContractType,
@@ -4788,6 +4789,7 @@ export function loadAllConfigs(): Record<DigitContractType, ContractTypeConfig> 
                     executionMode: 'continuous',
                 }),
                 rise_fall: mergeStoredConfig(undefined, { purchaseDuration: 1, executionMode: 'continuous' }),
+                rise_fall_gold: mergeStoredConfig(undefined, { purchaseDuration: 5, durationUnit: 'm', executionMode: 'continuous' }),
                 rise_fall_boom_crash: normalizeBoomCrashConfig(
                     mergeStoredConfig(undefined, { purchaseDuration: 1, executionMode: 'continuous' })
                 ),
@@ -4850,6 +4852,7 @@ export function loadAllConfigs(): Record<DigitContractType, ContractTypeConfig> 
                 executionMode: 'continuous',
             }),
             rise_fall: mergeStoredConfig(parsed.rise_fall, { purchaseDuration: 1, executionMode: 'continuous' }),
+            rise_fall_gold: mergeStoredConfig(parsed.rise_fall_gold, { purchaseDuration: 5, durationUnit: 'm', executionMode: 'continuous' }),
             rise_fall_boom_crash: normalizeBoomCrashConfig(
                 mergeStoredConfig(parsed.rise_fall_boom_crash, { purchaseDuration: 1, executionMode: 'continuous' })
             ),
@@ -4898,6 +4901,7 @@ export function loadAllConfigs(): Record<DigitContractType, ContractTypeConfig> 
             }),
             advanced_over_under_pro: mergeStoredConfig(undefined, { prediction: 'over', executionMode: 'continuous' }),
             rise_fall: mergeStoredConfig(undefined, { purchaseDuration: 1, executionMode: 'continuous' }),
+            rise_fall_gold: mergeStoredConfig(undefined, { purchaseDuration: 5, durationUnit: 'm', executionMode: 'continuous' }),
             rise_fall_boom_crash: normalizeBoomCrashConfig(
                 mergeStoredConfig(undefined, { purchaseDuration: 1, executionMode: 'continuous' })
             ),

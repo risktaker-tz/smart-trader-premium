@@ -6,6 +6,7 @@
  * the authorized account. Every call is short-lived — sockets are opened per
  * operation batch and closed after, so no long-lived outbound connections.
  */
+const { GOLD_SYMBOL, GOLD_MIN_SECONDS } = require('../../src/lib/range-trader/gold-rise-fall');
 const DERIV_REST_BASE_URL = process.env.DERIV_REST_BASE_URL || 'https://api.derivws.com';
 const DERIV_APP_ID = process.env.APP_ID || '3558zVCzEQFe4ptsXiUHR';
 
@@ -242,13 +243,16 @@ async function getBalance(creds, socketPromise) {
 const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
         const forceSyncPeriod = input.force_sync_period_seconds;
+        const gold = input.gold_rise_fall === true && input.symbol === GOLD_SYMBOL;
+        const minForceSync = gold ? GOLD_MIN_SECONDS : 1800;
         let expiry = input.date_expiry;
         let syncSecondsRemaining;
         if (forceSyncPeriod != null) {
-            if (!Number.isSafeInteger(forceSyncPeriod) || forceSyncPeriod < 1800 ||
+            if (!Number.isSafeInteger(forceSyncPeriod) || forceSyncPeriod < minForceSync ||
                 !['CALL', 'PUT'].includes(input.contract_type) ||
                 expiry != null || input.duration != null || input.duration_unit != null) {
-                throw new Error('Force Sync requires a Rise/Fall timeframe of at least 30 minutes and no other expiry fields.');
+                throw new Error(gold ? 'Gold Force Sync requires at least 5 minutes and no other expiry fields.' :
+                    'Force Sync requires a Rise/Fall timeframe of at least 30 minutes and no other expiry fields.');
             }
 
             const { time } = await sendDeriv(socket, { time: 1 });
@@ -260,6 +264,11 @@ const getProposal = async (creds, input, socketPromise) =>
                 ? Math.floor(input.force_sync_start_ms / 1000) : time;
             expiry = anchor - (anchor % forceSyncPeriod) + forceSyncPeriod;
             syncSecondsRemaining = expiry - time;
+            if (gold && syncSecondsRemaining < Math.max(GOLD_MIN_SECONDS, input.gold_min_seconds ?? GOLD_MIN_SECONDS)) {
+                throw Object.assign(new Error('Too little time remains in the Gold window for the configured minimum.'), {
+                    derivCode: 'ForceSyncExpiryPassed', syncWindowTooShort: true,
+                });
+            }
             if (syncSecondsRemaining <= 0) {
                 throw Object.assign(new Error('The requested Force Sync expiry has already passed.'), {
                     derivCode: 'ForceSyncExpiryPassed',

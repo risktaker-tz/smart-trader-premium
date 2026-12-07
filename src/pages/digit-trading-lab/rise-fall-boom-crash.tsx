@@ -132,10 +132,11 @@ export const BoomCrashMarketSelector: React.FC<{
  */
 export const BoomCrashDurationFields: React.FC<{
     ranges: BoomCrashUnitRanges | null;
+    marketName?: string;
     duration: number;
     unit: DurationUnit;
     onChange: (duration: number, unit: DurationUnit) => void;
-}> = ({ ranges, duration, unit, onChange }) => {
+}> = ({ ranges, duration, unit, onChange, marketName }) => {
     // The text being typed (so "1e", "" or "7" are not rewritten under the user).
     const [draft, setDraft] = useState<string | null>(null);
     const units = ranges ? BOOM_CRASH_UNIT_ORDER.filter(entry => ranges[entry]?.length) : [];
@@ -168,7 +169,8 @@ export const BoomCrashDurationFields: React.FC<{
                 </div>
                 <div className='dtl__mm-hint'>
                     {!ranges
-                        ? 'Select a Boom/Crash index first — Deriv sets the allowed duration for each market'
+                        ? (marketName ? `Waiting for Deriv duration limits for ${marketName}` :
+                          'Select a Boom/Crash index first — Deriv sets the allowed duration for each market')
                         : check && !check.ok
                           ? `Not valid: ${check.reason}`
                           : ''}
