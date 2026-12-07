@@ -30,6 +30,7 @@ const {
     serviceClient,
 } = require('./_prem');
 const deriv = require('./_deriv');
+const { authorizePurchase } = require('./_purchase_authorization');
 
 const WORKER = `monitor-${process.env.VERCEL_REGION || 'local'}`;
 const SESSION_BATCH = Number(process.env.MONITOR_SESSION_BATCH) || 20;
@@ -386,17 +387,16 @@ const buyNext = async (supabase, session, creds, settings) => {
             prediction: tradeParams.prediction,
         });
         if (!proposal?.id) throw new Error('No proposal id returned');
-        const finalSettings = await getEntitlement(supabase);
-        const finalFence = await checkStopsAndEntitlement(supabase, session, finalSettings);
-        if (!finalFence.fresh || finalFence.stopRequested || finalFence.generation !== preflight.generation ||
-            !finalFence.tradingEnabled || finalFence.epochChanged || !finalFence.subscriptionActive ||
-            !finalFence.profileApproved || !finalFence.globalNewBuysEnabled || !finalFence.autonomousEnabled ||
-            (!creds.is_virtual && process.env.PRODUCTION_TRADING_ENABLED !== 'true')) {
-            await supabase.from('trade_intents')
-                .update({ status: 'cancelled', resolved_at: new Date().toISOString() }).eq('id', intent.id);
-            return { bought: false, reason: 'authorization_changed_before_buy' };
-        }
-        const buy = await deriv.buyContract(creds, { proposal_id: proposal.id, max_price: stake });
+        const buy = await deriv.buyContract(creds, {
+            proposal_id: proposal.id,
+            max_price: stake,
+            authorize: () => {
+                if (!creds.is_virtual && process.env.PRODUCTION_TRADING_ENABLED !== 'true') return { reason: 'denied' };
+                return authorizePurchase(supabase, {
+                    userId: session.user_id, engine: 'legacy', sessionId: session.id, generation: preflight.generation,
+                });
+            },
+        });
         if (!buy?.contract_id) throw new Error('No contract id returned');
 
         // 4) Confirmed — persist broker contract + session bookkeeping.
@@ -430,6 +430,19 @@ const buyNext = async (supabase, session, creds, settings) => {
             .eq('id', session.id);
         return { bought: true, contract_id: buy.contract_id, stake };
     } catch (error) {
+        if (error.purchaseAuthorization) {
+            // This is a definitive local cancellation, never an unknown broker order.
+            await supabase.from('trade_intents')
+                .update({ status: 'cancelled', resolved_at: new Date().toISOString() })
+                .eq('id', intent.id).eq('status', 'in_flight');
+            const reason = error.purchaseAuthorization === 'expired' ? 'subscription_inactive'
+                : error.purchaseAuthorization === 'unavailable' ? 'purchase_authorization_unavailable'
+                : 'authorization_changed_before_buy';
+            await supabase.from('bot_sessions').update({ status: 'suspended', stop_reason: reason, last_error: reason })
+                .eq('id', session.id).eq('generation', preflight.generation)
+                .in('status', ['running', 'scheduled', 'waiting_contract']);
+            return { bought: false, reason };
+        }
         const timedOut = error.timeout === true || /timed out/i.test(String(error.message || ''));
         if (timedOut) {
             // Outcome unknown: block new buys for this session, reconcile via broker evidence.
