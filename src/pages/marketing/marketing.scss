@@ -898,16 +898,44 @@
     outline-offset: 2px;
 }
 
-// Champagne trim for Premium’s public cards. Do not tint risk warnings,
-// links, buttons, or other interactive states.
+// The public Premium layer uses the same champagne frame on the
+// navigation and card edges. Keep all fills, risk notices, and CTA colors.
 .mkt {
-    --mkt-champagne-edge: #ae894e;
-    --mkt-champagne-highlight: rgba(248, 220, 159, .19);
+    --mkt-champagne-edge: #d0a867;
+    --mkt-champagne-highlight: rgba(255, 226, 163, .37);
+    --mkt-frame-line: inset 0 0 0 1px var(--mkt-champagne-highlight);
+    --mkt-frame-card: var(--mkt-frame-line), inset 0 2px 0 rgba(255, 235, 182, .22), 0 10px 24px rgba(0, 0, 0, .23);
 }
 
-.mkt :is(.mkt-hero__art, .mkt-card, .mkt-step, .mkt-form-card, .mkt-layer, .mkt-statsband__card) {
+.mkt .mkt-nav {
     border-color: var(--mkt-champagne-edge);
-    box-shadow: inset 0 0 0 1px var(--mkt-champagne-highlight), 0 12px 26px rgba(0, 0, 0, .20);
+}
+
+.mkt :is(.mkt-nav__links a, .mkt-nav__toggle) {
+    box-shadow: inset 0 0 0 1px var(--mkt-champagne-edge);
+}
+
+.mkt :is(.mkt-btn, .mkt-eyebrow, .mkt-hero__panel-chip, .mkt-card__icon, .mkt-contact-card__icon) {
+    border-color: var(--mkt-champagne-edge);
+    box-shadow: var(--mkt-frame-line);
+}
+
+.mkt .mkt-nav__toggle {
+    color: #f4cb85;
+}
+
+.mkt .mkt-nav__links a[aria-current='page'] {
+    box-shadow: inset 0 0 0 1px var(--mkt-champagne-edge), inset 0 0 0 2px var(--mkt-champagne-highlight);
+}
+
+.mkt :is(.mkt-nav__links a, .mkt-nav__toggle, .mkt-btn):focus-visible {
+    outline: 2px solid #ffdb9a;
+    outline-offset: 2px;
+}
+
+.mkt :is(.mkt-hero__art, .mkt-card, .mkt-step, .mkt-form-card, .mkt-layer, .mkt-statsband__card, .mkt-contact-card) {
+    border-color: var(--mkt-champagne-edge);
+    box-shadow: var(--mkt-frame-card);
 }
 
 .mkt .mkt-layer {
@@ -925,13 +953,25 @@
     display: none;
 }
 
-.mkt .mkt-contact-card:not(:hover):not(:focus-visible) {
-    border-color: var(--mkt-champagne-edge);
+@media (max-width: 860px) {
+    .mkt .mkt-nav__links {
+        border-color: var(--mkt-champagne-edge);
+    }
 }
 
 @media (forced-colors: active) {
     .mkt {
         --mkt-champagne-edge: CanvasText;
         --mkt-champagne-highlight: transparent;
+    }
+
+    .mkt :is(.mkt-nav__links a, .mkt-nav__toggle) {
+        outline: 1px solid ButtonText;
+        outline-offset: -2px;
+    }
+
+    .mkt :is(.mkt-nav__links a, .mkt-nav__toggle, .mkt-btn):focus-visible {
+        outline: 2px solid Highlight;
+        outline-offset: 2px;
     }
 }

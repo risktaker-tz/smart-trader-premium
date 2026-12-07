@@ -273,7 +273,7 @@ const AppHeader = observer(({ isAuthenticating }: TAppHeaderProps) => {
         // Show login button when not authorizing, or when auth timeout occurred
         else if ((!isAuthorizing && !has_logged_in_account) || authTimeout) {
             return (
-                <div className='auth-actions'>
+                <div className='auth-actions auth-actions--guest'>
                     <Button tertiary onClick={handleLogin}>
                         <Localize i18n_default_text='Log in' />
                     </Button>

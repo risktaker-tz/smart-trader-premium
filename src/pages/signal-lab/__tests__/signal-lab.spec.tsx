@@ -410,3 +410,140 @@ test('preserves the existing carousel when extra materials are unavailable', asy
     expect(screen.queryByRole('button', { name: 'Open Extra Learning Materials' })).toBeNull();
     expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
 });
+
+class ControlledArtwork {
+    static started: ControlledArtwork[] = [];
+    decoding = '';
+    naturalWidth = 0;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    source = '';
+    resolveDecode: () => void = () => undefined;
+    rejectDecode: (error: Error) => void = () => undefined;
+    decode = jest.fn(() => new Promise<void>((resolve, reject) => {
+        this.resolveDecode = resolve;
+        this.rejectDecode = reject;
+    }));
+    set src(source: string) {
+        this.source = source;
+        ControlledArtwork.started.push(this);
+    }
+    loaded() {
+        this.naturalWidth = 256;
+        this.onload?.();
+    }
+    fail() {
+        this.onerror?.();
+    }
+}
+
+const setUpColdArtwork = () => {
+    const originalImage = window.Image;
+    ControlledArtwork.started = [];
+    window.Image = ControlledArtwork as unknown as typeof Image;
+    request.mockResolvedValue({ ok: true, data: { signals: [], groups: [], layers: [], connections: [], has_more: false } });
+    return () => { window.Image = originalImage; };
+};
+const currentArt = (title: string) => screen.getByRole('button', { name: `Open ${title}` }).querySelector<HTMLElement>('[data-artwork]')!;
+const getPreload = (file: string) => ControlledArtwork.started.find(image => image.source.endsWith(file))!;
+
+test('shows distinct cold-cache artwork fallbacks immediately and keeps the card order when artwork is blocked', async () => {
+    const restore = setUpColdArtwork();
+    const open = jest.fn();
+    try {
+        render(<SignalLab active onOpenWorkspace={open} />);
+        expect(await screen.findByText('Smart Traders Premium')).toBeTruthy();
+        expect(carousel().querySelector('.signal-lab__showcase [data-artwork] svg')).toBeTruthy();
+        expect(ControlledArtwork.started).toHaveLength(5);
+        expect(getPreload('carousel-materials.webp')).toBeTruthy();
+        expect(getPreload('carousel-trading-lab.webp')).toBeTruthy();
+        expect(getPreload('carousel-workspaces.webp')).toBeTruthy();
+
+        getPreload('carousel-materials.webp').fail();
+        const titles = ['Bot Builder', 'Trading Lab', 'Signal Lab', 'TradingView', 'Guides', 'Extra Learning Materials'];
+        const icons = new Set();
+        for (const title of titles) {
+            fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+            const artwork = currentArt(title);
+            expect(artwork).toHaveAttribute('data-artwork', 'fallback');
+            expect(artwork.querySelector('img')).toBeNull();
+            const fallback = artwork.querySelector('svg');
+            expect(fallback).toBeTruthy();
+            icons.add(fallback?.getAttribute('class'));
+        }
+        expect(icons.size).toBe(titles.length);
+        expect(ControlledArtwork.started).toHaveLength(5);
+        fireEvent.click(screen.getByRole('button', { name: 'Open Extra Learning Materials' }));
+        expect(open).toHaveBeenCalledWith('materials');
+        fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+        expect(screen.getByText('Smart Traders Premium')).toBeTruthy();
+    } finally {
+        restore();
+    }
+});
+
+test('reveals the actual sprite only after decode and mounted image success, and falls back on either kind of failure', async () => {
+    const restore = setUpColdArtwork();
+    try {
+        render(<SignalLab active />);
+        await screen.findByText('Smart Traders Premium');
+        fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'fallback');
+
+        const sprite = getPreload('carousel-workspaces.webp');
+        await act(async () => { sprite.loaded(); });
+        expect(sprite.decode).toHaveBeenCalledTimes(1);
+        expect(currentArt('Bot Builder').querySelector('img')).toBeNull();
+        await act(async () => { sprite.resolveDecode(); });
+        const rendered = currentArt('Bot Builder').querySelector<HTMLImageElement>('img')!;
+        expect(rendered.src).toContain('/premium/static/signal-lab/carousel-workspaces.webp');
+        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'fallback');
+        Object.defineProperty(rendered, 'naturalWidth', { value: 1536 });
+        fireEvent.load(rendered);
+        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'ready');
+        fireEvent.error(rendered);
+        expect(currentArt('Bot Builder')).toHaveAttribute('data-artwork', 'fallback');
+
+        const trading = getPreload('carousel-trading-lab.webp');
+        fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+        await act(async () => { trading.loaded(); });
+        await act(async () => { trading.rejectDecode(new Error('Cannot decode')); });
+        expect(currentArt('Trading Lab')).toHaveAttribute('data-artwork', 'fallback');
+        expect(currentArt('Trading Lab').querySelector('img')).toBeNull();
+        fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+        expect(currentArt('Signal Lab').querySelector('img')?.src).toContain('carousel-workspaces.webp');
+        expect(sprite.decode).toHaveBeenCalledTimes(1);
+        expect(ControlledArtwork.started).toHaveLength(5);
+    } finally {
+        restore();
+    }
+});
+
+test('does not start artwork requests on hidden tabs, hidden documents, or for inaccessible materials', async () => {
+    const restore = setUpColdArtwork();
+    const visibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    mockMaterialsVisible = false;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    try {
+        const view = render(<SignalLab active={false} />);
+        await screen.findByText('Smart Traders Premium');
+        expect(ControlledArtwork.started).toHaveLength(0);
+        view.rerender(<SignalLab active />);
+        expect(ControlledArtwork.started).toHaveLength(0);
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+        await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+        expect(ControlledArtwork.started).toHaveLength(4);
+        expect(getPreload('carousel-materials.webp')).toBeUndefined();
+
+        mockMaterialsVisible = true;
+        view.rerender(<SignalLab active />);
+        expect(ControlledArtwork.started).toHaveLength(5);
+        expect(getPreload('carousel-materials.webp')).toBeTruthy();
+        await act(async () => { fireEvent(document, new Event('visibilitychange')); });
+        expect(ControlledArtwork.started).toHaveLength(5);
+    } finally {
+        if (visibility) Object.defineProperty(document, 'visibilityState', visibility);
+        else Reflect.deleteProperty(document, 'visibilityState');
+        restore();
+    }
+});

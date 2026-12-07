@@ -21,10 +21,10 @@ import MarketingPrivacy from '@/pages/marketing/MarketingPrivacy';
 import { TAuthData } from '@/types/api-types';
 import { initializeI18n, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
+import MemberHomeLayout from './member-home-layout';
 import './app-root.scss';
 
 const Layout = lazy(() => import('../components/layout'));
-const AppRoot = lazy(() => import('./app-root'));
 const GuidesPage = lazy(() => import('../pages/guides/guides-page'));
 const LearningMaterials = lazy(() => import('../components/premium/materials/LearningMaterials'));
 const TutorialsPage = lazy(() => import('../pages/tutorials/tutorials-page'));
@@ -67,10 +67,12 @@ const router = createBrowserRouter(
             </Route>
             {/* Member application shell — premium-gated. */}
             <Route element={<Layout />}>
-                <Route path='home' element={<AppRoot />} />
+                <Route element={<MemberHomeLayout />}>
+                    <Route path='home' element={null} />
+                    <Route path='guides' element={<GuidesPage />} />
+                    <Route path='materials' element={<LearningMaterials />} />
+                </Route>
                 <Route path='tutorials' element={<TutorialsPage />} />
-                <Route path='guides' element={<GuidesPage />} />
-                <Route path='materials' element={<LearningMaterials />} />
                 <Route path='endpoint' element={<Endpoint />} />
             </Route>
             <Route path='callback' element={<CallbackPage />} />

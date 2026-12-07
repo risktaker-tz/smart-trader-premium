@@ -32,8 +32,9 @@ const ErrorComponentWrapper = observer(() => {
     );
 });
 
-const AppRoot = () => {
+const AppRoot = ({ active = true }: { active?: boolean }) => {
     const api_base_initialized = useRef(false);
+    const workspaceReadiness = useRef(null);
     const [is_api_initialized, setIsApiInitialized] = useState(false);
     const { isAuthorized } = useApiBase();
     const { setApiInitialized, setStoreReady } = useInitialization();
@@ -77,7 +78,7 @@ const AppRoot = () => {
 
     // Keep authenticated sessions current for the admin's 30-minute activity window.
     useEffect(() => {
-        if (!is_api_initialized || !isAuthorized) return;
+        if (!active || !is_api_initialized || !isAuthorized) return;
 
         const reportActivity = () => {
             void upsertUserActivity(true);
@@ -97,10 +98,12 @@ const AppRoot = () => {
             window.removeEventListener('focus', reportActivity);
             document.removeEventListener('visibilitychange', handleVisibilityChange);
         };
-    }, [is_api_initialized, isAuthorized]);
+    }, [active, is_api_initialized, isAuthorized]);
 
-    // Don't render until store and API are ready (but splash screen persists via context)
-    if (!store || !is_api_initialized) {
+    // Keep the initialized shell warm across Guides and Materials only.
+    // Let the entire interactive workspace unmount so background polling,
+    // trade widgets, subscriptions and body portals keep their old lifecycle.
+    if (!active || !store || !is_api_initialized) {
         return null;
     }
 
@@ -109,7 +112,7 @@ const AppRoot = () => {
             <ErrorBoundary root_store={store}>
                 <ErrorComponentWrapper />
                 <RiskDisclaimerDialog />
-                <AppContent />
+                <AppContent workspaceReadiness={workspaceReadiness} />
             </ErrorBoundary>
         </Suspense>
     );
