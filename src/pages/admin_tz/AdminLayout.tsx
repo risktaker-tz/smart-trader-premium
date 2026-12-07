@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lightbulb, ShieldCheck } from 'lucide-react';
+import { Lightbulb, Menu, ShieldCheck, X } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSelector, { getActiveThemePresetId } from '@/components/layout/footer/ThemeSelector';
 import Button from '@/components/shared_ui/button';
@@ -36,7 +36,9 @@ import './admin-layout.scss';
 // Accepts /admin_tz, /adminTZ and their base-path variants (/premium/adminTZ).
 const getAdminRoute = (pathname: string) => {
     const segments = pathname.split('/').filter(Boolean);
-    const adminIndex = segments.findIndex(segment => segment.toLowerCase() === 'admintz' || segment.toLowerCase() === 'admin_tz');
+    const adminIndex = segments.findIndex(
+        segment => segment.toLowerCase() === 'admintz' || segment.toLowerCase() === 'admin_tz'
+    );
     return adminIndex >= 0 ? `/${segments.slice(0, adminIndex + 1).join('/')}` : '/admin_tz';
 };
 
@@ -45,7 +47,10 @@ const AdminLayout: React.FC = () => {
     const location = useLocation();
     const { localize } = useTranslations();
     const adminRoute = getAdminRoute(location.pathname);
-    const [activeTab, setActiveTab] = useState(0);
+    const [activeTab, setActiveTab] = useState(ADMIN_TABS.PREMIUM_OVERVIEW);
+    const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const menuButtonRef = useRef<HTMLButtonElement>(null);
+    const contentRef = useRef<HTMLElement>(null);
     const [isThemeSelectorOpen, setIsThemeSelectorOpen] = useState(false);
     const [activePresetId, setActivePresetId] = useState(getActiveThemePresetId);
     const [isLoggedIn, setIsLoggedIn] = useState(hasAdminSession);
@@ -67,17 +72,23 @@ const AdminLayout: React.FC = () => {
         setActivePresetId(preset_id);
     };
 
-    // Handle tab changes with hash-based navigation
-    const handleTabChange = (tab_index: number) => {
-        setActiveTab(tab_index);
-        const tab_name = ADMIN_TAB_NAMES[tab_index];
-        navigateToTab(tab_name, tab_index);
+    const handleTabChange = (tabIndex: number) => {
+        setActiveTab(tabIndex);
+        setIsMenuOpen(false);
+        navigate(`${adminRoute}#${ADMIN_TAB_NAMES[tabIndex]}`, { replace: true });
+        contentRef.current?.focus();
     };
 
-    // Navigate to specific admin tab with hash-based routing
-    const navigateToTab = (tab_name: string, _tab_index: number) => {
-        navigate(`${adminRoute}#${tab_name}`, { replace: true });
-    };
+    useEffect(() => {
+        if (!isMenuOpen) return;
+        const closeOnEscape = (event: KeyboardEvent) => {
+            if (event.key !== 'Escape' || isThemeSelectorOpen) return;
+            setIsMenuOpen(false);
+            menuButtonRef.current?.focus();
+        };
+        window.addEventListener('keydown', closeOnEscape);
+        return () => window.removeEventListener('keydown', closeOnEscape);
+    }, [isMenuOpen, isThemeSelectorOpen]);
 
     // Update active tab based on current hash (legacy hashes fail closed)
     useEffect(() => {
@@ -96,47 +107,159 @@ const AdminLayout: React.FC = () => {
         validateAdminSession().then(setIsLoggedIn);
     }, []);
 
-    // Navigation reveal (owner requirement: "as long as I keep clicking from
-    // left to right the navigation should keep revealing what's on the right
-    // side"). The main site admin's tab strip holds only seven tabs, so they
-    // all fit and every tab stays reachable. This console has thirteen tabs
-    // with the same strip styles, so the strip overflows — every activation
-    // therefore scrolls the active tab into view, reproducing the main site's
-    // observable behaviour: clicking through the strip keeps revealing what
-    // sits to its right and nothing becomes unreachable.
-    const activeTabRef = useRef<HTMLDivElement | null>(null);
-    useEffect(() => {
-        activeTabRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-    }, [activeTab]);
-
     if (!isLoggedIn) {
         return <AdminLogin onLoginSuccess={() => setIsLoggedIn(true)} />;
     }
 
-    const tabs = [
-        { id: ADMIN_TABS.PREMIUM_OVERVIEW, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Command Center') },
-        { id: ADMIN_TABS.PREMIUM_CLIENTS, icon: <LabelPairedCircleUserCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Clients') },
-        { id: ADMIN_TABS.PREMIUM_BILLING, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Payments & Codes') },
-        { id: ADMIN_TABS.PREMIUM_TRADING, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Desk') },
-        { id: ADMIN_TABS.PREMIUM_AUDIT, icon: <ShieldCheck size={20} color='var(--text-general)' aria-hidden='true' />, label: localize('Audit & Security') },
-        { id: ADMIN_TABS.PREMIUM_CONTACTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Contact Channels') },
-        { id: ADMIN_TABS.PREMIUM_POSTS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Posts') },
-        { id: ADMIN_TABS.PREMIUM_LEARNING_MATERIALS, icon: <Lightbulb size={20} />, label: localize('Learning Materials') },
-        { id: ADMIN_TABS.SIGNAL_LAB, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Signal Lab') },
-        { id: ADMIN_TABS.STATICS, icon: <LabelPairedChartMixedCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Statistics') },
-        { id: ADMIN_TABS.BOTS_MANAGEMENT, icon: <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Bots Management') },
-        { id: ADMIN_TABS.TRADING_LAB, icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Trading Lab Histogram Configuration') },
-        { id: ADMIN_TABS.SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Settings') },
-        { id: ADMIN_TABS.PREMIUM_SETTINGS, icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />, label: localize('Premium Settings') },
-        { id: ADMIN_TABS.STRATEGIES, icon: <Lightbulb size={20} color='var(--text-general)' />, label: localize('Strategies') },
+    const menuGroups = [
+        {
+            id: 'overview',
+            label: localize('Overview'),
+            items: [
+                {
+                    id: ADMIN_TABS.PREMIUM_OVERVIEW,
+                    icon: (
+                        <LabelPairedChartMixedCaptionRegularIcon
+                            height='20px'
+                            width='20px'
+                            fill='var(--text-general)'
+                        />
+                    ),
+                    label: localize('Command Center'),
+                },
+                {
+                    id: ADMIN_TABS.STATICS,
+                    icon: (
+                        <LabelPairedChartMixedCaptionRegularIcon
+                            height='20px'
+                            width='20px'
+                            fill='var(--text-general)'
+                        />
+                    ),
+                    label: localize('Statistics'),
+                },
+            ],
+        },
+        {
+            id: 'members',
+            label: localize('Members & Payments'),
+            items: [
+                {
+                    id: ADMIN_TABS.PREMIUM_CLIENTS,
+                    icon: (
+                        <LabelPairedCircleUserCaptionRegularIcon
+                            height='20px'
+                            width='20px'
+                            fill='var(--text-general)'
+                        />
+                    ),
+                    label: localize('Clients'),
+                },
+                {
+                    id: ADMIN_TABS.PREMIUM_BILLING,
+                    icon: (
+                        <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />
+                    ),
+                    label: localize('Payments & Codes'),
+                },
+            ],
+        },
+        {
+            id: 'trading',
+            label: localize('Trading Tools'),
+            items: [
+                {
+                    id: ADMIN_TABS.PREMIUM_TRADING,
+                    icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Trading Desk'),
+                },
+                {
+                    id: ADMIN_TABS.SIGNAL_LAB,
+                    icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Signal Lab'),
+                },
+                {
+                    id: ADMIN_TABS.BOTS_MANAGEMENT,
+                    icon: (
+                        <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />
+                    ),
+                    label: localize('Bots Management'),
+                },
+                {
+                    id: ADMIN_TABS.TRADING_LAB,
+                    icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Trading Lab Histogram Configuration'),
+                },
+                {
+                    id: ADMIN_TABS.STRATEGIES,
+                    icon: <Lightbulb size={20} color='var(--text-general)' />,
+                    label: localize('Strategies'),
+                },
+            ],
+        },
+        {
+            id: 'content',
+            label: localize('Content & Contact'),
+            items: [
+                {
+                    id: ADMIN_TABS.PREMIUM_POSTS,
+                    icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Premium Posts'),
+                },
+                {
+                    id: ADMIN_TABS.PREMIUM_LEARNING_MATERIALS,
+                    icon: <Lightbulb size={20} />,
+                    label: localize('Learning Materials'),
+                },
+                {
+                    id: ADMIN_TABS.PREMIUM_CONTACTS,
+                    icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Contact Channels'),
+                },
+            ],
+        },
+        {
+            id: 'system',
+            label: localize('System & Security'),
+            items: [
+                {
+                    id: ADMIN_TABS.PREMIUM_AUDIT,
+                    icon: <ShieldCheck size={20} color='var(--text-general)' aria-hidden='true' />,
+                    label: localize('Audit & Security'),
+                },
+                {
+                    id: ADMIN_TABS.SETTINGS,
+                    icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Settings'),
+                },
+                {
+                    id: ADMIN_TABS.PREMIUM_SETTINGS,
+                    icon: <LabelPairedGearCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Premium Settings'),
+                },
+            ],
+        },
     ];
 
     return (
         <div className='admin admin-layout'>
-            {/* Fixed Header */}
-            <div className='admin-layout__header'>
+            <header className='admin-layout__header'>
                 <div className='admin-layout__header-left'>
-                    <h1 className='admin__title'>{localize('Smart Traders Premium — Admin Control Center')}</h1>
+                    <button
+                        ref={menuButtonRef}
+                        type='button'
+                        className='admin-layout__menu-toggle'
+                        aria-label={localize('Admin menu')}
+                        aria-controls='premium-admin-menu'
+                        aria-expanded={isMenuOpen}
+                        onClick={() => setIsMenuOpen(value => !value)}
+                    >
+                        {isMenuOpen ? <X size={20} aria-hidden='true' /> : <Menu size={20} aria-hidden='true' />}
+                    </button>
+                    <div>
+                        <p className='admin-layout__eyebrow'>{localize('Smart Traders Premium')}</p>
+                        <h1 className='admin__title'>{localize('Admin Control Center')}</h1>
+                    </div>
                 </div>
                 <div className='admin-layout__header-right'>
                     <Button
@@ -148,7 +271,7 @@ const AdminLayout: React.FC = () => {
                     <Button onClick={onInstallAdminApp} text={localize('Install Admin App')} secondary small />
                     <Button onClick={onLogout} text={localize('Logout')} secondary small />
                 </div>
-            </div>
+            </header>
             {isThemeSelectorOpen && (
                 <ThemeSelector
                     activePresetId={activePresetId}
@@ -157,38 +280,56 @@ const AdminLayout: React.FC = () => {
                 />
             )}
 
-            {/* Fixed Navigation Tabs */}
-            <div className='admin-layout__navigation'>
-                <div className='admin-layout__tabs'>
-                    {tabs.map(tab => (
-                        <div
-                            key={tab.id}
-                            ref={activeTab === tab.id ? activeTabRef : undefined}
-                            className={`admin-layout__tab ${activeTab === tab.id ? 'admin-layout__tab--active' : ''}`}
-                            onClick={() => handleTabChange(tab.id)}
+            <div className='admin-layout__body'>
+                <nav
+                    id='premium-admin-menu'
+                    className={`admin-layout__navigation${isMenuOpen ? ' admin-layout__navigation--open' : ''}`}
+                    aria-label={localize('Admin sections')}
+                >
+                    {menuGroups.map(group => (
+                        <section
+                            className='admin-layout__menu-group'
+                            key={group.id}
+                            aria-labelledby={`admin-menu-${group.id}`}
                         >
-                            {tab.icon}
-                            <span>{tab.label}</span>
-                        </div>
+                            <h2 id={`admin-menu-${group.id}`}>{group.label}</h2>
+                            <ul>
+                                {group.items.map(tab => (
+                                    <li key={tab.id}>
+                                        <button
+                                            type='button'
+                                            className={`admin-layout__tab${activeTab === tab.id ? ' admin-layout__tab--active' : ''}`}
+                                            aria-current={activeTab === tab.id ? 'page' : undefined}
+                                            onClick={() => handleTabChange(tab.id)}
+                                        >
+                                            <span className='admin-layout__tab-icon' aria-hidden='true'>
+                                                {tab.icon}
+                                            </span>
+                                            {tab.label}
+                                        </button>
+                                    </li>
+                                ))}
+                            </ul>
+                        </section>
                     ))}
-                </div>
-            </div>
-            <div className='admin-layout__content'>
-                {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_CLIENTS && <PremiumClientsPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_POSTS && <AdminPostsPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_LEARNING_MATERIALS && <AdminLearningMaterials />}
-                {activeTab === ADMIN_TABS.SIGNAL_LAB && <AdminSignalLabPage />}
-                {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
-                {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
-                {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
-                {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
-                {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
-                {activeTab === ADMIN_TABS.STRATEGIES && <PremiumStrategiesPage />}
+                </nav>
+                <main ref={contentRef} className='admin-layout__content' tabIndex={-1}>
+                    {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_CLIENTS && <PremiumClientsPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_POSTS && <AdminPostsPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_LEARNING_MATERIALS && <AdminLearningMaterials />}
+                    {activeTab === ADMIN_TABS.SIGNAL_LAB && <AdminSignalLabPage />}
+                    {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
+                    {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
+                    {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
+                    {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
+                    {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
+                    {activeTab === ADMIN_TABS.STRATEGIES && <PremiumStrategiesPage />}
+                </main>
             </div>
         </div>
     );

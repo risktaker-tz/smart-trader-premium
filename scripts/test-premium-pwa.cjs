@@ -35,6 +35,20 @@ test('redirects the bare Premium URL into its own scope, preserving the query', 
     assert.equal(result.headers.get('Location'), origin + '/premium/?install=1');
 });
 
+test('existing Premium launcher lands on protected Home without redirecting public marketing', async () => {
+    const launched = await entry.fetch(new Request(origin + manifest.start_url), {});
+    assert.equal(launched.status, 307);
+    assert.equal(launched.headers.get('Location'), origin + '/premium/home#home');
+    let assetPath;
+    const assets = { fetch: async request => {
+        assetPath = new URL(request.url).pathname;
+        return new Response('public shell', { headers: { 'Content-Type': 'text/html' } });
+    } };
+    const publicEntry = await entry.fetch(new Request(origin + '/premium/'), { ASSETS: assets });
+    assert.equal(publicEntry.status, 200);
+    assert.equal(assetPath, '/index.html');
+});
+
 test('leaves the original app and its manifest on the original origin server', async () => {
     const request = new Request(origin + '/manifest.json');
     const response = await entry.fetch(request, {});

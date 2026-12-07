@@ -47,6 +47,7 @@ import ChartModal from '../chart/chart-modal';
 import Dashboard from '../dashboard';
 import RunStrategy from '../dashboard/run-strategy';
 import Home from '../home';
+import { PREMIUM_MEMBER_HOME_EVENT } from '@/utils/premium/member-home';
 import { RENDERED_TAB_ORDER } from './navigation-tabs';
 import './main.scss';
 
@@ -449,15 +450,6 @@ const AppWrapper = observer(() => {
         };
     }, [dashboard_strategies, active_tab]);
 
-    React.useEffect(() => {
-        const handleGoHome = () => {
-            setActiveTab(DBOT_TABS.HOME);
-        };
-
-        window.addEventListener('smart-traders:go-home', handleGoHome);
-        return () => window.removeEventListener('smart-traders:go-home', handleGoHome);
-    }, [setActiveTab]);
-
     const handleTabChange = React.useCallback(
         (tab_index: number) => {
             if (tab_index === DBOT_TABS.FREE_BOTS && !flags.free_bots_enabled) return;
@@ -481,6 +473,12 @@ const AppWrapper = observer(() => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [active_tab, flags.free_bots_enabled, flags.payment_agents_enabled]
     );
+
+    React.useEffect(() => {
+        const handleGoHome = () => handleTabChange(HOME);
+        window.addEventListener(PREMIUM_MEMBER_HOME_EVENT, handleGoHome);
+        return () => window.removeEventListener(PREMIUM_MEMBER_HOME_EVENT, handleGoHome);
+    }, [HOME, handleTabChange]);
 
     const handleNavigationTabChange = React.useCallback(
         (rendered_tab_index: number) => {
@@ -619,6 +617,7 @@ const AppWrapper = observer(() => {
                                             case 'trading-lab': handleTabChange(DBOT_TABS.DIGIT_TRADING_LAB); break;
                                             case 'tradingview': handleTabChange(DBOT_TABS.TRADING_VIEW); break;
                                             case 'guides': navigate('/guides'); break;
+                                            case 'materials': navigate('/materials'); break;
                                         }
                                     }} />
                                 </Suspense>

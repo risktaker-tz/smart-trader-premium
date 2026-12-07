@@ -60,6 +60,17 @@ export default {
             return Response.redirect(url.href, 307);
         }
 
+        // The existing install URL is intentional; keep its identity and
+        // send only launcher traffic to the in-app Home/auth gate. The public
+        // Premium root and explicit marketing navigation stay public.
+        if (url.pathname === '/premium/' && url.searchParams.get('source') === 'premium-launcher' &&
+            (request.method === 'GET' || request.method === 'HEAD')) {
+            url.pathname = '/premium/home';
+            url.searchParams.delete('source');
+            url.hash = 'home';
+            return Response.redirect(url.href, 307);
+        }
+
         if (path === '/premium/healthz' || path === '/healthz') {
             return jsonResponse({
                 ok: true,

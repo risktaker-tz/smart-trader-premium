@@ -9,6 +9,8 @@ import { LegacyGuide1pxIcon,LegacyHomeNewIcon, LegacyLogout1pxIcon, LegacyReport
 import { BubbleLabMenuIcon, BubbleLabMenuSwitch, toggleBubbleLabFromMenu } from '@/components/bubble-lab/BubbleLabMenuRow';
 import { useTranslations } from '@deriv-com/translations';
 import { useDevice } from '@deriv-com/ui';
+import { setTradingViewFullViewOpen } from '@/components/trading-view-chart/full-view-bus';
+import { PREMIUM_MEMBER_HOME, PREMIUM_MEMBER_HOME_EVENT } from '@/utils/premium/member-home';
 
 export type TSubmenuSection = 'accountSettings' | 'cashier' | 'reports';
 
@@ -56,6 +58,8 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
     }, [client?.is_virtual, client?.residence, hubEnabledCountryList, client?.is_logged_in]);
 
     const menuConfig = useMemo((): { config: TMenuConfig[]; footerConfig: TMenuConfig } => {
+        const isMemberWorkspace = location.pathname.replace(/\/+$/, '') === '/home';
+
         // Navigation section (used by both desktop and mobile)
         const navigationSection: TMenuConfig = [
             {
@@ -63,22 +67,17 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
                 label: localize('Home'),
                 LeftComponent: LegacyHomeNewIcon,
                 onClick: () => {
-                    // Check if user is already on home page
-                    const isOnHomePage = location.pathname === '/home' || location.pathname === '/';
-                    
-                    if (isOnHomePage) {
-                        onCloseDrawer?.();
-                        window.dispatchEvent(new Event('smart-traders:go-home'));
-                        return;
-                    }
-                    
-                    // Close the drawer first before navigation
                     onCloseDrawer?.();
-                    
-                    // User is coming from another page (like tutorials), force full browser reload
-                    window.location.href = '/home';
+                    setTradingViewFullViewOpen(false);
+                    if (isMemberWorkspace) {
+                        // Same mounted workspace: use its tab action, preserving the
+                        // selected account, safe query fields and running state.
+                        window.dispatchEvent(new Event(PREMIUM_MEMBER_HOME_EVENT));
+                    } else {
+                        navigate(PREMIUM_MEMBER_HOME);
+                    }
                 },
-                isActive: location.pathname === '/home' || location.pathname === '/',
+                isActive: isMemberWorkspace && (!location.hash || location.hash === '#home'),
             },
             flags.community_modal_enabled && {
                 as: 'button',
@@ -174,6 +173,7 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
         isDesktop,
         navigate,
         location.pathname,
+        location.hash,
     ]);
 
     return {

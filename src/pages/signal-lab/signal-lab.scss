@@ -304,6 +304,11 @@
     &__workspace-icon--signal-lab { --sprite-x: 80%; --sprite-y: 30.4%; }
     &__workspace-icon--tradingview { --sprite-x: 15.4%; --sprite-y: 72%; }
     &__workspace-icon--guides { --sprite-x: 61.8%; --sprite-y: 71.8%; }
+    &__workspace-icon--materials {
+        background-size: contain;
+        background-position: center;
+        mask-image: none;
+    }
     &__workspace-icon--trading-lab {
         --sprite-scale: 309%; --sprite-x: 11.9%; --sprite-y: 47%;
     }

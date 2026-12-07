@@ -6,6 +6,9 @@ jest.mock('@/utils/premium/api', () => ({ premiumRequest: jest.fn() }));
 jest.mock('@/utils/premium/brand', () => ({ SMART_TRADERS_MARK_SRC: '/mark.png', SMART_TRADERS_DARK_MARK_SRC: '/mark-dark.png' }));
 jest.mock('@/utils/supabase/client', () => ({ supabase: { channel: () => ({ on: () => ({ subscribe: () => ({}) }) }), removeChannel: jest.fn() } }), { virtual: true });
 jest.mock('../signal-lab.scss', () => ({}));
+let mockMaterialsVisible = true;
+jest.mock('@/components/premium/premium-context', () => ({ usePremiumAccess: () => ({ me: { profile: { id: 'member-test' } } }) }));
+jest.mock('@/components/premium/materials/useMaterialsVisibility', () => ({ useMaterialsVisibility: () => mockMaterialsVisible }));
 
 const request = premiumRequest as jest.Mock;
 const signal = {
@@ -20,7 +23,7 @@ const pointer = (type: string, element: HTMLElement, clientX: number, clientY: n
     Object.defineProperties(event, { pointerId: { value: 7 }, isPrimary: { value: true } });
     fireEvent(element, event);
 };
-beforeEach(() => { request.mockReset(); sessionStorage.clear(); });
+beforeEach(() => { request.mockReset(); sessionStorage.clear(); mockMaterialsVisible = true; });
 
 test('never starts a trade while opening a card; lets user flip the direction and retries exactly once', async () => {
     let starts = 0;
@@ -86,7 +89,7 @@ test('rotates one workspace at a time and opens the chosen workspace', async () 
     render(<SignalLab active onOpenWorkspace={open} />);
     expect((await screen.findByText('Smart Traders Premium')).closest('.signal-lab__logo-scene--entering')).toBeTruthy();
     for (const [title, workspace] of [['Bot Builder', 'bot-builder'], ['Trading Lab', 'trading-lab'], ['Signal Lab', null],
-        ['TradingView', 'tradingview'], ['Guides', 'guides']] as const) {
+        ['TradingView', 'tradingview'], ['Guides', 'guides'], ['Extra Learning Materials', 'materials']] as const) {
         fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
         const card = screen.getByRole('button', { name: `Open ${title}` });
         if (title === 'Bot Builder') {
@@ -97,7 +100,7 @@ test('rotates one workspace at a time and opens the chosen workspace', async () 
         if (workspace) expect(open).toHaveBeenLastCalledWith(workspace);
         else expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Signal Lab' }));
     }
-    expect(open).toHaveBeenCalledTimes(4);
+    expect(open).toHaveBeenCalledTimes(5);
     expect(request.mock.calls.some(([, opts]) => opts?.method === 'POST')).toBe(false);
     fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
     expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
@@ -394,4 +397,16 @@ test('Live Trades hides terminal runs but keeps an open position until settlemen
     await act(async () => { fireEvent(document, new Event('visibilitychange')); });
     await screen.findByText('No active Signal Lab runs.');
     expect(screen.queryByText('OPEN_MARKET · Rise')).toBeNull();
+});
+
+test('preserves the existing carousel when extra materials are unavailable', async () => {
+    mockMaterialsVisible = false;
+    request.mockResolvedValue({ ok: true, data: { signals: [], groups: [], layers: [], connections: [], has_more: false } });
+    render(<SignalLab active />);
+    await screen.findByText('Smart Traders Premium');
+    for (let step = 0; step < 5; step++) fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+    expect(screen.getByRole('button', { name: 'Open Guides' })).toBeTruthy();
+    fireEvent.keyDown(carousel(), { key: 'ArrowRight' });
+    expect(screen.queryByRole('button', { name: 'Open Extra Learning Materials' })).toBeNull();
+    expect(screen.getByText('Smart Traders Premium').closest('.signal-lab__logo-scene--entering')).toBeTruthy();
 });

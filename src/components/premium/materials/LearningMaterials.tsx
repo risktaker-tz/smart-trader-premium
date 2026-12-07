@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import useThemeSwitcher from '@/hooks/useThemeSwitcher';
 import { fetchMaterials, getAsset, type Kind, type LearningTopic, type Theme } from './api';
 import './materials.scss';
+import { localize } from '@deriv-com/translations';
+import { PREMIUM_MEMBER_HOME } from '@/utils/premium/member-home';
 
 const ROTATION_MS = 5700;
 
@@ -136,7 +138,7 @@ export default function LearningMaterials() {
     }, []);
     const topic = topics?.find(item => item.slug === selected) ?? topics?.[0];
     return <main className='learning-materials' data-theme={preference.theme}>
-        <Link className='learning-materials__back' to='/home'>‹ Premium Home</Link>
+        <Link className='learning-materials__back' to={PREMIUM_MEMBER_HOME}>{localize('Back to Home')}</Link>
         <h1>Extra Learning Materials</h1>
         {topics === null ? <p role='status'>Loading learning materials…</p> : !topic ? <p role='status'>Learning materials are not available.</p> : <>
             {topics.length > 1 && <label>Topic <select value={topic.slug} onChange={event => { setSelected(event.target.value); setReader(false); }}>

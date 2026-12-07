@@ -1,8 +1,7 @@
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import AdminLayout from '../AdminLayout';
 
-// Settings and Premium Settings are adjacent, and the navigation order is pinned below.
 // Excluded modules (Competitions, Mobile Services) are gone from Premium.
 // The Trading Lab histogram defaults live in their OWN dedicated panel.
 
@@ -96,98 +95,96 @@ jest.mock('@/components/premium/materials/AdminLearningMaterials', () => ({
 
 const EXPECTED_TAB_ORDER = [
     'Command Center',
+    'Statistics',
     'Clients',
     'Payments & Codes',
     'Trading Desk',
-    'Audit & Security',
-    'Contact Channels',
-    'Premium Posts',
-    'Learning Materials',
     'Signal Lab',
-    'Statistics',
     'Bots Management',
     'Trading Lab Histogram Configuration',
+    'Strategies',
+    'Premium Posts',
+    'Learning Materials',
+    'Contact Channels',
+    'Audit & Security',
     'Settings',
     'Premium Settings',
-    'Strategies',
 ];
+
+function CurrentLocation() {
+    const location = useLocation();
+    return <div data-testid='admin-location'>{location.pathname + location.hash}</div>;
+}
 
 const renderLayout = (initialEntry = '/admin_tz') =>
     render(
         <MemoryRouter initialEntries={[initialEntry]}>
             <AdminLayout />
+            <CurrentLocation />
         </MemoryRouter>
     );
 
-// jsdom has no layout engine, so scrollIntoView (the tab-strip reveal
-// behaviour) does not exist there — stub it before the layout mounts.
-Element.prototype.scrollIntoView = jest.fn();
-
+const getMenu = () => screen.getByRole('navigation', { name: 'Admin sections' });
 const getTabLabels = () =>
-    Array.from(document.querySelectorAll('.admin-layout__tab > span')).map(span => span.textContent);
+    within(getMenu())
+        .getAllByRole('button')
+        .map(button => button.textContent);
+const getActiveTabLabel = () => getMenu().querySelector('[aria-current="page"]')?.textContent ?? null;
+const getContent = () => screen.getByRole('main');
 
-const getActiveTabLabel = () => document.querySelector('.admin-layout__tab--active > span')?.textContent ?? null;
-
-const getContent = () => document.querySelector('.admin-layout__content') as HTMLElement;
-
-describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', () => {
-    it('places the Trading Lab Histogram Configuration tab directly after Bots Management', () => {
+describe('AdminLayout — grouped, accessible navigation', () => {
+    it('keeps every allowed panel reachable in its appropriate group', () => {
         renderLayout();
 
         expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
-        // No hash → defaults to the Premium Command Center.
         expect(getActiveTabLabel()).toBe('Command Center');
-        // Excluded modules are gone entirely.
-        expect(screen.queryByText('Competitions')).not.toBeInTheDocument();
-        expect(screen.queryByText('Mobile Services')).not.toBeInTheDocument();
+        const trading = within(getMenu()).getByRole('region', { name: 'Trading Tools' });
+        const system = within(getMenu()).getByRole('region', { name: 'System & Security' });
+        expect(
+            within(trading).getByRole('button', { name: 'Trading Lab Histogram Configuration' })
+        ).toBeInTheDocument();
+        expect(within(system).getByRole('button', { name: 'Premium Settings' })).toBeInTheDocument();
+        expect(within(getMenu()).queryByText('Competitions')).not.toBeInTheDocument();
+        expect(within(getMenu()).queryByText('Mobile Services')).not.toBeInTheDocument();
     });
 
-    it('places Premium Settings after Settings and keeps Statistics beside Bots Management', () => {
-        renderLayout();
+    it('navigates via the existing hash, retaining the Premium admin path and active item', () => {
+        renderLayout('/premium/adminTZ#premium_overview');
 
-        const labels = getTabLabels();
-        const settingsIndex = labels.indexOf('Settings');
-        const premiumSettingsIndex = labels.indexOf('Premium Settings');
-        const statisticsIndex = labels.indexOf('Statistics');
-        const botsIndex = labels.indexOf('Bots Management');
-
-        expect(premiumSettingsIndex).toBe(settingsIndex + 1);
-        expect(botsIndex).toBe(statisticsIndex + 1);
-
-        // The tab mounts the Statistics panel with its User/App sub-tabs.
-        fireEvent.click(screen.getByText('Statistics'));
+        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Statistics' }));
         expect(getActiveTabLabel()).toBe('Statistics');
         expect(screen.getByText('statistics-stub')).toBeInTheDocument();
-        // The tab order is unchanged by the interaction.
+        expect(screen.getByTestId('admin-location')).toHaveTextContent('/premium/adminTZ#statics');
+        expect(getContent()).toHaveFocus();
         expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
     });
 
-    it('opens the secure Learning Materials admin panel from its own tab', () => {
+    it('opens the secure Learning Materials admin panel from its existing hash', () => {
         renderLayout('/admin_tz#premium_learning_materials');
         expect(getActiveTabLabel()).toBe('Learning Materials');
         expect(screen.getByText('learning-materials-stub')).toBeInTheDocument();
     });
 
-    it('reveals the active tab: every activation scrolls it into view', () => {
+    it('supports opening the mobile menu, escaping it, and closing it on selection', () => {
         renderLayout();
-
-        const scrollMock = Element.prototype.scrollIntoView as jest.Mock;
-        scrollMock.mockClear();
-
-        // Clicking further right in the strip reveals it — the newly active
-        // tab is scrolled into view (main site admin behaviour).
-        fireEvent.click(screen.getByText('Statistics'));
-        expect(scrollMock).toHaveBeenCalledWith({ behavior: 'smooth', block: 'nearest', inline: 'center' });
-
-        scrollMock.mockClear();
-        fireEvent.click(screen.getByText('Strategies'));
-        expect(scrollMock).toHaveBeenCalledTimes(1);
+        const toggle = screen.getByRole('button', { name: 'Admin menu' });
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        fireEvent.click(toggle);
+        expect(toggle).toHaveAttribute('aria-expanded', 'true');
+        expect(getMenu()).toHaveClass('admin-layout__navigation--open');
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(toggle).toHaveFocus();
+        fireEvent.click(toggle);
+        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Strategies' }));
+        expect(toggle).toHaveAttribute('aria-expanded', 'false');
+        expect(screen.getByText('strategies-stub')).toBeInTheDocument();
     });
 
     it('renders the dedicated Trading Lab panel with all four confidential defaults from its tab', async () => {
         renderLayout();
 
-        fireEvent.click(screen.getByText('Trading Lab Histogram Configuration'));
+        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Trading Lab Histogram Configuration' }));
 
         // The dedicated panel becomes active and renders its four fields.
         expect(getActiveTabLabel()).toBe('Trading Lab Histogram Configuration');
@@ -213,7 +210,7 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
     it('keeps the Settings page clean of the Trading Lab histogram configuration', async () => {
         renderLayout();
 
-        fireEvent.click(screen.getByText('Settings'));
+        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Settings' }));
 
         // The real Settings page mounts (its own subtitle proves it)…
         expect(await screen.findByText('Manage application configuration and admin credentials.')).toBeInTheDocument();
@@ -225,4 +222,3 @@ describe('AdminLayout — dedicated Trading Lab Histogram Configuration panel', 
         expect(within(content).queryByText('Histogram Configuration')).toBeNull();
     });
 });
-

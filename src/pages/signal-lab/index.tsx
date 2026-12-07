@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
+import { usePremiumAccess } from '@/components/premium/premium-context';
 import { premiumRequest } from '@/utils/premium/api';
 import { SMART_TRADERS_DARK_MARK_SRC, SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { supabase } from '@/utils/supabase/client';
@@ -80,19 +82,24 @@ const layerState = (layer: Layer) => {
     return 'Waiting for entry';
 };
 
-export type SignalLabWorkspace = 'bot-builder' | 'trading-lab' | 'signal-lab' | 'tradingview' | 'guides';
+export type SignalLabWorkspace = 'bot-builder' | 'trading-lab' | 'signal-lab' | 'tradingview' | 'guides' | 'materials';
 const carouselCards = [
     { workspace: 'bot-builder', title: 'Bot Builder', detail: 'Build your bot' },
     { workspace: 'trading-lab', title: 'Trading Lab', detail: 'Choose and configure trades' },
     { workspace: 'signal-lab', title: 'Signal Lab', detail: 'View trading signals' },
     { workspace: 'tradingview', title: 'TradingView', detail: 'Explore charts' },
     { workspace: 'guides', title: 'Guides', detail: 'Learn how Premium works' },
+    { workspace: 'materials', title: 'Extra Learning Materials', detail: 'Explore member resources' },
 ] as const;
-const slideCount = carouselCards.length + 1;
 const artworkPath = '/premium/static/signal-lab/';
+const workspaceArtSource = (workspace: SignalLabWorkspace) => {
+    if (workspace === 'materials') return 'carousel-materials';
+    if (workspace === 'trading-lab') return 'carousel-trading-lab';
+    return 'carousel-workspaces';
+};
 const workspaceArt = (workspace: SignalLabWorkspace) => (
     <span aria-hidden='true' className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`}
-        style={{ backgroundImage: `url(${artworkPath}${workspace === 'trading-lab' ? 'carousel-trading-lab' : 'carousel-workspaces'}.webp)` }} />
+        style={{ backgroundImage: `url(${artworkPath}${workspaceArtSource(workspace)}.webp)` }} />
 );
 const workspaceText = (card: typeof carouselCards[number]) => (
     <><span className='signal-lab__workspace-copy'><strong>{card.title}</strong><span>{card.detail}</span></span>
@@ -106,7 +113,12 @@ const premiumLogoSlide = () => (
     </div>
 );
 
-function WorkspaceGallery({ active, onWorkspace }: { active: boolean; onWorkspace: (workspace: SignalLabWorkspace) => void }) {
+function WorkspaceGallery({ active, onWorkspace, showMaterials }: {
+    active: boolean;
+    onWorkspace: (workspace: SignalLabWorkspace) => void;
+    showMaterials: boolean;
+}) {
+    const slideCount = carouselCards.length + (showMaterials ? 1 : 0);
     const [rotation, setRotation] = useState({ step: 0, departing: -1, direction: 1, revision: 0 });
     const { step, departing, direction, revision } = rotation;
     const [hovered, setHovered] = useState(false);
@@ -121,7 +133,7 @@ function WorkspaceGallery({ active, onWorkspace }: { active: boolean; onWorkspac
         departing: reducedMotion ? -1 : previous.step,
         direction: delta,
         revision: previous.revision + 1,
-    })), [reducedMotion]);
+    })), [reducedMotion, slideCount]);
 
     useEffect(() => {
         const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
@@ -209,6 +221,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     onOpenWorkspace?: (workspace: SignalLabWorkspace) => void;
     headerAccountLoginId?: string;
 } = {}) {
+    const { me } = usePremiumAccess();
+    const showMaterials = useMaterialsVisibility(active ? me?.profile.id || '' : '');
     const [signals, setSignals] = useState<Signal[]>();
     const [more, setMore] = useState(false);
     const [page, setPage] = useState(0);
@@ -488,7 +502,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             </header>
             {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
             {notice && <p role='status' className='premium-alert premium-alert--info'>{notice}</p>}
-            <WorkspaceGallery active={active} onWorkspace={workspace => {
+            <WorkspaceGallery key={showMaterials ? 'with-materials' : 'without-materials'} active={active} showMaterials={showMaterials} onWorkspace={workspace => {
                 if (workspace === 'signal-lab') returnToHeading();
                 else onOpenWorkspace?.(workspace);
             }} />
