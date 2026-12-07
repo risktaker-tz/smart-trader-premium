@@ -157,3 +157,29 @@ it('replaces the highlighted hero text and preserves all copy in a card above Tr
     expect(within(ctas).getByRole('link', { name: 'Apply for Access' })).toHaveAttribute('href', '/premium/apply');
     expect(within(ctas).getByRole('link', { name: 'Explore Services' })).toHaveAttribute('href', '/premium/services');
 });
+
+it('keeps the full Members mark, distinctive badges and four concise icon-led benefits', async () => {
+    render(<MarketingHome />);
+    await act(async () => {});
+    const card = screen.getByRole('article', { name: 'Smart Traders Premium membership benefits' });
+    expect(card.querySelector('img.mkt-cinema__logo')).toHaveAttribute(
+        'src',
+        expect.stringContaining('gilded-porcelain-192.png')
+    );
+    expect(within(card).getByText('Members')).toHaveClass('mkt-cinema__seal');
+    const benefits = within(card).getAllByRole('listitem');
+    expect(benefits.map(item => item.textContent)).toEqual([
+        'Approved strategy tools',
+        'Offline-capable automation on eligible long-duration contracts',
+        'Administrator-verified access codes on every account',
+        'Members trade through their own authorized Deriv account.',
+    ]);
+    expect(card.querySelectorAll('.mkt-cinema__benefit-icon svg')).toHaveLength(4);
+    expect(screen.getByText('Automated Deriv trading · Administrator-verified').parentElement).toHaveClass(
+        'mkt-cinema--verification'
+    );
+    expect(card).toHaveAttribute('data-cinema-started', 'true');
+    expect(
+        screen.getByRole('region', { name: 'Membership at a glance' }).querySelectorAll('.mkt-statsband__card')
+    ).toHaveLength(4);
+});

@@ -1,27 +1,13 @@
-import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle } from 'lucide-react';
 import { PremiumContactIcon, type TPublicContactChannel } from '@/components/premium/PremiumContactIcon';
 import MarketingServiceShowcase from './MarketingServiceShowcase';
+import { PremiumMembersCinema, PremiumVerificationBadge } from './premium-cinema';
 import { RiskNotice } from './MarketingLayout';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
-
-// Check mark used by the hero membership panel (login-page pattern).
-const CheckIcon = () => (
-    <svg viewBox='0 0 16 16' aria-hidden='true'>
-        <path
-            d='M3.5 8.5l3 3 6-6.5'
-            fill='none'
-            stroke='currentColor'
-            strokeWidth='2'
-            strokeLinecap='round'
-            strokeLinejoin='round'
-        />
-    </svg>
-);
 
 // Honest, verifiable membership figures rendered as a count-up stats band.
 const STATS = [
@@ -70,7 +56,14 @@ const MktStats = () => {
         <section className='mkt-statsband' ref={sectionRef} aria-label='Membership at a glance'>
             <div className='mkt-statsband__grid'>
                 {STATS.map((stat, index) => (
-                    <div className='mkt-statsband__card' key={stat.label}>
+                    <div
+                        className='mkt-statsband__card'
+                        key={stat.label}
+                        onPointerMove={event => {
+                            if (event.pointerType === 'mouse') event.currentTarget.dataset.statsPointer = 'true';
+                        }}
+                        onPointerLeave={event => delete event.currentTarget.dataset.statsPointer}
+                    >
                         <div className='mkt-statsband__value'>
                             {Math.round(values[index]).toLocaleString('en-US')}
                             {stat.suffix ? <span className='mkt-statsband__suffix'>{stat.suffix}</span> : null}
@@ -112,7 +105,7 @@ const MarketingHome = () => {
                     <main className='mkt-page' data-reveal>
                 <section className='mkt-hero' data-reveal>
                     <div>
-                        <span className='mkt-eyebrow'>Automated Deriv trading · Administrator-verified</span>
+                        <PremiumVerificationBadge />
                         <MarketingServiceShowcase />
                         <div className='mkt-hero__ctas'>
                             <a className='mkt-btn mkt-btn--primary' href={`${BASE}/apply`}>
@@ -123,33 +116,7 @@ const MarketingHome = () => {
                             </a>
                         </div>
                     </div>
-                    <div className='mkt-hero__art'>
-                        <div className='mkt-hero__panel-head'>
-                            <img src={SMART_TRADERS_MARK_SRC} alt='' aria-hidden='true' />
-                            <div className='mkt-hero__panel-id'>
-                                <strong>Smart Traders Premium</strong>
-                                <span>Members-only trading workspace</span>
-                            </div>
-                            <span className='mkt-hero__panel-chip'>Members</span>
-                        </div>
-                        <ul className='mkt-hero__panel-list'>
-                            <li>
-                                <CheckIcon />
-                                Approved strategy tools — Over/Under, Even/Odd, Rise/Fall, Boom &amp; Crash, High/Low Tick, Digits Automation V2
-                            </li>
-                            <li>
-                                <CheckIcon />
-                                Offline-capable automation on eligible long-duration contracts
-                            </li>
-                            <li>
-                                <CheckIcon />
-                                Administrator-verified access codes on every account
-                            </li>
-                        </ul>
-                        <div className='mkt-hero__panel-foot'>
-                            Members trade through their own authorized Deriv account.
-                        </div>
-                    </div>
+                    <PremiumMembersCinema />
                 </section>
 
                 <MktStats />
