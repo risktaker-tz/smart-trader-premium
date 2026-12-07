@@ -45,6 +45,36 @@ it('starts with the Premium logo, loops in the original artwork order and never 
     expect(within(region).getAllByRole('button')).toHaveLength(1);
 });
 
+it('renders only the isolated icon per service and keeps its label outside the image', () => {
+    const width = jest.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(288);
+    const complete = jest.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+    try {
+        const { container } = render(<MarketingServiceShowcase />);
+        expect(active(container)?.querySelector('img')).toHaveAttribute(
+            'src',
+            '/premium/custom-logos/gilded-porcelain-gold-rim.png'
+        );
+        for (const [id, label] of [
+            ['bot-builder', 'Bot Builder'],
+            ['trading-lab', 'Trading Lab'],
+            ['signal-lab', 'Signal Lab'],
+            ['tradingview', 'TradingView'],
+            ['guides', 'Guides'],
+        ]) {
+            advance();
+            const card = active(container)!;
+            const art = card.querySelector('.mkt-service-motion__art')!;
+            expect(art).not.toHaveAttribute('style');
+            expect(art.querySelector('img')).toHaveAttribute('src', `/premium/static/premium-home-icons/${id}.webp`);
+            expect(card.querySelector('strong')).toHaveTextContent(label);
+            expect(art).not.toHaveTextContent(label);
+        }
+    } finally {
+        width.mockRestore();
+        complete.mockRestore();
+    }
+});
+
 it('pauses without changing the slide, and keeps the logo static for reduced motion', () => {
     const { container, unmount } = render(<MarketingServiceShowcase />);
     advance();

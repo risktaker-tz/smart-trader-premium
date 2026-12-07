@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
-import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import './marketing-service-showcase.scss';
 
 const ROTATION_MS = 5500;
@@ -14,48 +13,25 @@ const step = (state: { current: number; previous: number; count: number }, direc
 });
 const TRANSITION_MS = 650;
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
-const art = `${BASE}/static/signal-lab`;
-const sprite = `${art}/carousel-workspaces.webp`;
-const trading = `${art}/carousel-trading-lab.webp`;
-const materials = `${art}/carousel-materials.webp`;
+const homeArt = `${BASE}/static/premium-home-icons`;
 
-// Use the same published artwork and crop geometry as the member gallery,
-// without importing its interactive navigation or any private workspace code.
 const SLIDES = [
-    { id: 'premium', label: 'Smart Traders Premium', icon: Gem, source: SMART_TRADERS_MARK_SRC },
     {
-        id: 'bot-builder',
-        label: 'Bot Builder',
-        icon: Blocks,
-        source: sprite,
-        position: '3.4% 30.2%',
-        scale: '640% auto',
+        id: 'premium',
+        label: 'Smart Traders Premium',
+        icon: Gem,
+        source: `${BASE}/custom-logos/gilded-porcelain-gold-rim.png`,
     },
-    {
-        id: 'trading-lab',
-        label: 'Trading Lab',
-        icon: ChartCandlestick,
-        source: trading,
-        position: '11.9% 47%',
-        scale: '309% auto',
-    },
-    { id: 'signal-lab', label: 'Signal Lab', icon: Radar, source: sprite, position: '80% 30.4%', scale: '640% auto' },
-    {
-        id: 'tradingview',
-        label: 'TradingView',
-        icon: ChartNoAxesCombined,
-        source: sprite,
-        position: '15.4% 72%',
-        scale: '640% auto',
-    },
-    { id: 'guides', label: 'Guides', icon: BookOpen, source: sprite, position: '61.8% 71.8%', scale: '640% auto' },
+    { id: 'bot-builder', label: 'Bot Builder', icon: Blocks, source: `${homeArt}/bot-builder.webp` },
+    { id: 'trading-lab', label: 'Trading Lab', icon: ChartCandlestick, source: `${homeArt}/trading-lab.webp` },
+    { id: 'signal-lab', label: 'Signal Lab', icon: Radar, source: `${homeArt}/signal-lab.webp` },
+    { id: 'tradingview', label: 'TradingView', icon: ChartNoAxesCombined, source: `${homeArt}/tradingview.webp` },
+    { id: 'guides', label: 'Guides', icon: BookOpen, source: `${homeArt}/guides.webp` },
     {
         id: 'materials',
         label: 'Extra Learning Materials',
         icon: NotebookTabs,
-        source: materials,
-        position: 'center',
-        scale: 'contain',
+        source: `${BASE}/static/signal-lab/carousel-materials.webp`,
     },
 ] as const;
 
@@ -63,14 +39,6 @@ type TSlide = (typeof SLIDES)[number];
 
 const Slide = ({ slide, ready, leaving }: { slide: TSlide; ready: boolean; leaving: boolean }) => {
     const Icon = slide.icon;
-    const style: CSSProperties | undefined =
-        ready && 'position' in slide
-            ? {
-                  backgroundImage: `url("${slide.source}")`,
-                  backgroundPosition: slide.position,
-                  backgroundSize: slide.scale,
-              }
-            : undefined;
     return (
         <span
             className={`mkt-service-motion__slide${leaving ? ' mkt-service-motion__slide--leaving' : ''}`}
@@ -80,9 +48,8 @@ const Slide = ({ slide, ready, leaving }: { slide: TSlide; ready: boolean; leavi
             <span
                 className={`mkt-service-motion__art mkt-service-motion__art--${slide.id}`}
                 data-artwork={ready ? 'ready' : 'fallback'}
-                style={style}
             >
-                {ready && slide.id === 'premium' ? <img src={slide.source} alt='' draggable={false} /> : null}
+                {ready ? <img src={slide.source} alt='' draggable={false} /> : null}
                 {!ready && <Icon size={27} aria-hidden='true' />}
             </span>
             <strong>{slide.label}</strong>
@@ -180,6 +147,25 @@ const MarketingServiceShowcase = () => {
         }
     };
 
+    const trackCursor = (event: PointerEvent<HTMLButtonElement>) => {
+        if (event.pointerType !== 'mouse' || gesture.current) return;
+        const target = event.currentTarget;
+        const bounds = target.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) return;
+        const relative = (position: number, edge: number, size: number) =>
+            Math.max(-1, Math.min(1, ((position - edge) / size) * 2 - 1));
+        target.dataset.cursor = 'true';
+        target.style.setProperty('--mkt-icon-x', `${relative(event.clientX, bounds.left, bounds.width) * 3}px`);
+        target.style.setProperty('--mkt-icon-y', `${relative(event.clientY, bounds.top, bounds.height) * 3 - 2}px`);
+    };
+
+    const clearCursor = (event: PointerEvent<HTMLButtonElement>) => {
+        const target = event.currentTarget;
+        delete target.dataset.cursor;
+        target.style.removeProperty('--mkt-icon-x');
+        target.style.removeProperty('--mkt-icon-y');
+    };
+
     const slide = SLIDES[reduced ? 0 : rotation.current];
     const last = rotation.previous >= 0 ? SLIDES[rotation.previous] : null;
     const slides = (
@@ -206,9 +192,12 @@ const MarketingServiceShowcase = () => {
                     type='button'
                     aria-label='Pause icon animation'
                     aria-pressed={paused}
+                    onPointerMove={trackCursor}
+                    onPointerLeave={clearCursor}
                     onPointerDown={beginGesture}
                     onPointerUp={endGesture}
                     onPointerCancel={event => {
+                        clearCursor(event);
                         if (gesture.current?.id !== event.pointerId) return;
                         gesture.current = null;
                         suppressClick.current = true;

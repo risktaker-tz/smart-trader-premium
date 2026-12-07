@@ -75,7 +75,6 @@
         place-items: center;
         width: 100%;
         aspect-ratio: 1;
-        background-repeat: no-repeat;
         color: #f4d596;
 
         img {
@@ -85,8 +84,8 @@
             object-fit: contain;
         }
 
-        &[data-artwork='ready']:not(.mkt-service-motion__art--premium):not(.mkt-service-motion__art--materials) {
-            mask-image: radial-gradient(ellipse at center, #000 65%, transparent 99%);
+        &:not(.mkt-service-motion__art--premium) img {
+            width: min(100%, 12rem);
         }
     }
 
@@ -121,6 +120,29 @@
     to {
         opacity: 0;
         transform: translateX(-19%) rotateY(-28deg) scale(0.95);
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .mkt-service-motion__slide {
+        transition:
+            border-color 180ms ease,
+            box-shadow 180ms ease;
+    }
+
+    .mkt-service-motion__art {
+        transition: transform 180ms ease;
+    }
+
+    .mkt-service-motion__stage--interactive[data-cursor='true'] .mkt-service-motion__slide:not([data-leaving]) {
+        border-color: #ffe4b6;
+        box-shadow:
+            inset 0 0 0 1px #ffe4b64a,
+            inset 0 0 1.25rem #ffe4b614;
+
+        .mkt-service-motion__art {
+            transform: translate(var(--mkt-icon-x, 0), var(--mkt-icon-y, -2px)) scale(1.025);
+        }
     }
 }
 
