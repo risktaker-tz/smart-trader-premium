@@ -9,8 +9,13 @@ import { LegacyGuide1pxIcon,LegacyHomeNewIcon, LegacyLogout1pxIcon, LegacyReport
 import { BubbleLabMenuIcon, BubbleLabMenuSwitch, toggleBubbleLabFromMenu } from '@/components/bubble-lab/BubbleLabMenuRow';
 import { useTranslations } from '@deriv-com/translations';
 import { useDevice } from '@deriv-com/ui';
+import { Users } from 'lucide-react';
 import { setTradingViewFullViewOpen } from '@/components/trading-view-chart/full-view-bus';
 import { PREMIUM_MEMBER_HOME, PREMIUM_MEMBER_HOME_EVENT } from '@/utils/premium/member-home';
+
+const MembersAreaIcon = ({ className }: { className?: string }) => (
+    <Users className={className} size={16} aria-hidden='true' />
+);
 
 export type TSubmenuSection = 'accountSettings' | 'cashier' | 'reports';
 
@@ -78,6 +83,17 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
                     }
                 },
                 isActive: isMemberWorkspace && (!location.hash || location.hash === '#home'),
+            },
+            {
+                as: 'button',
+                label: localize('Members Area'),
+                LeftComponent: MembersAreaIcon,
+                onClick: () => {
+                    onCloseDrawer?.();
+                    setTradingViewFullViewOpen(false);
+                    navigate('/apply');
+                },
+                isActive: location.pathname.replace(/\/+$/, '') === '/apply',
             },
             flags.community_modal_enabled && {
                 as: 'button',
@@ -153,7 +169,7 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
 
         // Keep logout outside the main list so it stays below all menu items as the menu grows.
         return {
-            config: [reportsSection, navigationSection].filter(section => section.length > 0),
+            config: [navigationSection, reportsSection].filter(section => section.length > 0),
             footerConfig: logoutSection,
         };
     }, [

@@ -1,3 +1,5 @@
+import { Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
 import { usePremiumAccess } from '@/components/premium/premium-context';
@@ -91,34 +93,135 @@ const carouselCards = [
     { workspace: 'guides', title: 'Guides', detail: 'Learn how Premium works' },
     { workspace: 'materials', title: 'Extra Learning Materials', detail: 'Explore member resources' },
 ] as const;
-const artworkPath = '/premium/static/signal-lab/';
-const workspaceArtSource = (workspace: SignalLabWorkspace) => {
-    if (workspace === 'materials') return 'carousel-materials';
-    if (workspace === 'trading-lab') return 'carousel-trading-lab';
-    return 'carousel-workspaces';
+const artworkPath = `${process.env.PREMIUM_BASE_PATH || '/premium'}/static/signal-lab`;
+const workspaceSprite = `${artworkPath}/carousel-workspaces.webp`;
+const tradingLabSprite = `${artworkPath}/carousel-trading-lab.webp`;
+const materialsArtwork = `${artworkPath}/carousel-materials.webp`;
+const coreArtwork = [SMART_TRADERS_MARK_SRC, SMART_TRADERS_DARK_MARK_SRC, workspaceSprite, tradingLabSprite];
+const artworkByWorkspace: Record<SignalLabWorkspace, { source: string; icon: LucideIcon }> = {
+    'bot-builder': { source: workspaceSprite, icon: Blocks },
+    'trading-lab': { source: tradingLabSprite, icon: ChartCandlestick },
+    'signal-lab': { source: workspaceSprite, icon: Radar },
+    tradingview: { source: workspaceSprite, icon: ChartNoAxesCombined },
+    guides: { source: workspaceSprite, icon: BookOpen },
+    materials: { source: materialsArtwork, icon: NotebookTabs },
 };
-const workspaceArt = (workspace: SignalLabWorkspace) => (
-    <span aria-hidden='true' className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`}
-        style={{ backgroundImage: `url(${artworkPath}${workspaceArtSource(workspace)}.webp)` }} />
-);
+
+function preloadArtwork(source: string) {
+    const image = new Image();
+    const decoded = new Promise<boolean>(resolve => {
+        const finish = (ok: boolean) => {
+            image.onload = null;
+            image.onerror = null;
+            resolve(ok);
+        };
+        image.onload = () => {
+            if (!image.naturalWidth) return finish(false);
+            if (typeof image.decode !== 'function') return finish(true);
+            // Decode before attaching the artwork to a rotating slide, but never hold the slide.
+            void Promise.resolve().then(() => image.decode()).then(() => finish(true), () => finish(false));
+        };
+        image.onerror = () => finish(false);
+        image.decoding = 'async';
+        image.src = source;
+    });
+    // Hold the completed image for the gallery lifetime so sibling sprite crops reuse it.
+    return { image, decoded };
+}
+
+function useGalleryArtwork(active: boolean, showMaterials: boolean) {
+    const cache = useRef(new Map<string, ReturnType<typeof preloadArtwork>>());
+    const [ready, setReady] = useState<ReadonlySet<string>>(() => new Set());
+
+    useEffect(() => {
+        if (!active) return;
+        let mounted = true;
+        const subscribed = new Set<string>();
+        const warm = () => {
+            if (document.visibilityState === 'hidden') return;
+            const sources = showMaterials ? [...coreArtwork, materialsArtwork] : coreArtwork;
+            for (const source of sources) {
+                if (subscribed.has(source)) continue;
+                subscribed.add(source);
+                const existing = cache.current.get(source);
+                const preload = existing ?? preloadArtwork(source);
+                if (!existing) cache.current.set(source, preload);
+                void preload.decoded.then(ok => {
+                    if (!ok) {
+                        // No retries on rotation; a later activation can retry a transient failure.
+                        if (cache.current.get(source) === preload) cache.current.delete(source);
+                        return;
+                    }
+                    if (mounted) setReady(current => current.has(source) ? current : new Set([...current, source]));
+                });
+            }
+        };
+        warm();
+        document.addEventListener('visibilitychange', warm);
+        return () => {
+            mounted = false;
+            document.removeEventListener('visibilitychange', warm);
+        };
+    }, [active, showMaterials]);
+
+    return ready;
+}
+
+function CarouselArtwork({ source, icon: Icon, className, enabled }: {
+    source: string;
+    icon: LucideIcon;
+    className: string;
+    enabled: boolean;
+}) {
+    const [paintable, setPaintable] = useState(false);
+    const reveal = (image: HTMLImageElement) => {
+        if (image.naturalWidth > 0) setPaintable(true);
+    };
+    const checkCachedImage = useCallback((image: HTMLImageElement | null) => {
+        if (image?.complete && image.naturalWidth > 0) setPaintable(true);
+    }, []);
+    return (
+        <span aria-hidden='true' className={`signal-lab__artwork ${className}`}
+            data-artwork={enabled && paintable ? 'ready' : 'fallback'}>
+            {enabled && <img className='signal-lab__artwork-image' ref={checkCachedImage} src={source}
+                alt='' draggable={false} onLoad={event => reveal(event.currentTarget)} onError={() => setPaintable(false)} />}
+            <Icon className='signal-lab__artwork-fallback' aria-hidden='true' focusable='false' strokeWidth={1.5} />
+        </span>
+    );
+}
+
+const workspaceArt = (workspace: SignalLabWorkspace, sourceReady: (source: string) => boolean) => {
+    const { source, icon } = artworkByWorkspace[workspace];
+    const enabled = sourceReady(source);
+    return <CarouselArtwork key={`${workspace}-${enabled}`} source={source} icon={icon} enabled={enabled}
+        className={`signal-lab__workspace-icon signal-lab__workspace-icon--${workspace}`} />;
+};
 const workspaceText = (card: typeof carouselCards[number]) => (
     <><span className='signal-lab__workspace-copy'><strong>{card.title}</strong><span>{card.detail}</span></span>
         <span className='signal-lab__workspace-arrow' aria-hidden='true'>›</span></>
 );
-const premiumLogoSlide = () => (
+const premiumLogoSlide = (sourceReady: (source: string) => boolean) => (
     <div className='signal-lab__showcase'>
-        <img className='premium-in-app-brand premium-in-app-brand--light' src={SMART_TRADERS_MARK_SRC} alt='' />
-        <img className='premium-in-app-brand premium-in-app-brand--dark' src={SMART_TRADERS_DARK_MARK_SRC} alt='' />
+        {([
+            ['light', SMART_TRADERS_MARK_SRC],
+            ['dark', SMART_TRADERS_DARK_MARK_SRC],
+        ] as const).map(([theme, source]) => {
+            const enabled = sourceReady(source);
+            return <CarouselArtwork key={`${theme}-${enabled}`} source={source} icon={Gem} enabled={enabled}
+                className={`signal-lab__brand-art premium-in-app-brand premium-in-app-brand--${theme}`} />;
+        })}
         <strong>Smart Traders Premium</strong>
     </div>
 );
 
-function WorkspaceGallery({ active, onWorkspace, showMaterials }: {
+function WorkspaceGallery({ active, onWorkspace, showMaterials, readyArtwork }: {
     active: boolean;
     onWorkspace: (workspace: SignalLabWorkspace) => void;
     showMaterials: boolean;
+    readyArtwork: ReadonlySet<string>;
 }) {
     const slideCount = carouselCards.length + (showMaterials ? 1 : 0);
+    const sourceReady = (source: string) => active && readyArtwork.has(source);
     const [rotation, setRotation] = useState({ step: 0, departing: -1, direction: 1, revision: 0 });
     const { step, departing, direction, revision } = rotation;
     const [hovered, setHovered] = useState(false);
@@ -198,16 +301,16 @@ function WorkspaceGallery({ active, onWorkspace, showMaterials }: {
                 <div className='signal-lab__carousel-stage' data-turn={direction < 0 ? 'back' : 'forward'}>
                     {leaving && !reducedMotion && <div key={`leaving-${revision}`} aria-hidden='true'
                         className='signal-lab__workspace-card signal-lab__workspace-card--leaving'>
-                        {workspaceArt(leaving.workspace)}{workspaceText(leaving)}
+                        {workspaceArt(leaving.workspace, sourceReady)}{workspaceText(leaving)}
                     </div>}
                     {departing === 0 && !reducedMotion && <div key={`leaving-logo-${revision}`} aria-hidden='true'
-                        className='signal-lab__logo-scene signal-lab__logo-scene--leaving'>{premiumLogoSlide()}</div>}
+                        className='signal-lab__logo-scene signal-lab__logo-scene--leaving'>{premiumLogoSlide(sourceReady)}</div>}
                     {!shown ? <div key={`entering-logo-${revision}`} className='signal-lab__logo-scene signal-lab__logo-scene--entering'>
-                        {premiumLogoSlide()}
+                        {premiumLogoSlide(sourceReady)}
                     </div> : (
                         <button type='button' key={`entering-${revision}`} className='signal-lab__workspace-card signal-lab__workspace-card--entering'
                             aria-label={`Open ${shown.title}`} onClick={() => onWorkspace(shown.workspace)}>
-                            {workspaceArt(shown.workspace)}{workspaceText(shown)}
+                            {workspaceArt(shown.workspace, sourceReady)}{workspaceText(shown)}
                         </button>
                     )}
                 </div>
@@ -223,6 +326,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
 } = {}) {
     const { me } = usePremiumAccess();
     const showMaterials = useMaterialsVisibility(active ? me?.profile.id || '' : '');
+    const readyArtwork = useGalleryArtwork(active, showMaterials);
     const [signals, setSignals] = useState<Signal[]>();
     const [more, setMore] = useState(false);
     const [page, setPage] = useState(0);
@@ -502,7 +606,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             </header>
             {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
             {notice && <p role='status' className='premium-alert premium-alert--info'>{notice}</p>}
-            <WorkspaceGallery key={showMaterials ? 'with-materials' : 'without-materials'} active={active} showMaterials={showMaterials} onWorkspace={workspace => {
+            <WorkspaceGallery key={showMaterials ? 'with-materials' : 'without-materials'} active={active} showMaterials={showMaterials} readyArtwork={readyArtwork} onWorkspace={workspace => {
                 if (workspace === 'signal-lab') returnToHeading();
                 else onOpenWorkspace?.(workspace);
             }} />

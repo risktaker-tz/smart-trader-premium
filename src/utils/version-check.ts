@@ -2,6 +2,11 @@ import Cookies from 'js-cookie';
 import { BOT_VERSION_CONFIG } from '@/constants/bot-version';
 
 const AUTH_STORAGE_PREFIXES = ['config.', 'auth.', 'client.'];
+// Supabase namespaces its session by project hostname. Both builds run on
+// the same origin; protect either project's SDK session and PKCE keys, not
+// unrelated caches in an arbitrary sb- or supabase- namespace.
+const SUPABASE_AUTH_STORAGE_KEY =
+    /^sb-[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?-auth-token(?:-user|-code-verifier|-flows-code-verifier|-flow-[a-z0-9_-]+-code-verifier)?$/i;
 const AUTH_STORAGE_KEYS = new Set([
     'accountsList',
     'clientAccounts',
@@ -24,6 +29,7 @@ const AUTH_COOKIE_KEYS = new Set(['logged_state', 'session_token']);
 const shouldPreserveStorageKey = (key: string): boolean =>
     key === BOT_VERSION_CONFIG.STORAGE_KEY ||
     AUTH_STORAGE_KEYS.has(key) ||
+    SUPABASE_AUTH_STORAGE_KEY.test(key) ||
     AUTH_STORAGE_PREFIXES.some(prefix => key.startsWith(prefix));
 
 /**
@@ -33,19 +39,15 @@ const shouldPreserveStorageKey = (key: string): boolean =>
  */
 const clearLocalStorage = (): void => {
     try {
-        const preservedEntries: [string, string][] = [];
-
+        // Take a names-only snapshot before mutating indexed storage.
+        // Remove stale values individually so other same-origin tabs never
+        // see live auth keys disappear or get rolled back to an older token.
+        const staleKeys: string[] = [];
         for (let index = 0; index < localStorage.length; index++) {
             const key = localStorage.key(index);
-            if (key && shouldPreserveStorageKey(key)) {
-                const value = localStorage.getItem(key);
-                if (value !== null) preservedEntries.push([key, value]);
-            }
+            if (key !== null && !shouldPreserveStorageKey(key)) staleKeys.push(key);
         }
-
-        localStorage.clear();
-
-        preservedEntries.forEach(([key, value]) => localStorage.setItem(key, value));
+        staleKeys.forEach(key => localStorage.removeItem(key));
     } catch (error) {
         console.error('Error clearing localStorage:', error);
     }
@@ -122,7 +124,7 @@ const isVersionValid = (): boolean => {
  */
 export const performVersionCheck = (): void => {
     if (!isVersionValid()) {
-        // Clear all storage
+        // Remove stale non-auth data
         clearLocalStorage();
         clearCookies();
 

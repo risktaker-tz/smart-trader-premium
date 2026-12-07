@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { supabase } from '@/utils/supabase/client';
-import { fetchPremiumMe, type TPremiumMe } from '@/utils/premium/api';
+import { type TPremiumMe } from '@/utils/premium/api';
+import { readPremiumAccess } from '@/utils/premium/read-premium-access';
 
-export type TPremiumState = 'loading' | 'signed_out' | 'restricted' | 'approved';
+export type TPremiumState = 'loading' | 'signed_out' | 'restricted' | 'approved' | 'unavailable';
 
 type TPremiumContextValue = {
     state: TPremiumState;
@@ -29,40 +30,40 @@ export const PremiumProvider = ({ children }: { children: ReactNode }) => {
     const revision = useRef(0);
     const refresh = useCallback(async () => {
         const request = ++revision.current;
-        try {
-            const { data } = await supabase.auth.getSession();
-            if (request !== revision.current) return;
-            if (!data.session?.access_token) {
-                setMe(null);
-                setState('signed_out');
-                return;
-            }
-            const response = await fetchPremiumMe();
-            if (request !== revision.current) return;
-            if (response.status === 401 || response.error === 'Authentication required') {
-                setMe(null);
-                setState('signed_out');
-                return;
-            }
-            if (response.data) {
-                setMe(response.data);
-                setState(response.data.access === 'granted' ? 'approved' : 'restricted');
-            } else {
-                setMe(null);
-                setState('restricted');
-            }
-        } catch {
-            if (request !== revision.current) return;
-            setMe(null);
-            setState('restricted');
-        }
+        const result = await readPremiumAccess();
+        if (request !== revision.current) return;
+        setMe(result.me);
+        setState(result.state);
     }, []);
 
     useEffect(() => {
-        refresh();
-        const { data: subscription } = supabase.auth.onAuthStateChange(event => {
-            if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
-                refresh();
+        void refresh();
+        let authTimer: ReturnType<typeof setTimeout> | undefined;
+        let observedUserId: string | null | undefined;
+        const { data: subscription } = supabase.auth.onAuthStateChange((event, session) => {
+            if (event === 'SIGNED_OUT') {
+                observedUserId = null;
+                clearTimeout(authTimer);
+                ++revision.current;
+                setMe(null);
+                setState('signed_out');
+                return;
+            }
+            const userId = session?.user.id ?? null;
+            if (event === 'INITIAL_SESSION') {
+                observedUserId = userId;
+                return;
+            }
+            if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+                clearTimeout(authTimer);
+                ++revision.current;
+                if (observedUserId !== undefined && observedUserId !== userId) {
+                    setMe(null);
+                    setState('loading');
+                }
+                observedUserId = userId;
+                // Leave Supabase's auth callback before acquiring the session lock.
+                authTimer = setTimeout(() => void refresh(), 0);
             }
         });
         let lastForegroundCheck = Date.now();
@@ -79,6 +80,7 @@ export const PremiumProvider = ({ children }: { children: ReactNode }) => {
         }, 120_000);
         return () => {
             ++revision.current;
+            clearTimeout(authTimer);
             window.removeEventListener('focus', foregroundRefresh);
             document.removeEventListener('visibilitychange', foregroundRefresh);
             window.clearInterval(timer);

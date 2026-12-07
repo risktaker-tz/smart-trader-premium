@@ -1,8 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Lightbulb, Menu, ShieldCheck, X } from 'lucide-react';
+import {
+    CandlestickChart,
+    ChevronDown,
+    ChevronRight,
+    Download,
+    FolderOpen,
+    House,
+    LayoutDashboard,
+    Lightbulb,
+    LogOut,
+    Menu,
+    Palette,
+    ShieldCheck,
+    Users,
+    X,
+} from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import ThemeSelector, { getActiveThemePresetId } from '@/components/layout/footer/ThemeSelector';
-import Button from '@/components/shared_ui/button';
 import { ADMIN_TAB_NAMES, ADMIN_TABS } from '@/constants/admin-contents';
 import useThemeSwitcher from '@/hooks/useThemeSwitcher';
 import AdminLogin from '@/pages/admin/components/admin-login';
@@ -42,15 +56,25 @@ const getAdminRoute = (pathname: string) => {
     return adminIndex >= 0 ? `/${segments.slice(0, adminIndex + 1).join('/')}` : '/admin_tz';
 };
 
+type AdminGroupId = 'overview' | 'members' | 'trading' | 'content' | 'system';
+const getAdminTab = (hash: string) => {
+    const index = (ADMIN_TAB_NAMES as readonly string[]).indexOf(hash.slice(1));
+    return index >= 0 && index !== ADMIN_TABS.PREMIUM_SIGNALS ? index : null;
+};
+
 const AdminLayout: React.FC = () => {
     const navigate = useNavigate();
     const location = useLocation();
     const { localize } = useTranslations();
     const adminRoute = getAdminRoute(location.pathname);
-    const [activeTab, setActiveTab] = useState(ADMIN_TABS.PREMIUM_OVERVIEW);
+    const activeTab = getAdminTab(location.hash);
+    const [openGroup, setOpenGroup] = useState<AdminGroupId | null>(null);
     const [isMenuOpen, setIsMenuOpen] = useState(false);
+    const [focusRequest, setFocusRequest] = useState<{ target: 'content' | AdminGroupId } | null>(null);
     const menuButtonRef = useRef<HTMLButtonElement>(null);
+    const menuRef = useRef<HTMLElement>(null);
     const contentRef = useRef<HTMLElement>(null);
+    const themeButtonRef = useRef<HTMLButtonElement>(null);
     const [isThemeSelectorOpen, setIsThemeSelectorOpen] = useState(false);
     const [activePresetId, setActivePresetId] = useState(getActiveThemePresetId);
     const [isLoggedIn, setIsLoggedIn] = useState(hasAdminSession);
@@ -59,8 +83,9 @@ const AdminLayout: React.FC = () => {
     const onLogout = () => {
         clearAdminSession();
         setIsLoggedIn(false);
+        setIsMenuOpen(false);
+        setOpenGroup(null);
         navigate(adminRoute);
-        navigate(`${adminRoute}#premium_overview`);
     };
 
     const onInstallAdminApp = () => {
@@ -72,12 +97,28 @@ const AdminLayout: React.FC = () => {
         setActivePresetId(preset_id);
     };
 
-    const handleTabChange = (tabIndex: number) => {
-        setActiveTab(tabIndex);
+    const openView = (tabIndex: number | null, group: AdminGroupId | null = null) => {
         setIsMenuOpen(false);
-        navigate(`${adminRoute}#${ADMIN_TAB_NAMES[tabIndex]}`, { replace: true });
-        contentRef.current?.focus();
+        setOpenGroup(group);
+        setFocusRequest({ target: group ?? 'content' });
+        navigate(
+            {
+                pathname: adminRoute,
+                search: location.search,
+                hash: tabIndex === null ? '' : `#${ADMIN_TAB_NAMES[tabIndex]}`,
+            },
+            { replace: true }
+        );
     };
+
+    const closeMenu = () => {
+        setIsMenuOpen(false);
+        menuButtonRef.current?.focus();
+    };
+
+    useEffect(() => {
+        if (isMenuOpen) menuRef.current?.focus();
+    }, [isMenuOpen]);
 
     useEffect(() => {
         if (!isMenuOpen) return;
@@ -90,18 +131,23 @@ const AdminLayout: React.FC = () => {
         return () => window.removeEventListener('keydown', closeOnEscape);
     }, [isMenuOpen, isThemeSelectorOpen]);
 
-    // Update active tab based on current hash (legacy hashes fail closed)
     useEffect(() => {
-        const current_hash = location.hash.replace('#', '') as string;
-        const name_index = (ADMIN_TAB_NAMES as readonly string[]).indexOf(current_hash);
-        if (name_index >= 0 && name_index !== ADMIN_TABS.PREMIUM_SIGNALS) {
-            setActiveTab(name_index);
+        if (!focusRequest || isMenuOpen) return;
+        if (focusRequest.target === 'content') {
+            contentRef.current?.focus();
         } else {
-            // Excluded (competitions / mobile-payments) or unknown hash → overview
-            setActiveTab(ADMIN_TABS.PREMIUM_OVERVIEW);
-            navigate(`${adminRoute}#premium_overview`, { replace: true });
+            if (activeTab !== null) return;
+            contentRef.current?.querySelector<HTMLButtonElement>(`#admin-shortcut-${focusRequest.target}`)?.focus();
         }
-    }, [location.hash, navigate, adminRoute]);
+        setFocusRequest(null);
+    }, [activeTab, focusRequest, isMenuOpen]);
+
+    // Keep all known legacy deep links. Excluded and unknown hashes lead to Home.
+    useEffect(() => {
+        if (location.hash && activeTab === null) {
+            navigate({ pathname: adminRoute, search: location.search }, { replace: true });
+        }
+    }, [activeTab, adminRoute, location.hash, location.search, navigate]);
 
     useEffect(() => {
         validateAdminSession().then(setIsLoggedIn);
@@ -115,6 +161,8 @@ const AdminLayout: React.FC = () => {
         {
             id: 'overview',
             label: localize('Overview'),
+            summary: localize('Monitor Premium operations and statistics'),
+            icon: <LayoutDashboard size={22} />,
             items: [
                 {
                     id: ADMIN_TABS.PREMIUM_OVERVIEW,
@@ -143,6 +191,8 @@ const AdminLayout: React.FC = () => {
         {
             id: 'members',
             label: localize('Members & Payments'),
+            summary: localize('Manage clients, payments and codes'),
+            icon: <Users size={22} />,
             items: [
                 {
                     id: ADMIN_TABS.PREMIUM_CLIENTS,
@@ -167,6 +217,8 @@ const AdminLayout: React.FC = () => {
         {
             id: 'trading',
             label: localize('Trading Tools'),
+            summary: localize('Manage trading tools and configurations'),
+            icon: <CandlestickChart size={22} />,
             items: [
                 {
                     id: ADMIN_TABS.PREMIUM_TRADING,
@@ -199,7 +251,9 @@ const AdminLayout: React.FC = () => {
         },
         {
             id: 'content',
-            label: localize('Content & Contact'),
+            label: localize('Content & Contacts'),
+            summary: localize('Manage posts, learning materials and contact channels'),
+            icon: <FolderOpen size={22} />,
             items: [
                 {
                     id: ADMIN_TABS.PREMIUM_POSTS,
@@ -221,6 +275,8 @@ const AdminLayout: React.FC = () => {
         {
             id: 'system',
             label: localize('System & Security'),
+            summary: localize('Find audit information and admin settings'),
+            icon: <ShieldCheck size={22} />,
             items: [
                 {
                     id: ADMIN_TABS.PREMIUM_AUDIT,
@@ -239,43 +295,55 @@ const AdminLayout: React.FC = () => {
                 },
             ],
         },
-    ];
+    ] as const;
+
+    const activeGroup = menuGroups.find(group => group.items.some(item => item.id === activeTab));
+    const groupLinks = (group: (typeof menuGroups)[number]) => (
+        <ul>
+            {group.items.map(tab => (
+                <li key={tab.id}>
+                    <button
+                        type='button'
+                        className={`admin-layout__tab${activeTab === tab.id ? ' admin-layout__tab--active' : ''}`}
+                        aria-current={activeTab === tab.id ? 'page' : undefined}
+                        onClick={() => openView(tab.id)}
+                    >
+                        <span className='admin-layout__tab-icon' aria-hidden='true'>
+                            {tab.icon}
+                        </span>
+                        <span>{tab.label}</span>
+                    </button>
+                </li>
+            ))}
+        </ul>
+    );
 
     return (
         <div className='admin admin-layout'>
             <header className='admin-layout__header'>
-                <div className='admin-layout__header-left'>
-                    <button
-                        ref={menuButtonRef}
-                        type='button'
-                        className='admin-layout__menu-toggle'
-                        aria-label={localize('Admin menu')}
-                        aria-controls='premium-admin-menu'
-                        aria-expanded={isMenuOpen}
-                        onClick={() => setIsMenuOpen(value => !value)}
-                    >
-                        {isMenuOpen ? <X size={20} aria-hidden='true' /> : <Menu size={20} aria-hidden='true' />}
-                    </button>
-                    <div>
-                        <p className='admin-layout__eyebrow'>{localize('Smart Traders Premium')}</p>
-                        <h1 className='admin__title'>{localize('Admin Control Center')}</h1>
-                    </div>
-                </div>
-                <div className='admin-layout__header-right'>
-                    <Button
-                        onClick={() => setIsThemeSelectorOpen(true)}
-                        text={localize('Color Themes')}
-                        secondary
-                        small
-                    />
-                    <Button onClick={onInstallAdminApp} text={localize('Install Admin App')} secondary small />
-                    <Button onClick={onLogout} text={localize('Logout')} secondary small />
+                <button
+                    ref={menuButtonRef}
+                    type='button'
+                    className='admin-layout__menu-toggle'
+                    aria-label={localize('Admin menu')}
+                    aria-controls='premium-admin-menu'
+                    aria-expanded={isMenuOpen}
+                    onClick={() => (isMenuOpen ? closeMenu() : setIsMenuOpen(true))}
+                >
+                    {isMenuOpen ? <X size={20} aria-hidden='true' /> : <Menu size={20} aria-hidden='true' />}
+                </button>
+                <div>
+                    <p className='admin-layout__eyebrow'>{localize('Smart Traders Premium')}</p>
+                    <h1 className='admin__title'>{localize('Admin Dashboard')}</h1>
                 </div>
             </header>
             {isThemeSelectorOpen && (
                 <ThemeSelector
                     activePresetId={activePresetId}
-                    onClose={() => setIsThemeSelectorOpen(false)}
+                    onClose={() => {
+                        setIsThemeSelectorOpen(false);
+                        themeButtonRef.current?.focus();
+                    }}
                     onSelect={onSelectThemePreset}
                 />
             )}
@@ -283,53 +351,159 @@ const AdminLayout: React.FC = () => {
             <div className='admin-layout__body'>
                 <nav
                     id='premium-admin-menu'
-                    className={`admin-layout__navigation${isMenuOpen ? ' admin-layout__navigation--open' : ''}`}
+                    ref={menuRef}
+                    className='admin-layout__navigation'
                     aria-label={localize('Admin sections')}
+                    hidden={!isMenuOpen}
+                    tabIndex={-1}
                 >
-                    {menuGroups.map(group => (
-                        <section
-                            className='admin-layout__menu-group'
-                            key={group.id}
-                            aria-labelledby={`admin-menu-${group.id}`}
-                        >
-                            <h2 id={`admin-menu-${group.id}`}>{group.label}</h2>
-                            <ul>
-                                {group.items.map(tab => (
-                                    <li key={tab.id}>
-                                        <button
-                                            type='button'
-                                            className={`admin-layout__tab${activeTab === tab.id ? ' admin-layout__tab--active' : ''}`}
-                                            aria-current={activeTab === tab.id ? 'page' : undefined}
-                                            onClick={() => handleTabChange(tab.id)}
-                                        >
-                                            <span className='admin-layout__tab-icon' aria-hidden='true'>
-                                                {tab.icon}
-                                            </span>
-                                            {tab.label}
+                    <div className='admin-layout__navigation-inner'>
+                        <div className='admin-layout__navigation-heading'>
+                            <h2>{localize('Admin menu')}</h2>
+                            <button
+                                type='button'
+                                className='admin-layout__menu-home'
+                                aria-current={activeTab === null ? 'page' : undefined}
+                                onClick={() => openView(null)}
+                            >
+                                <House size={18} aria-hidden='true' /> {localize('Home')}
+                            </button>
+                        </div>
+                        <div className='admin-layout__menu-grid'>
+                            {menuGroups.map(group => (
+                                <section
+                                    className='admin-layout__menu-group'
+                                    key={group.id}
+                                    aria-labelledby={`admin-menu-${group.id}`}
+                                >
+                                    <h3 id={`admin-menu-${group.id}`}>{group.label}</h3>
+                                    {groupLinks(group)}
+                                </section>
+                            ))}
+                            <section className='admin-layout__menu-group' aria-labelledby='admin-menu-utilities'>
+                                <h3 id='admin-menu-utilities'>{localize('Utilities')}</h3>
+                                <ul>
+                                    <li>
+                                        <button className='admin-layout__tab' type='button' onClick={onInstallAdminApp}>
+                                            <Download className='admin-layout__tab-icon' size={20} aria-hidden='true' />
+                                            <span>{localize('Install Admin App')}</span>
                                         </button>
                                     </li>
-                                ))}
-                            </ul>
-                        </section>
-                    ))}
+                                    <li>
+                                        <button
+                                            className='admin-layout__tab'
+                                            type='button'
+                                            ref={themeButtonRef}
+                                            onClick={() => setIsThemeSelectorOpen(true)}
+                                        >
+                                            <Palette className='admin-layout__tab-icon' size={20} aria-hidden='true' />
+                                            <span>{localize('Color & Themes')}</span>
+                                        </button>
+                                    </li>
+                                    <li>
+                                        <button className='admin-layout__tab' type='button' onClick={onLogout}>
+                                            <LogOut className='admin-layout__tab-icon' size={20} aria-hidden='true' />
+                                            <span>{localize('Log out')}</span>
+                                        </button>
+                                    </li>
+                                </ul>
+                            </section>
+                        </div>
+                    </div>
                 </nav>
-                <main ref={contentRef} className='admin-layout__content' tabIndex={-1}>
-                    {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_CLIENTS && <PremiumClientsPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_POSTS && <AdminPostsPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_LEARNING_MATERIALS && <AdminLearningMaterials />}
-                    {activeTab === ADMIN_TABS.SIGNAL_LAB && <AdminSignalLabPage />}
-                    {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
-                    {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
-                    {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
-                    {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
-                    {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
-                    {activeTab === ADMIN_TABS.STRATEGIES && <PremiumStrategiesPage />}
-                </main>
+
+                <div className='admin-layout__workspace' hidden={isMenuOpen}>
+                    <nav className='admin-layout__shortcut-nav' aria-label={localize('Admin shortcuts')}>
+                        <button
+                            type='button'
+                            aria-current={activeTab === null ? 'page' : undefined}
+                            onClick={() => openView(null)}
+                        >
+                            <House size={17} aria-hidden='true' /> {localize('Home')}
+                        </button>
+                        {menuGroups.map(group => (
+                            <button
+                                type='button'
+                                key={group.id}
+                                aria-controls={activeTab === null ? `admin-shortcut-list-${group.id}` : undefined}
+                                aria-expanded={activeTab === null ? openGroup === group.id : undefined}
+                                data-selected={activeGroup?.id === group.id}
+                                onClick={() =>
+                                    openView(null, activeTab === null && openGroup === group.id ? null : group.id)
+                                }
+                            >
+                                {group.label}
+                            </button>
+                        ))}
+                    </nav>
+                    <main ref={contentRef} className='admin-layout__content' tabIndex={-1}>
+                        {activeTab === null && (
+                            <section className='admin-layout__home' aria-labelledby='admin-home-heading'>
+                                <div className='admin-layout__home-intro'>
+                                    <p className='admin-layout__eyebrow'>{localize('Premium administration')}</p>
+                                    <h2 id='admin-home-heading'>{localize('Admin Home')}</h2>
+                                    <p>{localize('Choose a section to manage Smart Traders Premium.')}</p>
+                                </div>
+                                <div className='admin-layout__home-grid'>
+                                    {menuGroups.map(group => (
+                                        <section
+                                            className='admin-layout__shortcut-card'
+                                            key={group.id}
+                                            aria-labelledby={`admin-shortcut-${group.id}`}
+                                        >
+                                            <h3>
+                                                <button
+                                                    type='button'
+                                                    id={`admin-shortcut-${group.id}`}
+                                                    aria-expanded={openGroup === group.id}
+                                                    aria-controls={`admin-shortcut-list-${group.id}`}
+                                                    onClick={() =>
+                                                        setOpenGroup(current =>
+                                                            current === group.id ? null : group.id
+                                                        )
+                                                    }
+                                                >
+                                                    <span className='admin-layout__shortcut-icon' aria-hidden='true'>
+                                                        {group.icon}
+                                                    </span>
+                                                    <span className='admin-layout__shortcut-title'>{group.label}</span>
+                                                    {openGroup === group.id ? (
+                                                        <ChevronDown size={17} aria-hidden='true' />
+                                                    ) : (
+                                                        <ChevronRight size={17} aria-hidden='true' />
+                                                    )}
+                                                </button>
+                                            </h3>
+                                            <p>{group.summary}</p>
+                                            <div
+                                                id={`admin-shortcut-list-${group.id}`}
+                                                hidden={openGroup !== group.id}
+                                                className='admin-layout__shortcut-list'
+                                            >
+                                                {groupLinks(group)}
+                                            </div>
+                                        </section>
+                                    ))}
+                                </div>
+                            </section>
+                        )}
+                        {activeTab === ADMIN_TABS.PREMIUM_OVERVIEW && <PremiumOverviewPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_CLIENTS && <PremiumClientsPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_BILLING && <PremiumBillingPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_TRADING && <PremiumTradingDeskPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_AUDIT && <PremiumAuditPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_CONTACTS && <AdminContactsPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_POSTS && <AdminPostsPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_LEARNING_MATERIALS && <AdminLearningMaterials />}
+                        {activeTab === ADMIN_TABS.SIGNAL_LAB && <AdminSignalLabPage />}
+                        {activeTab === ADMIN_TABS.PREMIUM_SETTINGS && <PremiumSettingsPage />}
+                        {activeTab === ADMIN_TABS.STATICS && <StatisticsPage />}
+                        {activeTab === ADMIN_TABS.BOTS_MANAGEMENT && <BotsManagementPage />}
+                        {activeTab === ADMIN_TABS.TRADING_LAB && <TradingLabConfigPage />}
+                        {activeTab === ADMIN_TABS.SETTINGS && <SettingsPage />}
+                        {activeTab === ADMIN_TABS.STRATEGIES && <PremiumStrategiesPage />}
+                    </main>
+                </div>
             </div>
         </div>
     );

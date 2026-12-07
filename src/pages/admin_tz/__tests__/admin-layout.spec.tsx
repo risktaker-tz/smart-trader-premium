@@ -1,5 +1,6 @@
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import { clearAdminSession } from '@/utils/supabase/adminSession';
 import AdminLayout from '../AdminLayout';
 
 // Excluded modules (Competitions, Mobile Services) are gone from Premium.
@@ -15,9 +16,18 @@ jest.mock('@/pages/admin_tz/pages/BotsManagementPage', () => ({
     default: () => <div>bots-management-stub</div>,
 }));
 
+jest.mock('@/pages/admin_tz/pages/premium/PremiumOverviewPage', () => ({
+    __esModule: true,
+    default: () => <div data-testid='command-center-panel'>Command Center</div>,
+}));
+
 jest.mock('@/pages/admin_tz/pages/StatisticsPage', () => ({
     __esModule: true,
-    default: () => <div>statistics-stub</div>,
+    default: () => (
+        <div>
+            statistics-stub <input aria-label='Statistics filter' />
+        </div>
+    ),
 }));
 
 jest.mock('@/pages/admin/components/competition-management', () => ({
@@ -32,16 +42,17 @@ jest.mock('@/pages/admin_tz/pages/premium/PremiumStrategiesPage', () => ({
 
 // Authenticated admin session — the layout's login gate passes without
 // any network round-trip.
+let mockLoggedIn = true;
 jest.mock('@/utils/supabase/adminSession', () => ({
     __esModule: true,
     clearAdminSession: jest.fn(),
-    hasAdminSession: () => true,
-    validateAdminSession: () => Promise.resolve(true),
+    hasAdminSession: () => mockLoggedIn,
+    validateAdminSession: () => Promise.resolve(mockLoggedIn),
 }));
 
 jest.mock('@/components/layout/footer/ThemeSelector', () => ({
     __esModule: true,
-    default: () => <div>theme-selector-stub</div>,
+    default: ({ onClose }: { onClose(): void }) => <button onClick={onClose}>Close theme selector</button>,
     getActiveThemePresetId: () => 'default',
 }));
 
@@ -93,132 +104,244 @@ jest.mock('@/components/premium/materials/AdminLearningMaterials', () => ({
     default: () => <div>learning-materials-stub</div>,
 }));
 
-const EXPECTED_TAB_ORDER = [
-    'Command Center',
-    'Statistics',
-    'Clients',
-    'Payments & Codes',
-    'Trading Desk',
-    'Signal Lab',
-    'Bots Management',
-    'Trading Lab Histogram Configuration',
-    'Strategies',
-    'Premium Posts',
-    'Learning Materials',
-    'Contact Channels',
-    'Audit & Security',
-    'Settings',
-    'Premium Settings',
-];
+const SHORTCUTS = [
+    {
+        group: 'Overview',
+        tabs: [
+            ['Command Center', 'premium_overview'],
+            ['Statistics', 'statics'],
+        ],
+    },
+    {
+        group: 'Members & Payments',
+        tabs: [
+            ['Clients', 'premium_clients'],
+            ['Payments & Codes', 'premium_billing'],
+        ],
+    },
+    {
+        group: 'Trading Tools',
+        tabs: [
+            ['Trading Desk', 'premium_trading'],
+            ['Signal Lab', 'signal_lab'],
+            ['Bots Management', 'bots_management'],
+            ['Trading Lab Histogram Configuration', 'trading_lab'],
+            ['Strategies', 'strategies'],
+        ],
+    },
+    {
+        group: 'Content & Contacts',
+        tabs: [
+            ['Premium Posts', 'premium_posts'],
+            ['Learning Materials', 'premium_learning_materials'],
+            ['Contact Channels', 'premium_contacts'],
+        ],
+    },
+    {
+        group: 'System & Security',
+        tabs: [
+            ['Audit & Security', 'premium_audit'],
+            ['Settings', 'settings'],
+            ['Premium Settings', 'premium_settings'],
+        ],
+    },
+] as const;
 
 function CurrentLocation() {
     const location = useLocation();
-    return <div data-testid='admin-location'>{location.pathname + location.hash}</div>;
+    return <div data-testid='admin-location'>{location.pathname + location.search + location.hash}</div>;
 }
 
-const renderLayout = (initialEntry = '/admin_tz') =>
+const renderLayout = (initialEntry = '/admin_tz', basename?: string) =>
     render(
-        <MemoryRouter initialEntries={[initialEntry]}>
+        <MemoryRouter initialEntries={[initialEntry]} basename={basename}>
             <AdminLayout />
             <CurrentLocation />
         </MemoryRouter>
     );
 
+const getShortcuts = () => screen.getByRole('navigation', { name: 'Admin shortcuts' });
 const getMenu = () => screen.getByRole('navigation', { name: 'Admin sections' });
-const getTabLabels = () =>
-    within(getMenu())
-        .getAllByRole('button')
-        .map(button => button.textContent);
-const getActiveTabLabel = () => getMenu().querySelector('[aria-current="page"]')?.textContent ?? null;
+const getToggle = () => screen.getByRole('button', { name: 'Admin menu' });
 const getContent = () => screen.getByRole('main');
+const getHome = () => within(getContent()).getByRole('region', { name: 'Admin Home' });
+const getCard = (group: string) => within(getHome()).getByRole('region', { name: group });
+function chooseGroup(group: string) {
+    const card = getCard(group);
+    fireEvent.click(within(card).getByRole('button', { name: group }));
+    return card;
+}
 
-describe('AdminLayout — grouped, accessible navigation', () => {
-    it('keeps every allowed panel reachable in its appropriate group', () => {
+beforeEach(() => {
+    mockLoggedIn = true;
+});
+
+describe('Admin Home and grouped menu', () => {
+    it.each(['/admin_tz', '/adminTZ', '/premium/admin_tz', '/premium/adminTZ'])(
+        'starts at Admin Home without mounting the Command Center at %s',
+        path => {
+            renderLayout(path);
+            expect(getHome()).toBeInTheDocument();
+            expect(screen.getByRole('heading', { level: 1, name: 'Admin Dashboard' })).toBeInTheDocument();
+            expect(screen.queryByTestId('command-center-panel')).not.toBeInTheDocument();
+            expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
+            expect(within(getShortcuts()).getByRole('button', { name: 'Home' })).toHaveAttribute(
+                'aria-current',
+                'page'
+            );
+            expect(screen.getByTestId('admin-location')).toHaveTextContent(path);
+            expect(screen.queryByRole('button', { name: 'Command Center' })).not.toBeInTheDocument();
+            expect(screen.queryByRole('button', { name: 'Install Admin App' })).not.toBeInTheDocument();
+        }
+    );
+
+    it('reveals the correct choices in each card and closes the previous disclosure', () => {
         renderLayout();
-
-        expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
-        expect(getActiveTabLabel()).toBe('Command Center');
-        const trading = within(getMenu()).getByRole('region', { name: 'Trading Tools' });
-        const system = within(getMenu()).getByRole('region', { name: 'System & Security' });
-        expect(
-            within(trading).getByRole('button', { name: 'Trading Lab Histogram Configuration' })
-        ).toBeInTheDocument();
-        expect(within(system).getByRole('button', { name: 'Premium Settings' })).toBeInTheDocument();
-        expect(within(getMenu()).queryByText('Competitions')).not.toBeInTheDocument();
-        expect(within(getMenu()).queryByText('Mobile Services')).not.toBeInTheDocument();
+        for (const { group, tabs } of SHORTCUTS) {
+            const card = chooseGroup(group);
+            const buttons = within(card)
+                .getAllByRole('button')
+                .map(button => button.textContent);
+            expect(buttons).toEqual([group, ...tabs.map(([title]) => title)]);
+            for (const { group: other } of SHORTCUTS) {
+                expect(within(getCard(other)).getByRole('button', { name: other })).toHaveAttribute(
+                    'aria-expanded',
+                    other === group ? 'true' : 'false'
+                );
+            }
+        }
     });
 
-    it('navigates via the existing hash, retaining the Premium admin path and active item', () => {
-        renderLayout('/premium/adminTZ#premium_overview');
+    it.each(SHORTCUTS.flatMap(({ group, tabs }) => tabs.map(([label, hash]) => ({ group, label, hash }))))(
+        '$group → $label uses the existing #$hash route',
+        ({ group, label, hash }) => {
+            renderLayout('/premium/adminTZ?source=fixture');
+            fireEvent.click(within(chooseGroup(group)).getByRole('button', { name: label }));
+            expect(screen.getByTestId('admin-location')).toHaveTextContent(`/premium/adminTZ?source=fixture#${hash}`);
+            expect(screen.queryByRole('region', { name: 'Admin Home' })).not.toBeInTheDocument();
+            if (label === 'Command Center') expect(screen.getByTestId('command-center-panel')).toBeInTheDocument();
+            expect(getContent()).toHaveFocus();
+        }
+    );
 
-        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Statistics' }));
-        expect(getActiveTabLabel()).toBe('Statistics');
+    it('keeps the Premium router basename and returns from a panel to Home without reloading', () => {
+        renderLayout('/premium/adminTZ#statics', '/premium');
         expect(screen.getByText('statistics-stub')).toBeInTheDocument();
-        expect(screen.getByTestId('admin-location')).toHaveTextContent('/premium/adminTZ#statics');
-        expect(getContent()).toHaveFocus();
-        expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/adminTZ#statics$/);
+        fireEvent.click(within(getShortcuts()).getByRole('button', { name: 'Home' }));
+        expect(getHome()).toBeInTheDocument();
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/adminTZ$/);
     });
 
-    it('opens the secure Learning Materials admin panel from its existing hash', () => {
-        renderLayout('/admin_tz#premium_learning_materials');
-        expect(getActiveTabLabel()).toBe('Learning Materials');
-        expect(screen.getByText('learning-materials-stub')).toBeInTheDocument();
+    it('opens the chosen Home group from the horizontal strip and focuses its disclosure', () => {
+        renderLayout('/premium/adminTZ#statics');
+        fireEvent.click(within(getShortcuts()).getByRole('button', { name: 'Trading Tools' }));
+        const disclosure = within(getCard('Trading Tools')).getByRole('button', { name: 'Trading Tools' });
+        expect(disclosure).toHaveFocus();
+        expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+        expect(within(getCard('Trading Tools')).getByRole('button', { name: 'Signal Lab' })).toBeInTheDocument();
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/premium\/adminTZ$/);
     });
 
-    it('supports opening the mobile menu, escaping it, and closing it on selection', () => {
-        renderLayout();
-        const toggle = screen.getByRole('button', { name: 'Admin menu' });
+    it('replaces the active panel with a full grouped menu and preserves the panel on Escape', () => {
+        renderLayout('/admin_tz#statics');
+        const panel = getContent();
+        const filter = screen.getByRole('textbox', { name: 'Statistics filter' });
+        fireEvent.change(filter, { target: { value: 'preserved draft' } });
+        const toggle = getToggle();
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
         fireEvent.click(toggle);
         expect(toggle).toHaveAttribute('aria-expanded', 'true');
-        expect(getMenu()).toHaveClass('admin-layout__navigation--open');
+        expect(getMenu()).toHaveFocus();
+        expect(screen.queryByRole('main')).not.toBeInTheDocument();
+        expect(panel).toBeInTheDocument();
+        expect(panel).not.toBeVisible();
+        expect(screen.queryByRole('navigation', { name: 'Admin shortcuts' })).not.toBeInTheDocument();
+        for (const { group, tabs } of SHORTCUTS) {
+            const menuGroup = within(getMenu()).getByRole('region', { name: group });
+            expect(
+                within(menuGroup)
+                    .getAllByRole('button')
+                    .map(button => button.textContent)
+            ).toEqual(tabs.map(([label]) => label));
+        }
+        expect(within(getMenu()).getByRole('button', { name: 'Statistics' })).toHaveAttribute('aria-current', 'page');
+        expect(within(getMenu()).queryByText('Competitions')).not.toBeInTheDocument();
+        expect(within(getMenu()).queryByText('Mobile Services')).not.toBeInTheDocument();
+
         fireEvent.keyDown(window, { key: 'Escape' });
         expect(toggle).toHaveAttribute('aria-expanded', 'false');
         expect(toggle).toHaveFocus();
-        fireEvent.click(toggle);
-        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Strategies' }));
-        expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        expect(screen.getByText('strategies-stub')).toBeInTheDocument();
+        expect(getContent()).toBe(panel);
+        expect(filter).toBeVisible();
+        expect(filter).toHaveValue('preserved draft');
     });
 
-    it('renders the dedicated Trading Lab panel with all four confidential defaults from its tab', async () => {
-        renderLayout();
+    it('returns Home and closes the menu from a legacy panel link', () => {
+        renderLayout('/admin_tz#premium_learning_materials');
+        expect(screen.getByText('learning-materials-stub')).toBeInTheDocument();
+        fireEvent.click(getToggle());
+        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Home' }));
+        expect(getToggle()).toHaveAttribute('aria-expanded', 'false');
+        expect(getHome()).toBeVisible();
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/admin_tz$/);
+    });
 
-        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Trading Lab Histogram Configuration' }));
+    it('keeps utility actions in their menu section and preserves their handlers', () => {
+        const install = jest.spyOn(window, 'open').mockImplementation(() => null);
+        try {
+            renderLayout();
+            for (const label of ['Install Admin App', 'Color & Themes', 'Log out']) {
+                expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
+            }
+            fireEvent.click(getToggle());
+            const utils = within(getMenu()).getByRole('region', { name: 'Utilities' });
+            fireEvent.click(within(utils).getByRole('button', { name: 'Install Admin App' }));
+            expect(install).toHaveBeenCalledWith('/admin-install.html', '_blank', 'noopener,noreferrer');
 
-        // The dedicated panel becomes active and renders its four fields.
-        expect(getActiveTabLabel()).toBe('Trading Lab Histogram Configuration');
+            const themes = within(utils).getByRole('button', { name: 'Color & Themes' });
+            fireEvent.click(themes);
+            fireEvent.click(screen.getByRole('button', { name: 'Close theme selector' }));
+            expect(themes).toHaveFocus();
+            fireEvent.click(within(utils).getByRole('button', { name: 'Log out' }));
+            expect(clearAdminSession).toHaveBeenCalled();
+            expect(screen.getByText('admin-login-stub')).toBeInTheDocument();
+        } finally {
+            install.mockRestore();
+        }
+    });
+
+    it.each(['#premium_signals', '#competitions', '#mobile-payments', '#unknown'])(
+        'fails closed on excluded and unknown deep links (%s)',
+        hash => {
+            renderLayout(`/admin_tz${hash}`);
+            expect(getHome()).toBeInTheDocument();
+            expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/admin_tz$/);
+        }
+    );
+
+    it('keeps Home and its menu behind the existing admin login', () => {
+        mockLoggedIn = false;
+        renderLayout('/premium/adminTZ#statics');
+        expect(screen.getByText('admin-login-stub')).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Admin Home' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Admin menu' })).not.toBeInTheDocument();
+    });
+
+    it('preserves the dedicated histogram configuration panel and deep link', async () => {
+        renderLayout('/admin_tz#trading_lab');
         expect(await screen.findByLabelText('Over/Under — Major Histogram Default')).toBeInTheDocument();
         expect(screen.getByLabelText('Over/Under — Minor (Mirror) Histogram Default')).toBeInTheDocument();
         expect(screen.getByLabelText('Even/Odd — Confirmation Histogram Default')).toBeInTheDocument();
         expect(screen.getByLabelText('Rise/Fall — Confirmation Histogram Default')).toBeInTheDocument();
-
-        // Only the dedicated panel is mounted.
-        expect(screen.queryByText('bots-management-stub')).toBeNull();
-        // The tab order is unchanged by the interaction.
-        expect(getTabLabels()).toEqual(EXPECTED_TAB_ORDER);
+        expect(screen.queryByText('bots-management-stub')).not.toBeInTheDocument();
     });
 
-    it('deep-links to the dedicated panel through the #trading_lab hash', async () => {
-        renderLayout('/admin_tz#trading_lab');
-
-        expect(getActiveTabLabel()).toBe('Trading Lab Histogram Configuration');
-        expect(await screen.findByLabelText('Over/Under — Major Histogram Default')).toBeInTheDocument();
-        expect(screen.queryByText('bots-management-stub')).toBeNull();
-    });
-
-    it('keeps the Settings page clean of the Trading Lab histogram configuration', async () => {
+    it('keeps existing Settings free of Trading Lab histogram configuration', async () => {
         renderLayout();
-
-        fireEvent.click(within(getMenu()).getByRole('button', { name: 'Settings' }));
-
-        // The real Settings page mounts (its own subtitle proves it)…
+        fireEvent.click(within(chooseGroup('System & Security')).getByRole('button', { name: 'Settings' }));
         expect(await screen.findByText('Manage application configuration and admin credentials.')).toBeInTheDocument();
-        expect(getActiveTabLabel()).toBe('Settings');
-
-        // …and contains no Trading Lab configuration content anywhere.
-        const content = getContent();
-        expect(within(content).queryByText(/Trading Lab/)).toBeNull();
-        expect(within(content).queryByText('Histogram Configuration')).toBeNull();
+        expect(within(getContent()).queryByText(/Trading Lab/)).not.toBeInTheDocument();
     });
 });

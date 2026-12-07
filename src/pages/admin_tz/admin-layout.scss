@@ -6,6 +6,7 @@
 .admin-layout {
     --admin-gold-edge: #9e741e;
     --admin-gold-ink: #765416;
+    --admin-gold-highlight: rgb(183 133 47 / 14%);
 
     display: flex;
     flex-direction: column;
@@ -17,30 +18,17 @@
         position: relative;
         z-index: 10;
         display: flex;
-        justify-content: space-between;
         align-items: center;
-        flex-wrap: wrap;
-        gap: 1.2rem;
-        padding: 1.4rem clamp(1.2rem, 3vw, 3rem);
+        gap: 1rem;
+        padding: 1.2rem clamp(1.2rem, 3vw, 3rem);
         border-bottom: 1px solid var(--admin-gold-edge);
         background: var(--general-main-2);
-    }
 
-    &__header-left,
-    &__header-right {
-        display: flex;
-        align-items: center;
-        gap: 0.8rem;
-    }
-
-    &__header-left .admin__title {
-        margin: 0;
-        color: var(--text-prominent);
-        font-size: clamp(1.6rem, 2.2vw, 2.2rem);
-    }
-
-    &__header-right {
-        flex-wrap: wrap;
+        .admin__title {
+            margin: 0;
+            color: var(--text-prominent);
+            font-size: clamp(1.6rem, 2.2vw, 2.2rem);
+        }
     }
 
     &__eyebrow {
@@ -53,8 +41,8 @@
     }
 
     &__menu-toggle {
-        display: none;
-        flex-shrink: 0;
+        display: grid;
+        flex: 0 0 auto;
         place-items: center;
         min-width: 4.4rem;
         min-height: 4.4rem;
@@ -66,44 +54,228 @@
         cursor: pointer;
     }
 
-    &__body {
-        display: grid;
-        grid-template-columns: 26rem minmax(0, 1fr);
-        min-height: 0;
+    &__body,
+    &__workspace {
+        display: flex;
+        flex-direction: column;
         flex: 1;
+        min-width: 0;
+        min-height: 0;
+    }
+
+    &__workspace[hidden],
+    &__navigation[hidden],
+    &__shortcut-list[hidden] {
+        display: none;
     }
 
     &__navigation {
+        flex: 1;
+        min-height: 0;
         overflow: auto;
-        padding: 1.6rem 1.2rem;
-        border-inline-end: 1px solid var(--admin-gold-edge);
-        background: var(--general-main-2);
+        overscroll-behavior: contain;
+        padding: clamp(1.2rem, 3vw, 2.8rem);
+        background: var(--general-main-1);
     }
 
-    &__menu-group {
-        margin-bottom: 1.6rem;
+    &__navigation-inner,
+    &__home {
+        width: 100%;
+        max-width: 104rem;
+        margin-inline: auto;
+    }
 
-        &:last-child {
-            margin-bottom: 0;
+    &__navigation-heading {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.8rem;
+        margin-block-end: 1.4rem;
+
+        h2 {
+            margin: 0;
+            color: var(--text-prominent);
+            font-size: clamp(2rem, 3vw, 2.7rem);
+        }
+    }
+
+    &__menu-home,
+    &__shortcut-nav button {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.55rem;
+        min-height: 4.4rem;
+        padding: 0.65rem 0.85rem;
+        border: 1px solid var(--border-normal, var(--admin-gold-edge));
+        border-radius: 0.65rem;
+        color: var(--text-general);
+        background: var(--general-main-2);
+        font: inherit;
+        font-size: 1.35rem;
+        font-weight: 600;
+        cursor: pointer;
+
+        svg {
+            flex: 0 0 auto;
+            color: var(--admin-gold-ink);
+        }
+
+        &:hover,
+        &[aria-current='page'],
+        &[aria-expanded='true'],
+        &[data-selected='true'] {
+            border-color: var(--admin-gold-edge);
+            box-shadow: inset 0 0 0 1px var(--admin-gold-highlight);
+            color: var(--text-prominent);
+            background: var(--general-active, var(--general-main-2));
+        }
+    }
+
+    &__menu-home {
+        border-color: var(--admin-gold-edge);
+        padding-inline: 1.35rem;
+    }
+
+    &__shortcut-nav {
+        display: flex;
+        flex: 0 0 auto;
+        gap: 0.45rem;
+        align-items: stretch;
+        overflow-x: auto;
+        overscroll-behavior-inline: contain;
+        padding: 0.7rem clamp(1.2rem, 3vw, 3rem);
+        border-bottom: 1px solid var(--admin-gold-edge);
+        background: var(--general-main-2);
+        scrollbar-width: thin;
+        scrollbar-color: var(--admin-gold-edge) transparent;
+
+        button {
+            flex: 0 0 13.2rem;
+            text-align: center;
+
+            &:first-child {
+                flex-basis: 9rem;
+            }
+        }
+    }
+
+    &__home-intro,
+    &__shortcut-card,
+    &__menu-group {
+        min-width: 0;
+        padding: clamp(1.2rem, 2vw, 1.8rem);
+        border: 1px solid var(--admin-gold-edge);
+        border-radius: 1rem;
+        box-shadow: inset 0 0 0 1px var(--admin-gold-highlight);
+        background: var(--general-main-2);
+        color: var(--text-general);
+    }
+
+    &__home-intro {
+        position: relative;
+        margin-block-end: 1.4rem;
+
+        &::before {
+            content: '';
+            position: absolute;
+            inset: 0 15% auto;
+            height: 2px;
+            border-radius: 2px;
+            background: linear-gradient(90deg, transparent, var(--admin-gold-edge), transparent);
         }
 
         h2 {
             margin: 0 0 0.5rem;
-            padding-inline: 1rem;
-            color: var(--admin-gold-ink);
-            font-size: 1.1rem;
-            font-weight: 700;
-            letter-spacing: 0.08em;
-            text-transform: uppercase;
+            color: var(--text-prominent);
+            font-size: clamp(2rem, 3vw, 2.8rem);
         }
 
-        ul {
-            display: grid;
-            gap: 0.3rem;
+        > p:last-child {
             margin: 0;
-            padding: 0;
-            list-style: none;
+            font-size: 1.4rem;
         }
+    }
+
+    &__menu-grid,
+    &__home-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
+        align-items: start;
+        gap: 1.2rem;
+    }
+
+    &__shortcut-card {
+        h3 {
+            margin: 0;
+
+            button {
+                display: flex;
+                align-items: center;
+                gap: 0.8rem;
+                width: 100%;
+                min-height: 4.4rem;
+                padding: 0;
+                border: 0;
+                border-radius: 0.55rem;
+                color: var(--text-prominent);
+                background: transparent;
+                text-align: start;
+                font: inherit;
+                font-size: 1.55rem;
+                cursor: pointer;
+
+                > svg {
+                    flex: 0 0 auto;
+                    margin-inline-start: auto;
+                    color: var(--admin-gold-ink);
+                }
+            }
+        }
+
+        p {
+            margin: 0.6rem 0 0;
+            font-size: 1.3rem;
+            line-height: 1.4;
+        }
+    }
+
+    &__shortcut-icon {
+        display: grid;
+        flex: 0 0 auto;
+        place-items: center;
+        width: 3.7rem;
+        height: 3.7rem;
+        border: 1px solid var(--admin-gold-edge);
+        border-radius: 0.75rem;
+        color: var(--admin-gold-ink);
+        background: var(--admin-gold-highlight);
+    }
+
+    &__shortcut-list {
+        margin-block-start: 0.95rem;
+        padding-block-start: 0.7rem;
+        border-top: 1px solid var(--admin-gold-edge);
+    }
+
+    &__menu-group {
+        h3 {
+            margin: 0 0 0.65rem;
+            color: var(--admin-gold-ink);
+            font-size: 1.25rem;
+            font-weight: 700;
+            letter-spacing: 0.04em;
+        }
+    }
+
+    &__menu-group ul,
+    &__shortcut-list ul {
+        display: grid;
+        gap: 0.3rem;
+        margin: 0;
+        padding: 0;
+        list-style: none;
     }
 
     &__tab {
@@ -112,9 +284,9 @@
         gap: 0.8rem;
         width: 100%;
         min-height: 4.4rem;
-        padding: 0.7rem 1rem;
+        padding: 0.7rem 0.85rem;
         border: 1px solid transparent;
-        border-radius: 0.9rem;
+        border-radius: 0.75rem;
         color: var(--text-general);
         background: transparent;
         font: inherit;
@@ -123,22 +295,25 @@
         text-align: start;
         cursor: pointer;
 
-        &:hover {
+        > span:last-child {
+            overflow-wrap: anywhere;
+        }
+
+        &:hover,
+        &--active {
             color: var(--text-prominent);
             background: var(--general-hover);
         }
 
         &--active {
             border-color: var(--admin-gold-edge);
-            color: var(--text-prominent);
-            background: var(--general-active);
             font-weight: 700;
         }
     }
 
     &__tab-icon {
         display: grid;
-        flex-shrink: 0;
+        flex: 0 0 auto;
         place-items: center;
         width: 2rem;
         color: var(--admin-gold-ink);
@@ -146,6 +321,15 @@
 
     &__tab:focus-visible,
     &__menu-toggle:focus-visible,
+    &__menu-home:focus-visible,
+    &__shortcut-nav button:focus-visible,
+    &__shortcut-card button:focus-visible,
+    &__navigation:focus-visible,
+    &__content:focus-visible {
+        outline: 2px solid var(--admin-gold-edge);
+        outline-offset: -2px;
+    }
+
     &__settings-group {
         margin-block-end: 2.4rem;
 
@@ -180,12 +364,8 @@
         }
     }
 
-    &__content:focus-visible {
-        outline: 2px solid var(--admin-gold-edge);
-        outline-offset: -2px;
-    }
-
     &__content {
+        flex: 1;
         min-width: 0;
         min-height: 0;
         overflow: auto;
@@ -204,46 +384,13 @@
 .admin-layout.theme--dark {
     --admin-gold-edge: #c9a454;
     --admin-gold-ink: #e7c780;
-}
-
-@media (max-width: 767px) {
-    .admin-layout {
-        &__header {
-            gap: 0.8rem;
-            padding: 0.8rem 1.2rem;
-        }
-
-        &__menu-toggle {
-            display: inline-grid;
-        }
-
-        &__body {
-            display: flex;
-            flex-direction: column;
-        }
-
-        &__navigation {
-            display: none;
-            flex: 0 0 auto;
-            max-height: 45vh;
-            max-height: 45dvh;
-            border-inline-end: 0;
-            border-bottom: 1px solid var(--admin-gold-edge);
-
-            &--open {
-                display: block;
-            }
-        }
-
-        &__content {
-            flex: 1 1 auto;
-        }
-    }
+    --admin-gold-highlight: rgb(231 199 128 / 16%);
 }
 
 @media (forced-colors: active) {
     .admin-layout {
         --admin-gold-edge: CanvasText;
         --admin-gold-ink: ButtonText;
+        --admin-gold-highlight: transparent;
     }
 }

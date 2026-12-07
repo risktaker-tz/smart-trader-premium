@@ -4,13 +4,14 @@ import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
 
 import { supabase, SUPABASE_ANON_KEY, SUPABASE_URL } from '@/utils/supabase/client';
 import {
-    fetchPremiumMe,
     premiumRequest,
     redeemAccessCode,
     signOutPremium,
     submitPaymentClaim,
     TPremiumMe,
 } from '@/utils/premium/api';
+import { PREMIUM_MEMBER_HOME } from '@/utils/premium/member-home';
+import { readPremiumAccess } from '@/utils/premium/read-premium-access';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
@@ -34,25 +35,20 @@ const MarketingApply = () => {
 
     const [me, setMe] = useState<TPremiumMe | null>(null);
     const [checking, setChecking] = useState(true);
+    const [membershipUnavailable, setMembershipUnavailable] = useState(false);
+    const refreshRevision = useRef(0);
     const [code, setCode] = useState('');
     const [claimReference, setClaimReference] = useState('');
     const [claimNote, setClaimNote] = useState('');
 
     const refresh = async () => {
+        const request = ++refreshRevision.current;
         setChecking(true);
-        try {
-            const { data } = await supabase.auth.getSession();
-            if (!data.session?.access_token) {
-                setMe(null);
-            } else {
-                const response = await fetchPremiumMe();
-                setMe(response.data);
-            }
-        } catch {
-            setMe(null);
-        } finally {
-            setChecking(false);
-        }
+        const result = await readPremiumAccess();
+        if (request !== refreshRevision.current) return;
+        setMe(result.me);
+        setMembershipUnavailable(result.state === 'unavailable');
+        setChecking(false);
     };
 
     const reapply = async () => {
@@ -236,7 +232,16 @@ const MarketingApply = () => {
 
                 {checking && <p className='mkt-muted' style={{ marginTop: 20 }} role='status'>Checking your session…</p>}
 
-                {!checking && !me && (
+                {!checking && membershipUnavailable && (
+                    <div className='mkt-form-card'>
+                        <p className='mkt-muted' role='status'>Your membership could not be verified yet. Retry without signing in again.</p>
+                        <button className='mkt-btn mkt-btn--primary' type='button' onClick={() => void refresh()}>
+                            Retry membership check
+                        </button>
+                    </div>
+                )}
+
+                {!checking && !me && !membershipUnavailable && (
                     <div className='mkt-form-card'>
                         {!isPasswordReset && (
                             <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
@@ -450,7 +455,9 @@ const MarketingApply = () => {
                             asked to authorize your Deriv account if it is not linked yet.
                         </div>
                         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                            <a className='mkt-btn mkt-btn--primary' href={`${BASE}/home`}>
+                            {/* A fresh member document also initializes any saved Deriv account;
+                                Apply intentionally skips Deriv startup for password recovery. */}
+                            <a className='mkt-btn mkt-btn--primary' href={`${BASE}${PREMIUM_MEMBER_HOME}`}>
                                 Open trading workspace
                             </a>
                             <a className='mkt-btn mkt-btn--ghost' href={`${BASE}/contact`}>Contact administrator</a>

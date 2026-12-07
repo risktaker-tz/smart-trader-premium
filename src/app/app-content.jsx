@@ -7,7 +7,11 @@ import TransactionDetailsModal from '@/components/transaction-details';
 import { useInitialization } from '@/contexts/initialization-context';
 import { api_base, ApiHelpers, ServerTime } from '@/external/bot-skeleton';
 import { V2GetActiveToken } from '@/external/bot-skeleton/services/api/appId';
-import { CONNECTION_STATUS } from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
+import {
+    CONNECTION_STATUS,
+    connectionStatus$,
+    isAuthorized$,
+} from '@/external/bot-skeleton/services/api/observables/connection-status-stream';
 import { useApiBase } from '@/hooks/useApiBase';
 import useDevMode from '@/hooks/useDevMode';
 import useIntercom from '@/hooks/useIntercom';
@@ -35,12 +39,36 @@ const PremiumBotBuilderMount = () => {
     return <BotBuilder />;
 };
 
-const AppContent = observer(() => {
-    const [is_api_initialized, setIsApiInitialized] = React.useState(false);
-    const [is_loading, setIsLoading] = React.useState(true);
+const snapshotWorkspace = (client, symbols) => ({
+    loginid: client.loginid,
+    api: api_base.api,
+    connection: api_base.api?.connection,
+    symbols,
+});
 
+const canReuseWorkspace = (snapshot, client) =>
+    Boolean(
+        snapshot?.loginid &&
+        client.is_logged_in &&
+        client.loginid === snapshot.loginid &&
+        isAuthorized$.getValue() &&
+        connectionStatus$.getValue() === CONNECTION_STATUS.OPENED &&
+        snapshot.api &&
+        api_base.api === snapshot.api &&
+        api_base.api?.connection === snapshot.connection &&
+        ApiHelpers.instance?.active_symbols === snapshot.symbols &&
+        snapshot.symbols?.is_initialised &&
+        snapshot.symbols.active_symbols?.length
+    );
+
+/**
+ * @param {{ workspaceReadiness: import('react').MutableRefObject<import('./workspace-readiness').WorkspaceReadiness | null> }} props
+ */
+function AppContent({ workspaceReadiness }) {
     const store = useStore();
     const { app, transactions, common, client } = store;
+    const [is_api_initialized, setIsApiInitialized] = React.useState(false);
+    const [is_loading, setIsLoading] = React.useState(() => !canReuseWorkspace(workspaceReadiness?.current, client));
     const { is_dark_mode_on } = useThemeSwitcher();
     const { setAppContentReady, setLoadingMessage } = useInitialization();
 
@@ -129,65 +157,73 @@ const AppContent = observer(() => {
         ApiHelpers.setInstance(app.api_helpers_store);
     };
 
-    const changeActiveSymbolLoadingState = () => {
+    React.useEffect(() => {
+        if (!is_api_initialized) return undefined;
         init();
+
+        // Only a successfully loaded snapshot for this exact authorized
+        // account, API connection and symbol cache can skip the cold wait.
+        if (canReuseWorkspace(workspaceReadiness?.current, client)) {
+            setIsLoading(false);
+            setAppContentReady(true);
+            setLoadingMessage(null);
+            return undefined;
+        }
+
+        if (workspaceReadiness) workspaceReadiness.current = null;
+        setIsLoading(true);
         setLoadingMessage(localize('Initializing Deriv Bot account...'));
+        let cancelled = false;
+        let intervalId;
+        let timeoutId;
+        const complete = () => {
+            if (cancelled) return;
+            setIsLoading(false);
+            setAppContentReady(true);
+            setLoadingMessage(null);
+        };
 
         const retrieveActiveSymbols = () => {
-            const { active_symbols } = ApiHelpers.instance;
+            const symbols = ApiHelpers.instance.active_symbols;
+            const candidate = snapshotWorkspace(client, symbols);
             Promise.race([
-                active_symbols.retrieveActiveSymbols(true),
-                new Promise(resolve => setTimeout(resolve, 8000)),
-            ]).then(() => {
-                setIsLoading(false);
-                setAppContentReady(true);
-                setLoadingMessage(null);
+                symbols.retrieveActiveSymbols(true),
+                new Promise(resolve => { timeoutId = setTimeout(resolve, 8000); }),
+            ]).then(result => {
+                if (!cancelled && Array.isArray(result) && result.length &&
+                    canReuseWorkspace(candidate, client) && workspaceReadiness) {
+                    workspaceReadiness.current = candidate;
+                }
             }).catch(() => {
-                // If retrieval fails, still mark as ready to prevent infinite loading
-                setIsLoading(false);
-                setAppContentReady(true);
-                setLoadingMessage(null);
+                // A failed or timed-out load still releases the visible loader
+                // as before, but must never be recorded as warm.
+            }).finally(() => {
+                clearTimeout(timeoutId);
+                complete();
             });
         };
 
-        if (ApiHelpers?.instance?.active_symbols) {
+        if (ApiHelpers.instance?.active_symbols) {
             retrieveActiveSymbols();
         } else {
-            // This is a workaround to fix the issue where the active symbols are not loaded immediately
-            // when the API is initialized. Should be replaced with RxJS pubsub
             let attempts = 0;
-            const maxAttempts = 10; // 10 seconds max wait
-            const intervalId = setInterval(() => {
+            intervalId = setInterval(() => {
                 attempts++;
-                if (ApiHelpers?.instance?.active_symbols) {
+                if (ApiHelpers.instance?.active_symbols) {
                     clearInterval(intervalId);
                     retrieveActiveSymbols();
-                } else if (attempts >= maxAttempts) {
-                    // Timeout after max attempts - mark as ready to prevent infinite loading
+                } else if (attempts >= 10) {
                     clearInterval(intervalId);
-                    setIsLoading(false);
-                    setAppContentReady(true);
-                    setLoadingMessage(null);
+                    complete();
                 }
             }, 1000);
         }
-    };
 
-    React.useEffect(() => {
-        if (is_api_initialized) {
-            init();
-            setIsLoading(true);
-            if (!client.is_logged_in) {
-                changeActiveSymbolLoadingState();
-            }
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [is_api_initialized]);
-
-    React.useEffect(() => {
-        if (client.is_logged_in && is_api_initialized) {
-            changeActiveSymbolLoadingState();
-        }
+        return () => {
+            cancelled = true;
+            clearInterval(intervalId);
+            clearTimeout(timeoutId);
+        };
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [is_api_initialized, client.loginid, client.is_logged_in]);
 
@@ -213,6 +249,6 @@ const AppContent = observer(() => {
             </ThemeProvider>
         </AuthLoadingWrapper>
     );
-});
+}
 
-export default AppContent;
+export default observer(AppContent);

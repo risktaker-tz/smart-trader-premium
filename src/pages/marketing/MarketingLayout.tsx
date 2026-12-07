@@ -9,10 +9,10 @@ const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 // (source file preserved; see docs/design/FIRST_ACCESS_UI_UX_GUIDELINES.md).
 
 const NAV_LINKS = [
-    { to: BASE, label: 'Home', match: (exact: string) => exact === BASE || exact === `${BASE}/` },
-    { to: `${BASE}/services`, label: 'Premium Services' },
-    { to: `${BASE}/how-it-works`, label: 'How It Works' },
-    { to: `${BASE}/contact`, label: 'Contact' },
+    { to: BASE, path: '/', label: 'Home' },
+    { to: `${BASE}/services`, path: '/services', label: 'Premium Services' },
+    { to: `${BASE}/how-it-works`, path: '/how-it-works', label: 'How It Works' },
+    { to: `${BASE}/contact`, path: '/contact', label: 'Contact' },
 ];
 
 /**
@@ -77,13 +77,7 @@ const MarketingLayout = () => {
                             <a
                                 key={link.to}
                                 href={link.to}
-                                aria-current={
-                                    (link.match
-                                        ? link.match(pathname)
-                                        : pathname.startsWith(link.to))
-                                        ? 'page'
-                                        : undefined
-                                }
+                                aria-current={(pathname.replace(/\/+$/, '') || '/') === link.path ? 'page' : undefined}
                             >
                                 {link.label}
                             </a>
