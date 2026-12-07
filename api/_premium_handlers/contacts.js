@@ -9,8 +9,10 @@
  */
 const { consumeRateLimit, prepareCors, sendJson, serviceClient } = require('./_prem');
 
+const { normalizeContactIconImage } = require('./_contact_validation');
+
 const PUBLIC_COLUMNS =
-    'id,channel_type,display_label,description,destination,icon_name,is_featured,sort_order';
+    'id,channel_type,display_label,description,destination,icon_name,icon_image,is_featured,sort_order';
 
 module.exports = async (req, res) => {
     prepareCors(req, res, 'GET, OPTIONS');
@@ -48,6 +50,7 @@ module.exports = async (req, res) => {
             description: row.description || null,
             href: row.destination, // validated at write time; rendered as-is
             icon: row.icon_name || null,
+            icon_image: normalizeContactIconImage(row.icon_image),
             featured: Boolean(row.is_featured),
         }));
 

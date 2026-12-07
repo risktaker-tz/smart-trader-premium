@@ -55,7 +55,7 @@ module.exports = async (req, res) => {
             return sendJson(res, result.success ? 200 : Number(result.status) || 409, result);
         }
 
-        const [{ data: subscription }, { data: permission }, { data: claims }, { data: redemptions }, accessControls, membership, trading] =
+        const [{ data: subscription, error: subscriptionError }, { data: permission }, { data: claims }, { data: redemptions }, accessControls, membership, trading] =
             await Promise.all([
                 supabase
                     .from('subscriptions')
@@ -93,6 +93,21 @@ module.exports = async (req, res) => {
         );
         const hasActive = membership.data === true && status === 'approved';
         const tradingEnabled = hasActive && trading.data === true;
+        // Presentation only: this flag never grants a Premium capability.
+        const membershipExpired = Boolean(
+            !hasActive &&
+            !subscriptionError &&
+            emailConfirmed &&
+            status === 'approved' &&
+            !accessControls.data?.access_revoked_at &&
+            (subscription || []).some(term =>
+                ['active', 'expired'].includes(term.status) &&
+                typeof term.starts_at === 'string' &&
+                typeof term.expires_at === 'string' &&
+                Date.parse(term.starts_at) <= Date.parse(nowIso) &&
+                Date.parse(term.expires_at) <= Date.parse(nowIso)
+            )
+        );
 
         // Update last-seen (non-fatal).
         supabase.from('profiles')
@@ -122,6 +137,7 @@ module.exports = async (req, res) => {
             payment_claims: claims || [],
             code_redeemed: (redemptions || []).length > 0,
             access_revoked: Boolean(accessControls.data?.access_revoked_at),
+            membership_expired: membershipExpired,
             access: hasActive ? 'granted' : 'restricted',
             server_time: nowIso,
         });
