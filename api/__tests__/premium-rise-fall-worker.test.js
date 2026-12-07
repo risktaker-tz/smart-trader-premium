@@ -1,3 +1,4 @@
+/** @jest-environment node */
 const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
@@ -23,7 +24,10 @@ TestDate.now = () => now;
 TestDate.parse = Date.parse;
 
 function Model() {
-    const tables = { bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [], premium_signal_lab_layers: [], premium_signal_lab_signals: [] };
+    const tables = { subscriptions: [{
+        user_id: 'tester', status: 'active', starts_at: new Date(now - 86400000).toISOString(),
+        expires_at: new Date(now + 365 * 86400000).toISOString(),
+    }], app_settings: [{ key: 'premium_global_new_buys_enabled', value: 'true' }], bot_sessions: [], deriv_connections: [], broker_contracts: [], trade_intents: [], trade_settlements: [], premium_signal_lab_layers: [], premium_signal_lab_signals: [] };
     let serial = 0;
     function from(table) {
         let filters = [];
@@ -57,6 +61,22 @@ function Model() {
         const session = tables.bot_sessions.find(row => row.id === args.p_session_id);
         if (name === 'fn_is_trading_enabled' || name === 'fn_has_active_subscription') {
             return { data: true };
+        }
+        if (name === 'fn_premium_purchase_authorization') {
+            const expiry = tables.subscriptions.find(row => row.status === 'active' && row.user_id === args.p_user_id &&
+                Date.parse(row.starts_at) <= now && Date.parse(row.expires_at) > now)?.expires_at;
+            if (!expiry) return { data: { reason: 'expired' } };
+            // Reuse the existing fixture permission decision so tests can deny a
+            // previously claimed order before its actual wire call.
+            const { data: allowed } = await model.rpc('fn_premium_existing_bot_dispatch_allowed', {
+                ...args, p_signal_lab: args.p_engine === 'signal_lab',
+            });
+            if (!allowed) return { data: { reason: 'denied' } };
+            const setting = key => tables.app_settings.find(row => row.key === key)?.value;
+            if (setting('premium_global_new_buys_enabled') !== 'true' || setting('premium_autonomous_enabled') === 'false') {
+                return { data: { reason: 'purchase_paused' } };
+            }
+            return { data: { expires_at: expiry } };
         }
         if (name === 'fn_premium_existing_bot_dispatch_allowed') {
             const layer = tables.premium_signal_lab_layers.find(row => row.session_id === args.p_session_id);
@@ -93,7 +113,12 @@ function Model() {
         }
         throw new Error(name);
     }
-    return { tables, from, rpc };
+    const model = { tables, from, rpc: (name, args) => {
+        const result = rpc(name, args);
+        result.abortSignal = () => result;
+        return result;
+    } };
+    return model;
 }
 
 function setup() {
@@ -104,6 +129,7 @@ function setup() {
     let lostAck = false;
     let balanceError;
     let quoteError;
+    let afterAuthorization;
     const proposals = [];
     const goldRequests = [];
     let goldOpen = true;
@@ -130,6 +156,15 @@ function setup() {
             return { id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 };
         },
         buyContract: async (creds, input) => {
+            let authorization;
+            try { authorization = await input.authorize(); } catch { authorization = { reason: 'unavailable' }; }
+            afterAuthorization?.();
+            const expiresAt = authorization?.expiresAt;
+            if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+                throw Object.assign(new Error('Not submitted.'), {
+                    purchaseAuthorization: authorization.reason ?? 'expired',
+                });
+            }
             const id = String(101 + buys.length);
             buys.push({ id, stake: input.max_price, account: creds.loginid });
             if (lostAck) throw new Error('timeout');
@@ -151,6 +186,9 @@ function setup() {
             return { contract_id, sold_for: 2 };
         },
     };
+    // Jest’s DOM AbortSignal may not implement timeout(); the Worker uses the platform API.
+    const timerPolicy = { module: { exports: {} }, Date: TestDate, AbortSignal: vm.runInThisContext('AbortSignal') };
+    vm.runInNewContext(fs.readFileSync('api/_premium_handlers/_purchase_authorization.js', 'utf8'), timerPolicy);
     const program = {
         exports: {},
         Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400, clone() { return this; } }) },
@@ -158,6 +196,7 @@ function setup() {
         require: path => {
             if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx, bindings) { this.ctx = ctx; this.env = bindings; } } };
             if (path.endsWith('_deriv.js')) return deriv;
+            if (path.endsWith('_purchase_authorization.js')) return timerPolicy.module.exports;
             if (path.endsWith('_prem.js')) return { serviceClient: () => db, decryptSecret: () => 'fixture',
                 getAppSettings: async () => ({ premium_gold_min_autonomous_seconds: goldMinimum }) };
             if (path.endsWith('/gold-rise-fall.js')) return goldPolicy;
@@ -202,6 +241,7 @@ function setup() {
     }
     return { db, session, buys, contractStatuses, settledHistory, proposals, goldRequests,
         setGoldOpen(v) { goldOpen = v; }, setGoldMinimum(v) { goldMinimum = v; }, setGoldCatalog(v) { goldCatalog = v; },
+        setAfterAuthorization(fn) { afterAuthorization = fn; },
         setBalanceError(e) { balanceError = e; }, setQuoteError(e) { quoteError = e; }, setLostAck(value) { lostAck = value; } };
 }
 
@@ -533,12 +573,12 @@ test('Signal Lab cancels an unsubmitted claim if another layer reaches the share
     const env = setup();
     const layer = env.session('race-stop', true, now);
     const rpc = env.db.rpc;
-    env.db.rpc = async (name, args) => {
-        const result = await rpc(name, args);
-        if (name === 'fn_claim_premium_signal_lab_purchase') {
+    env.db.rpc = (name, args) => {
+        if (name !== 'fn_claim_premium_signal_lab_purchase') return rpc(name, args);
+        return rpc(name, args).then(result => {
             env.db.tables.premium_signal_lab_layers[0].premium_signal_lab_groups.stop_reason = 'take_profit';
-        }
-        return result;
+            return result;
+        });
     };
     await layer.command('arm');
     await layer.tick();
@@ -551,8 +591,8 @@ test('a fresh permission denial cancels the claimed order without sending it to 
     const env = setup();
     const layer = env.session('permission-denied', true);
     const rpc = env.db.rpc;
-    env.db.rpc = async (name, args) => name === 'fn_premium_existing_bot_dispatch_allowed'
-        ? { data: false } : rpc(name, args);
+    env.db.rpc = (name, args) => name === 'fn_premium_existing_bot_dispatch_allowed'
+        ? Promise.resolve({ data: false }) : rpc(name, args);
     await layer.command('arm');
     await layer.tick();
     expect(env.buys).toHaveLength(0);
@@ -701,4 +741,77 @@ test('mid-cycle Gold 5-minute Force Sync falls back to one fresh full five-minut
     expect(env.proposals[1]).toMatchObject({ duration: 5, duration_unit: 'm', gold_rise_fall: true });
     expect(env.proposals[1]).not.toHaveProperty('force_sync_period_seconds');
     expect(env.buys).toHaveLength(1);
+});
+
+test.each([
+    ['Rise/Fall', false],
+    ['Signal Lab', true],
+])('%s cancels an unsent purchase when expiry passes at the wire boundary', async (_label, signalLab) => {
+    const env = setup();
+    const layer = env.session('expiring-at-send', true, signalLab ? now : undefined);
+    env.db.tables.subscriptions[0].expires_at = new Date(now + 1).toISOString();
+    env.setAfterAuthorization(() => { now += 1; });
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(env.buys.length, 0);
+    assert.equal(layer.state.status, 'stopped');
+    assert.equal(layer.state.stop_reason, 'subscription_inactive');
+    assert.equal(env.db.tables.trade_intents[0].status, 'cancelled');
+});
+
+test('Rise/Fall settles an existing order after expiry without placing its next order', async () => {
+    const env = setup();
+    const layer = env.session('expires-while-open', true);
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(env.buys.length, 1);
+    env.db.tables.subscriptions[0].expires_at = new Date(now + 10).toISOString();
+    now += 1800000;
+    env.contractStatuses.set(env.buys[0].id, { contract_id: env.buys[0].id, status: 'lost', profit: -5 });
+    await layer.tick();
+    assert.equal(layer.state.trade_count, 1);
+    assert.equal(env.db.tables.trade_settlements.length, 1);
+    assert.equal(env.buys.length, 1);
+    assert.equal(layer.state.stop_reason, 'subscription_inactive');
+    assert.equal(env.db.tables.trade_intents.at(-1).status, 'cancelled');
+});
+
+test.each(['premium_global_new_buys_enabled', 'premium_autonomous_enabled'])(
+    'fresh %s OFF setting cancels an unsent purchase after claim',
+    async key => {
+        const env = setup();
+        const layer = env.session('admin-paused-at-submit', true);
+        const rpc = env.db.rpc;
+        env.db.rpc = (name, args) => {
+            if (name !== 'fn_claim_premium_rise_fall_purchase') return rpc(name, args);
+            return rpc(name, args).then(result => {
+                env.db.tables.app_settings = env.db.tables.app_settings.filter(setting => setting.key !== key);
+                env.db.tables.app_settings.push({ key, value: 'false' });
+                return result;
+            });
+        };
+        await layer.command('arm');
+        await layer.tick();
+        assert.equal(env.buys.length, 0);
+        assert.equal(env.db.tables.trade_intents[0].status, 'cancelled');
+        assert.equal(layer.state.stop_reason, 'purchase_control_or_limit');
+    }
+);
+
+test('an unavailable wire fence stops cleanly without unknown outcome or recurring buys', async () => {
+    const env = setup();
+    const layer = env.session('authorization-unavailable', true);
+    const rpc = env.db.rpc;
+    env.db.rpc = (name, args) => name === 'fn_premium_purchase_authorization'
+        ? { abortSignal: async () => ({ error: new Error('temporary RPC failure') }) } : rpc(name, args);
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(layer.state.status, 'stopped');
+    assert.equal(layer.state.stop_reason, 'purchase_authorization_unavailable');
+    assert.equal(layer.alarm, null);
+    assert.equal(env.db.tables.trade_intents[0].status, 'cancelled');
+    layer.restart();
+    await layer.tick();
+    assert.equal(env.buys.length, 0);
+    assert.equal(env.db.tables.trade_intents.length, 1);
 });
