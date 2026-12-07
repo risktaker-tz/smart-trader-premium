@@ -2,6 +2,7 @@ import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useRef, useState } from 'react';
 import { Activity, Bot, FlaskConical, MessageCircle } from 'lucide-react';
 import { PremiumContactIcon, type TPublicContactChannel } from '@/components/premium/PremiumContactIcon';
+import MarketingServiceShowcase from './MarketingServiceShowcase';
 import { RiskNotice } from './MarketingLayout';
 import { fetchPublishedStrategies, TPublishedStrategy } from '@/utils/premium/api';
 
@@ -112,13 +113,7 @@ const MarketingHome = () => {
                 <section className='mkt-hero' data-reveal>
                     <div>
                         <span className='mkt-eyebrow'>Automated Deriv trading · Administrator-verified</span>
-                        <h1 className='mkt-title'>Smart Traders Premium</h1>
-                        <p className='mkt-tagline'>A focused trading workspace, run on your rules.</p>
-                        <p className='mkt-lede'>
-                            Smart Traders Premium brings automated Deriv trading, purpose-built strategy
-                            tools into one membership with administrator-verified
-                            access and immediate trading eligibility for active members.
-                        </p>
+                        <MarketingServiceShowcase />
                         <div className='mkt-hero__ctas'>
                             <a className='mkt-btn mkt-btn--primary' href={`${BASE}/apply`}>
                                 Apply for Access
@@ -160,6 +155,15 @@ const MarketingHome = () => {
                 <MktStats />
 
                 <section className='mkt-section'>
+                    <article className='mkt-card mkt-premium-overview' aria-labelledby='premium-overview-heading'>
+                    <h1 id='premium-overview-heading' className='mkt-title'>Smart Traders Premium</h1>
+                    <p className='mkt-tagline'>A focused trading workspace, run on your rules.</p>
+                    <p className='mkt-lede'>
+                        Smart Traders Premium brings automated Deriv trading, purpose-built strategy
+                        tools into one membership with administrator-verified
+                        access and immediate trading eligibility for active members.
+                    </p>
+                    </article>
                     <div className='mkt-grid'>
                         <div className='mkt-card'>
                             <span className='mkt-card__icon'><FlaskConical size={20} aria-hidden /></span>

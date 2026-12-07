@@ -1,0 +1,83 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import MarketingHome from '../MarketingHome';
+import MarketingServiceShowcase from '../MarketingServiceShowcase';
+
+jest.mock('../MarketingLayout', () => ({ RiskNotice: () => null }));
+jest.mock('@/utils/premium/api', () => ({ fetchPublishedStrategies: async () => [] }));
+
+let motionReduced = false;
+const originalMatch = window.matchMedia;
+const originalFetch = globalThis.fetch;
+beforeEach(() => {
+    motionReduced = false;
+    jest.useFakeTimers();
+    globalThis.fetch = jest.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+    window.matchMedia = jest.fn(query => ({
+        matches: motionReduced && query.includes('reduced-motion'),
+        addEventListener: jest.fn(),
+        removeEventListener: jest.fn(),
+    })) as unknown as typeof window.matchMedia;
+});
+afterEach(() => {
+    window.matchMedia = originalMatch;
+    globalThis.fetch = originalFetch;
+    jest.useRealTimers();
+});
+
+const active = (container: HTMLElement) => container.querySelector('[data-service-slide]:not([data-leaving])');
+const advance = () => act(() => jest.advanceTimersByTime(5500));
+
+it('starts with the Premium logo, loops in the original artwork order and never offers workspace navigation', () => {
+    const { container } = render(<MarketingServiceShowcase />);
+    expect(active(container)).toHaveAttribute('data-service-slide', 'premium');
+    for (const id of ['bot-builder', 'trading-lab', 'signal-lab', 'tradingview', 'guides', 'materials', 'premium']) {
+        advance();
+        const card = active(container)!;
+        expect(card).toHaveAttribute('data-service-slide', id);
+        expect(card.querySelector('a, button, [tabindex], [role=button]')).toBeNull();
+        const path = window.location.href;
+        fireEvent.click(card);
+        expect(window.location.href).toBe(path);
+    }
+    const region = screen.getByRole('region', { name: 'Premium tools and services' });
+    expect(within(region).queryByRole('link')).not.toBeInTheDocument();
+    expect(within(region).getAllByRole('button')).toHaveLength(1);
+});
+
+it('pauses without changing the slide, and keeps the logo static for reduced motion', () => {
+    const { container, unmount } = render(<MarketingServiceShowcase />);
+    advance();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause icon animation' }));
+    advance();
+    expect(active(container)).toHaveAttribute('data-service-slide', 'bot-builder');
+    fireEvent.click(screen.getByRole('button', { name: 'Resume icon animation' }));
+    advance();
+    expect(active(container)).toHaveAttribute('data-service-slide', 'trading-lab');
+    unmount();
+    motionReduced = true;
+    const still = render(<MarketingServiceShowcase />);
+    advance();
+    expect(active(still.container)).toHaveAttribute('data-service-slide', 'premium');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('replaces the highlighted hero text and preserves all copy in a card above Trading Lab', async () => {
+    const result = render(<MarketingHome />);
+    const { container } = result;
+    await act(async () => {});
+    const stage = screen.getByRole('region', { name: 'Premium tools and services' });
+    const lead = stage.previousElementSibling;
+    expect(lead).toHaveTextContent('Automated Deriv trading · Administrator-verified');
+    expect(lead?.classList.contains('mkt-eyebrow')).toBe(true);
+    const intro = within(container).getByRole('article', { name: 'Smart Traders Premium' });
+    expect(within(intro).getByRole('heading', { level: 1, name: 'Smart Traders Premium' })).toBeVisible();
+    expect(within(intro).getByText('A focused trading workspace, run on your rules.')).toBeVisible();
+    expect(within(intro).getByText(/immediate trading eligibility for active members/)).toBeVisible();
+    expect(intro.nextElementSibling).toContainElement(
+        screen.getByRole('heading', { name: 'The Trading Lab, scoped to what works' })
+    );
+    expect(container.querySelector('.mkt-hero__panel-id')).toHaveTextContent('Members-only trading workspace');
+    const ctas = stage.nextElementSibling as HTMLElement;
+    expect(within(ctas).getByRole('link', { name: 'Apply for Access' })).toHaveAttribute('href', '/premium/apply');
+    expect(within(ctas).getByRole('link', { name: 'Explore Services' })).toHaveAttribute('href', '/premium/services');
+});
