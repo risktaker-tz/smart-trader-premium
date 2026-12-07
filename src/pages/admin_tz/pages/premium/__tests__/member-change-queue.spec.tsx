@@ -50,3 +50,15 @@ test('assisted email changes create a review request, not a password reset or di
         user_id: 'fixture-member', email: 'replacement@example.test',
     });
 });
+
+test('admins can edit the persisted daily per-member limit without approving a request', async () => {
+    send.mockResolvedValueOnce({ ok: true, data: { requests: [], total: 0, email_change_limit: 1 } })
+        .mockResolvedValueOnce({ ok: true, data: { daily_email_change_limit: 2 } });
+    render(<MemberChangeQueue />);
+    const input = await screen.findByRole<HTMLInputElement>('spinbutton', { name: 'Daily email changes per member' });
+    expect(input.value).toBe('1');
+    fireEvent.change(input, { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save email change limit' }));
+    expect(await screen.findByText('Daily email change limit saved.')).toBeTruthy();
+    expect(send).toHaveBeenCalledWith('member_email_policy_set', { daily_email_change_limit: 2 });
+});

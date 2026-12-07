@@ -26,4 +26,5 @@ export type TMemberChange = {
     expires_at: string;
     review_reason: string | null;
     completed_at: string | null;
+    last_mail_attempt_at?: string | null;
 };

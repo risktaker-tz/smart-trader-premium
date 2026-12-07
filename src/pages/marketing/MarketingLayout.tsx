@@ -4,6 +4,8 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { Menu, X } from 'lucide-react';
 import './marketing.scss';
 
+export type TMarketingHeader = { accountSlot: HTMLElement | null };
+
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 // Derived Premium asset: rounded-corner version of the authentic red ds mark
 // (source file preserved; see docs/design/FIRST_ACCESS_UI_UX_GUIDELINES.md).
@@ -21,6 +23,7 @@ const NAV_LINKS = [
  * this layout; the member application shell remains separate.
  */
 const MarketingLayout = () => {
+    const [accountSlot, setAccountSlot] = useState<HTMLDivElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
     const { pathname } = useLocation();
 
@@ -64,6 +67,7 @@ const MarketingLayout = () => {
     return (
         <div className='mkt'>
             <nav className='mkt-nav' aria-label='Primary'>
+                <div className='mkt-nav__account-slot' ref={setAccountSlot} />
                 <div className='mkt-nav__inner'>
                     <a className='mkt-nav__brand' href='/home' aria-label='Smart Traders app home'>
                         <img src={SMART_TRADERS_MARK_SRC} alt='' />
@@ -99,7 +103,7 @@ const MarketingLayout = () => {
                 </div>
             </nav>
 
-            <Outlet />
+            <Outlet context={{ accountSlot } satisfies TMarketingHeader} />
 
             <footer className='mkt-footer'>
                 <div className='mkt-footer__inner'>

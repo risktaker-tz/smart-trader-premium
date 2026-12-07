@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
+import { useOutletContext } from 'react-router-dom';
 import { createClient } from '@supabase/supabase-js';
 import { AlertCircle, Mail, RefreshCw } from 'lucide-react';
 
@@ -14,6 +15,7 @@ import { PREMIUM_MEMBER_HOME } from '@/utils/premium/member-home';
 import { readPremiumAccess } from '@/utils/premium/read-premium-access';
 
 import MemberAccountMenu from './MemberAccountMenu';
+import type { TMarketingHeader } from './MarketingLayout';
 
 const BASE = process.env.PREMIUM_BASE_PATH || '/premium';
 
@@ -25,6 +27,7 @@ type TMode = 'signup' | 'signin' | 'request_reset' | 'reset';
  * Deriv authorization is deliberately NOT offered before membership approval.
  */
 const MarketingApply = () => {
+    const marketingHeader = useOutletContext<TMarketingHeader | undefined>();
     const [mode, setMode] = useState<TMode>('signup');
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
@@ -245,7 +248,7 @@ const MarketingApply = () => {
     return (
                     <main className='mkt-page' data-reveal>
                 {!checking && !isPasswordReset && approved && me?.email_confirmed && me.profile.status === 'approved' &&
-                    !me.access_revoked && !me.deriv_identity_suspended && <MemberAccountMenu key={me.profile.id} profile={me.profile} />}
+                    !me.access_revoked && !me.deriv_identity_suspended && <MemberAccountMenu key={me.profile.id} profile={me.profile} headerSlot={marketingHeader?.accountSlot} />}
                 <p className='mkt-eyebrow'>Apply / Member Login</p>
                 <h1 className='mkt-title'>{isPasswordReset ? 'Reset your Premium password'
                     : renewing ? 'Renew your Premium membership.' : 'Start your Premium membership application.'}</h1>

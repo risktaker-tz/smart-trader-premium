@@ -1,4 +1,5 @@
 const { createHash, randomBytes } = require('node:crypto');
+const { validMemberAvatar } = require('./_member_avatar');
 const { listVerifiedDerivAccounts, checkDerivIdentity, identityError, validDerivBearer } = require('./_deriv_identity');
 const {
     consumeRateLimit,
@@ -61,16 +62,20 @@ module.exports = async (req, res) => {
             if (entitlement.data !== true || identity.data?.suspended_at) {
                 return sendJson(res, 403, { error: 'Premium access required' });
             }
-            const [requests, accounts] = await Promise.all([
+            const [requests, accounts, avatar, policy] = await Promise.all([
                 supabase.from('premium_member_change_requests')
-                    .select('id,kind,state,requested_email,created_at,expires_at,review_reason,completed_at')
+                    .select('id,kind,state,requested_email,created_at,expires_at,review_reason,completed_at,last_mail_attempt_at')
                     .eq('user_id', user.id).order('created_at', { ascending: false }).limit(50),
                 supabase.from('premium_deriv_identity_accounts').select('account_id')
                     .eq('user_id', user.id).order('account_id').limit(64),
+                supabase.from('premium_member_avatars').select('jpeg_data').eq('user_id', user.id).maybeSingle(),
+                supabase.from('premium_member_settings_policy').select('daily_email_change_limit').eq('singleton', true).single(),
             ]);
-            if (requests.error || accounts.error) return sendJson(res, 503, { error: 'Could not load your settings' });
+            if (requests.error || accounts.error || avatar.error || policy.error) return sendJson(res, 503, { error: 'Could not load your settings' });
             return sendJson(res, 200, {
                 requests: requests.data ?? [],
+                avatar_data: avatar.data?.jpeg_data ?? null,
+                email_change_limit: policy.data.daily_email_change_limit,
                 linked_accounts: (accounts.data ?? []).map(row => ({
                     label: `••••${row.account_id.slice(-4)}`,
                 })),
@@ -78,6 +83,29 @@ module.exports = async (req, res) => {
         }
         if (req.method === 'POST') {
             const body = await readJsonBody(req);
+            if (body?.action === 'edit_avatar') {
+                if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+                if (!validMemberAvatar(body.avatar_data)) return sendJson(res, 400, { error: 'Choose a valid profile photo.' });
+                const { data, error } = await supabase.rpc('fn_premium_set_member_avatar', {
+                    p_user_id: user.id, p_jpeg_data: body.avatar_data,
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not save your profile photo.' });
+                if (data !== true) return sendJson(res, 403, { error: 'Premium access required' });
+                return sendJson(res, 200, { avatar_data: body.avatar_data });
+            }
+            if (body?.action === 'claim_email_confirmation') {
+                if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
+                if (typeof body.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.id)) {
+                    return sendJson(res, 400, { error: 'Invalid request' });
+                }
+                const { data, error } = await supabase.rpc('fn_premium_claim_member_email_delivery', {
+                    p_user_id: user.id, p_request_id: body.id,
+                });
+                if (error) return sendJson(res, 503, { error: 'Could not start email confirmation.' });
+                if (data === 'daily_limit') return sendJson(res, 429, { error: 'Confirmation was already requested today. Check both inboxes or retry after midnight EAT.' });
+                if (data !== 'claimed') return sendJson(res, 409, { error: 'This confirmation is not available.' });
+                return sendJson(res, 200, { claimed: true });
+            }
             if (body?.action === 'request_email_change') {
                 if (!emailConfirmed || status !== 'approved') return sendJson(res, 403, { error: 'Premium access required' });
                 if (!consumeRateLimit(req, 'premium:email-change-start', 6, 300000).allowed) {
@@ -90,6 +118,7 @@ module.exports = async (req, res) => {
                 const { data, error } = await supabase.rpc('fn_premium_request_email_change', {
                     p_user_id: user.id, p_email: email, p_admin_username: null,
                 });
+                if (error?.code === 'PDM01') return sendJson(res, 429, { error: 'Daily email change limit reached. Try again after midnight EAT.' });
                 if (error) return sendJson(res, 503, { error: 'Could not submit the request.' });
                 if (!data) return sendJson(res, 409, { error: 'This email cannot be requested or a request is already open.' });
                 return sendJson(res, 200, { id: data, state: 'ready_for_review' });

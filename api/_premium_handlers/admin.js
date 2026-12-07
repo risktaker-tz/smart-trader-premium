@@ -26,7 +26,7 @@ const {
 const ACTIONS_MUTATING = new Set([
     'review_claim', 'issue_code', 'revoke_code', 'approve_user', 'set_status',
     'client_remove', 'client_ban', 'set_trading', 'extend_subscription', 'upsert_plan', 'admin_stop_session',
-    'member_change_review', 'member_change_assist_email', 'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
+    'member_change_review', 'member_change_assist_email', 'member_email_policy_set', 'client_change_access', 'renew_membership', 'set_incident_status', 'admin_set_setting', 'strategy_publish',
 ]);
 
 module.exports = async (req, res) => {
@@ -65,6 +65,17 @@ module.exports = async (req, res) => {
                 .gt('expires_at', new Date().toISOString()).maybeSingle();
         };
         switch (action) {
+            case 'member_email_policy_set': {
+                const limit = args.daily_email_change_limit;
+                if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+                    return sendJson(res, 400, { error: 'Set a whole number from 1 to 10.' });
+                }
+                const { data: actor, error } = await readReviewer();
+                if (error || !actor?.username) return sendJson(res, 401, { error: 'Admin authentication required' });
+                const data = await callRpc('fn_premium_set_member_email_limit', { p_limit: limit, p_admin_username: actor.username });
+                if (data !== limit) return sendJson(res, 503, { error: 'Could not save member email settings.' });
+                return sendJson(res, 200, { daily_email_change_limit: data });
+            }
             case 'member_change_assist_email': {
                 const email = typeof args.email === 'string' ? args.email.trim().toLowerCase() : '';
                 if (typeof args.user_id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.user_id)
@@ -77,6 +88,7 @@ module.exports = async (req, res) => {
                 const { data, error } = await supabase.rpc('fn_premium_request_email_change', {
                     p_user_id: args.user_id, p_email: email, p_admin_username: actor.username,
                 });
+                if (error?.code === 'PDM01') return sendJson(res, 429, { error: 'This member reached the daily email change limit.' });
                 if (error) return sendJson(res, 503, { error: 'Could not submit the assisted request.' });
                 if (!data) return sendJson(res, 409, { error: 'The member or replacement email is not eligible, or a request is already open.' });
                 return sendJson(res, 200, { id: data, state: 'ready_for_review' });
@@ -92,9 +104,11 @@ module.exports = async (req, res) => {
                     .select('id,user_id,kind,state,initiated_by,requested_email,verified_deriv_ids,created_at,expires_at,reviewed_at,reviewed_by,review_reason,completed_at', { count: 'exact' })
                     .order('created_at', { ascending: false }).order('id', { ascending: false }).range(from, from + 24);
                 if (state) query = query.eq('state', state);
-                const { data, count, error } = await query;
-                if (error) return sendJson(res, 503, { error: 'Could not load member requests' });
-                return sendJson(res, 200, { requests: data ?? [], total: count ?? 0 });
+                const [{ data, count, error }, policy] = await Promise.all([
+                    query, supabase.from('premium_member_settings_policy').select('daily_email_change_limit').eq('singleton', true).single(),
+                ]);
+                if (error || policy.error || !policy.data) return sendJson(res, 503, { error: 'Could not load member requests' });
+                return sendJson(res, 200, { requests: data ?? [], total: count ?? 0, email_change_limit: policy.data.daily_email_change_limit });
             }
             case 'member_change_review': {
                 if (typeof args.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(args.id)

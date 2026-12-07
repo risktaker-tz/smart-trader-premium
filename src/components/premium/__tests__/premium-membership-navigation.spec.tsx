@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import MarketingApply from '@/pages/marketing/MarketingApply';
+import MarketingLayout from '@/pages/marketing/MarketingLayout';
 import PremiumGate from '../premium-gate';
 import { usePremiumAccess } from '../premium-context';
 import { premiumRequest } from '@/utils/premium/api';
@@ -22,11 +23,17 @@ const access = usePremiumAccess as jest.Mock;
 const renderApply = () => render(
     <MemoryRouter basename='/premium' initialEntries={['/premium/apply']}>
         <Routes>
-            <Route path='apply' element={<MarketingApply />} />
+            <Route element={<MarketingLayout />}>
+                <Route path='apply' element={<MarketingApply />} />
+            </Route>
         </Routes>
     </MemoryRouter>
 );
-beforeEach(() => { jest.resetAllMocks(); });
+beforeEach(() => {
+    jest.resetAllMocks();
+    (premiumRequest as jest.Mock).mockResolvedValue({ ok: true, data: { requests: [], linked_accounts: [], email_change_limit: 1 } });
+    (window.matchMedia as jest.Mock).mockReturnValue({ matches: true });
+});
 
 test('approved member has a direct workspace launch path after the first verification', async () => {
     read.mockResolvedValue({ state: 'approved', me: { access: 'granted', profile: { status: 'approved' }, trading: {} } });
@@ -71,6 +78,8 @@ test('only an approved active member sees the account menu, without replacing th
     renderApply();
     const settings = await screen.findByRole('button', { name: 'Member account settings' });
     expect(settings.getAttribute('aria-expanded')).toBe('false');
+    expect(settings.closest('nav')?.getAttribute('aria-label')).toBe('Primary');
+    expect(settings.closest('main')).toBeNull();
     expect(screen.getByRole('link', { name: 'Open trading workspace' })).toBeTruthy();
     fireEvent.click(settings);
     expect(screen.getByText('member@example.test')).toBeTruthy();
@@ -102,6 +111,7 @@ test('saving the profile username sends only the display name to the authorized 
     (premiumRequest as jest.Mock).mockResolvedValue({ ok: true, data: { display_name: 'Trader TZ' } });
     renderApply();
     fireEvent.click(await screen.findByRole('button', { name: 'Member account settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Username' }), { target: { value: 'Trader TZ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save username' }));
     expect(await screen.findByText('Username saved.')).toBeTruthy();
@@ -122,12 +132,14 @@ const openAccountSettings = async () => {
 test('requesting a replacement email keeps the old address and does not send confirmations', async () => {
     (premiumRequest as jest.Mock).mockResolvedValue({ ok: true });
     await openAccountSettings();
+    expect(screen.queryByRole('textbox', { name: /replacement email/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Request member email change' }));
     fireEvent.change(screen.getByRole('textbox', { name: /replacement email/i }), {
         target: { value: 'new@example.test' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Request email change' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit email change request' }));
     expect(await screen.findByText(/your current sign-in email is unchanged/i)).toBeTruthy();
-    expect(screen.getByText('member@example.test')).toBeTruthy();
+    expect(screen.getAllByText('member@example.test')).toHaveLength(2);
     expect(premiumRequest).toHaveBeenCalledWith('/me', {
         method: 'POST', body: { action: 'request_email_change', email: 'new@example.test' },
     });
@@ -151,7 +163,21 @@ test('request history only offers action for approved requests that have not exp
     fireEvent.click(send);
     expect(await screen.findByText(/confirm both messages/i)).toBeTruthy();
     expect(sendAuth).toHaveBeenCalledTimes(1);
+    expect(premiumRequest).toHaveBeenCalledWith('/me', { method: 'POST', body: { action: 'claim_email_confirmation', id: 'approved' } });
     expect(sendAuth).toHaveBeenCalledWith({ email: 'new@example.test' }, {
         emailRedirectTo: `${window.location.origin}${process.env.PREMIUM_BASE_PATH || '/premium'}/apply`,
     });
+});
+
+test('a missing username uses the email prefix and opens an accessible drawer instead of an inline panel', async () => {
+    (premiumRequest as jest.Mock).mockResolvedValue({ ok: true, data: { requests: [], linked_accounts: [], email_change_limit: 1 } });
+    await openAccountSettings();
+    const drawer = screen.getByRole('dialog', { name: 'Member account settings' });
+    expect(drawer.classList.contains('premium-member-drawer')).toBe(true);
+    expect(screen.queryByRole('textbox', { name: 'Username' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Profile' }));
+    expect(screen.getByRole<HTMLInputElement>('textbox', { name: 'Username' }).value).toBe('member');
+    expect(screen.getByLabelText(/upload photo/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Request member email change' }));
+    expect(screen.getByText(/one email change request per day/i)).toBeTruthy();
 });

@@ -1,5 +1,8 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronRight, ClipboardList, ImagePlus, KeyRound, Link2, Mail, Menu, UserRound, X } from 'lucide-react';
+import './member-account-drawer.scss';
+import { normalizeMemberAvatar } from './member-avatar';
 
 import { supabase } from '@/utils/supabase/client';
 import { premiumRequest, type TPremiumMe } from '@/utils/premium/api';
@@ -9,14 +12,38 @@ import { memberChangeStateLabel, type TMemberChange } from '@/utils/premium/memb
 
 import MemberPasswordForm from './MemberPasswordForm';
 
-type TSection = 'profile' | 'password' | 'deriv' | 'requests';
-type TSettings = { requests: TMemberChange[]; linked_accounts: Array<{ label: string }> };
+type TSection = 'profile' | 'password' | 'email' | 'deriv' | 'requests';
+type TSettings = { requests: TMemberChange[]; linked_accounts: Array<{ label: string }>; avatar_data?: string | null; email_change_limit?: number };
 
-const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
+const SECTIONS = [
+    { id: 'profile', label: 'Profile', icon: UserRound },
+    { id: 'password', label: 'Password', icon: KeyRound },
+    { id: 'email', label: 'Request member email change', icon: Mail },
+    { id: 'deriv', label: 'Linked Deriv account', icon: Link2 },
+    { id: 'requests', label: 'My requests', icon: ClipboardList },
+] as const;
+
+const eatDate = (date: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Dar_es_Salaam', dateStyle: 'short' }).format(date);
+const attemptedToday = (value?: string | null) => Boolean(value && !Number.isNaN(Date.parse(value)) && eatDate(new Date(value)) === eatDate(new Date()));
+
+const defaultUsername = (email: string) => Array.from(email.split('@')[0].normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, '').trim()).slice(0, 40).join('') || 'Member';
+
+const MemberAccountMenu = ({ profile, headerSlot }: { profile: TPremiumMe['profile']; headerSlot?: HTMLElement | null }) => {
     const id = useId();
     const toggle = useRef<HTMLButtonElement>(null);
     const [open, setOpen] = useState(false);
-    const [section, setSection] = useState<TSection>('profile');
+    const [section, setSection] = useState<TSection | null>(null);
+    const panel = useRef<HTMLDialogElement>(null);
+    const closeButton = useRef<HTMLButtonElement>(null);
+    const nativeDialog = typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function';
+    useEffect(() => {
+        const el = panel.current;
+        if (!el || !nativeDialog) return;
+        if (open && !el.open) {
+            el.showModal();
+            closeButton.current?.focus();
+        } else if (!open && el.open) el.close();
+    }, [nativeDialog, open]);
 
     const [replacementEmail, setReplacementEmail] = useState('');
     const [actionBusy, setActionBusy] = useState(false);
@@ -51,12 +78,15 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
     const continueRequest = (row: TMemberChange) =>
         void submitChange(async () => {
             if (row.kind === 'email' && row.requested_email) {
+                const claim = await premiumRequest('/me', { method: 'POST', body: { action: 'claim_email_confirmation', id: row.id } });
+                if (!claim.ok) throw new Error(claim.error || 'Could not start email confirmation.');
+                setLoadRevision(value => value + 1);
                 const redirect = `${window.location.origin}${process.env.PREMIUM_BASE_PATH || '/premium'}/apply`;
                 const { error } = await supabase.auth.updateUser(
                     { email: row.requested_email },
                     { emailRedirectTo: redirect }
                 );
-                if (error) throw new Error('Could not send confirmation. Check the request and try again later.');
+                if (error) throw new Error('Could not finish sending the confirmations. Check both inboxes before trying again tomorrow.');
                 return 'Check both your current and new inboxes. Confirm both messages to change your sign-in email.';
             }
             if (row.kind !== 'deriv') throw new Error('This request cannot be continued.');
@@ -69,6 +99,28 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
         });
 
     const [settings, setSettings] = useState<TSettings>();
+    const [avatar, setAvatar] = useState<string | null>(null);
+    const [avatarBusy, setAvatarBusy] = useState(false);
+    const [avatarError, setAvatarError] = useState('');
+    const [avatarNotice, setAvatarNotice] = useState('');
+    const [emailLimit, setEmailLimit] = useState(1);
+    const saveAvatar = async (file: File | null) => {
+        if (avatarBusy) return;
+        setAvatarBusy(true);
+        setAvatarError('');
+        setAvatarNotice('');
+        try {
+            const avatar_data = file ? await normalizeMemberAvatar(file) : null;
+            const result = await premiumRequest<{ avatar_data: string | null }>('/me', { method: 'POST', body: { action: 'edit_avatar', avatar_data } });
+            if (!result.ok || !result.data) throw new Error(result.error || 'Could not save your profile photo.');
+            setAvatar(result.data.avatar_data);
+            setAvatarNotice(file ? 'Profile photo saved.' : 'Profile photo removed.');
+        } catch (issue) {
+            setAvatarError(issue instanceof Error ? issue.message : 'Could not save your profile photo.');
+        } finally {
+            setAvatarBusy(false);
+        }
+    };
     const [loadError, setLoadError] = useState('');
     const [loadRevision, setLoadRevision] = useState(0);
     const [linkBusy, setLinkBusy] = useState(false);
@@ -86,14 +138,18 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
     };
 
     useEffect(() => {
-        if (!open || (section !== 'deriv' && section !== 'requests')) return;
+        if (!open || section === 'password') return;
         let active = true;
         setSettings(undefined);
         setLoadError('');
         void premiumRequest<TSettings>('/me', { query: { view: 'member_settings' } })
             .then(result => {
                 if (!active) return;
-                if (result.ok && result.data) setSettings(result.data);
+                if (result.ok && result.data) {
+                    setSettings(result.data);
+                    setAvatar(result.data.avatar_data ?? null);
+                    setEmailLimit(result.data.email_change_limit ?? 1);
+                }
                 else setLoadError(result.error ?? 'Could not load account settings.');
             })
             .catch(() => {
@@ -104,7 +160,7 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
         };
     }, [open, section, loadRevision]);
 
-    const [displayName, setDisplayName] = useState(profile.display_name ?? '');
+    const [displayName, setDisplayName] = useState(profile.display_name?.trim() || defaultUsername(profile.email));
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState('');
     const [error, setError] = useState('');
@@ -134,72 +190,72 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
     };
 
     const close = () => {
+        if (panel.current?.open && nativeDialog) panel.current.close();
         setOpen(false);
+        setSection(null);
         toggle.current?.focus();
     };
 
+    const trigger = (
+        <button ref={toggle} type='button' className='premium-member-trigger' aria-label='Member account settings'
+            aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)}>
+            <Menu size={22} aria-hidden='true' />
+        </button>
+    );
+
     return (
-        <div
-            onKeyDown={event => {
-                if (open && event.key === 'Escape') {
-                    event.stopPropagation();
-                    close();
-                }
-            }}
-        >
-            <button
-                ref={toggle}
-                type='button'
-                className='mkt-btn mkt-btn--ghost'
-                aria-label='Member account settings'
-                aria-expanded={open}
-                aria-controls={id}
-                onClick={() => setOpen(value => !value)}
-            >
-                <Menu size={20} aria-hidden='true' />
-            </button>
-            <section id={id} aria-label='Member account settings' className='mkt-form-card' hidden={!open}>
+        <>
+            {headerSlot ? createPortal(trigger, headerSlot) : (headerSlot === undefined ? trigger : null)}
+            <dialog id={id} ref={panel} aria-label='Member account settings' className='premium-member-drawer'
+                open={nativeDialog ? undefined : open}
+                onCancel={event => { event.preventDefault(); close(); }}
+                onClick={event => { if (event.target === event.currentTarget) close(); }}
+                onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); close(); } }}>
                 {open && (
-                    <>
+                    <div className='premium-member-drawer__surface'>
+                        <header className='premium-member-drawer__header'>
+                            <div><p>Smart Traders Premium</p><h2>Member account</h2></div>
+                            <button ref={closeButton} type='button' aria-label='Close member account settings' onClick={close}>
+                                <X size={21} aria-hidden='true' />
+                            </button>
+                        </header>
+                        <div className='premium-member-drawer__identity'>
+                            <span className='premium-member-drawer__avatar' aria-hidden='true'>
+                                {avatar ? <img src={avatar} alt='' /> : displayName.slice(0, 1).toLocaleUpperCase()}
+                            </span>
+                            <div><strong>{displayName || defaultUsername(profile.email)}</strong><p>{profile.email}</p></div>
+                        </div>
+                        <nav aria-label='Account sections' className='premium-member-drawer__nav'>
+                            {SECTIONS.map(({ id: key, label, icon: Icon }) => (
+                                <button key={key} type='button' aria-pressed={section === key} onClick={() => setSection(value => value === key ? null : key)}>
+                                    <Icon size={17} aria-hidden='true' /><span>{label}</span><ChevronRight size={15} aria-hidden='true' />
+                                </button>
+                            ))}
+                        </nav>
+                        <div className='premium-member-drawer__content'>
                         {actionNotice && <p role='status'>{actionNotice}</p>}
                         {actionError && <p role='alert'>{actionError}</p>}
-                        <nav aria-label='Account sections'>
-                            <button
-                                type='button'
-                                aria-pressed={section === 'profile'}
-                                onClick={() => setSection('profile')}
-                            >
-                                Profile
-                            </button>
-                            <button
-                                type='button'
-                                aria-pressed={section === 'password'}
-                                onClick={() => setSection('password')}
-                            >
-                                Password
-                            </button>
-                            <button
-                                type='button'
-                                aria-pressed={section === 'deriv'}
-                                onClick={() => setSection('deriv')}
-                            >
-                                Linked Deriv account
-                            </button>
-                            <button
-                                type='button'
-                                aria-pressed={section === 'requests'}
-                                onClick={() => setSection('requests')}
-                            >
-                                My requests
-                            </button>
-                        </nav>
                         {section === 'profile' ? (
                             <>
-                                <dl>
-                                    <dt>Member email</dt>
-                                    <dd>{profile.email}</dd>
-                                </dl>
-                                <form onSubmit={saveUsername}>
+                                <section className='premium-member-drawer__card' aria-label='Profile photo'>
+                                    <h3>Profile photo <span>Optional</span></h3>
+                                    <p>Your photo is only shown in your member settings.</p>
+                                    <label className='premium-member-drawer__upload'>
+                                        <ImagePlus size={16} aria-hidden='true' /> Upload photo
+                                        <input type='file' accept='image/jpeg,image/png,image/webp' disabled={avatarBusy}
+                                            onChange={event => {
+                                                const file = event.currentTarget.files?.[0];
+                                                event.currentTarget.value = '';
+                                                if (file) void saveAvatar(file);
+                                            }} />
+                                    </label>
+                                    {avatar && <button type='button' disabled={avatarBusy} onClick={() => void saveAvatar(null)}>Remove photo</button>}
+                                    {avatarBusy && <p role='status'>Saving photo…</p>}
+                                    {avatarNotice && <p role='status'>{avatarNotice}</p>}
+                                    {avatarError && <p role='alert'>{avatarError}</p>}
+                                </section>
+                                <form className='premium-member-drawer__card' onSubmit={saveUsername}>
+                                    <h3>Username</h3>
                                     <label>
                                         Username{' '}
                                         <input
@@ -217,7 +273,11 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
                                     {saved && <p role='status'>{saved}</p>}
                                     {error && <p role='alert'>{error}</p>}
                                 </form>
-                                <form onSubmit={requestEmail}>
+                            </>
+                        ) : section === 'email' ? (
+                                <form className='premium-member-drawer__card' onSubmit={requestEmail}>
+                                    <h3>Request member email change</h3>
+                                    <p>Current sign-in email: <strong>{profile.email}</strong></p>
                                     <label>
                                         Replacement email{' '}
                                         <input
@@ -230,14 +290,14 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
                                         />
                                     </label>
                                     <p>Admin approval and confirmation from both email addresses are required.</p>
+                                    <p>{emailLimit === 1 ? 'One email change request per day.' : `${emailLimit} email change requests per day.`} The limit resets at midnight EAT.</p>
                                     <button type='submit' className='mkt-btn mkt-btn--ghost' disabled={actionBusy}>
-                                        Request email change
+                                        Submit email change request
                                     </button>
                                 </form>
-                            </>
                         ) : section === 'password' ? (
                             <MemberPasswordForm memberId={profile.id} />
-                        ) : (
+                        ) : section === 'deriv' || section === 'requests' ? (
                             <div>
                                 {loadError && (
                                     <div>
@@ -294,7 +354,9 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
                                                     {memberChangeStateLabel[row.state]}
                                                     {row.requested_email && <p>{row.requested_email}</p>}
                                                     {row.review_reason && <p>Admin response: {row.review_reason}</p>}
-                                                    {row.state === 'approved' &&
+                                                    {row.kind === 'email' && row.state === 'approved' && attemptedToday(row.last_mail_attempt_at) &&
+                                                        <p>Confirmations requested today. Check both inboxes.</p>}
+                                                    {row.state === 'approved' && !(row.kind === 'email' && attemptedToday(row.last_mail_attempt_at)) &&
                                                         Date.parse(row.expires_at) > Date.now() && (
                                                             <button
                                                                 type='button'
@@ -313,11 +375,12 @@ const MemberAccountMenu = ({ profile }: { profile: TPremiumMe['profile'] }) => {
                                     </div>
                                 )}
                             </div>
-                        )}
-                    </>
+                        ) : null}
+                        </div>
+                    </div>
                 )}
-            </section>
-        </div>
+            </dialog>
+        </>
     );
 };
 

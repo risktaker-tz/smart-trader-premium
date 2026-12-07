@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useState } from 'react';
 
 import { premiumAdminAction } from '@/utils/premium/api';
 import {
@@ -20,23 +20,53 @@ const PAGE_SIZE = 25;
 export const MemberChangeQueue = () => {
     const [state, setState] = useState<TMemberChangeState | ''>('ready_for_review');
     const [page, setPage] = useState(1);
-    const [data, setData] = useState<{ requests: TAdminRequest[]; total: number }>();
+    const [data, setData] = useState<{ requests: TAdminRequest[]; total: number; email_change_limit?: number }>();
     const [reviewId, setReviewId] = useState('');
     const [reason, setReason] = useState('');
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [notice, setNotice] = useState('');
     const [revision, setRevision] = useState(0);
+    const [limitDraft, setLimitDraft] = useState('1');
+    const [limitBusy, setLimitBusy] = useState(false);
+    const [limitMessage, setLimitMessage] = useState('');
+    const [limitError, setLimitError] = useState('');
+    const saveLimit = async (event: FormEvent<HTMLFormElement>) => {
+        event.preventDefault();
+        if (limitBusy) return;
+        const limit = Number(limitDraft);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 10) {
+            setLimitError('Enter a whole number from 1 to 10.');
+            return;
+        }
+        setLimitBusy(true);
+        setLimitMessage('');
+        setLimitError('');
+        try {
+            const result = await premiumAdminAction<{ daily_email_change_limit: number }>('member_email_policy_set', { daily_email_change_limit: limit });
+            if (!result.ok || !result.data) throw new Error(result.error || 'Could not save the limit.');
+            setLimitDraft(String(result.data.daily_email_change_limit));
+            setData(value => value && ({ ...value, email_change_limit: result.data?.daily_email_change_limit }));
+            setLimitMessage('Daily email change limit saved.');
+        } catch (failure) {
+            setLimitError(failure instanceof Error ? failure.message : 'Could not save the limit.');
+        } finally {
+            setLimitBusy(false);
+        }
+    };
 
     useEffect(() => {
         let active = true;
         setData(undefined);
         setError('');
-        void premiumAdminAction<{ requests: TAdminRequest[]; total: number }>('member_changes', { state, page })
+        void premiumAdminAction<{ requests: TAdminRequest[]; total: number; email_change_limit?: number }>('member_changes', { state, page })
             .then(result => {
                 if (!active) return;
                 if (!result.ok || !result.data) setError(result.error ?? 'Could not load member requests.');
-                else setData(result.data);
+                else {
+                    setData(result.data);
+                    setLimitDraft(String(result.data.email_change_limit ?? 1));
+                }
             })
             .catch(() => {
                 if (active) setError('Could not load member requests.');
@@ -85,6 +115,16 @@ export const MemberChangeQueue = () => {
     return (
         <section aria-label='Member account change requests' className='premium-card'>
             <h3>Member account change requests</h3>
+            {data?.email_change_limit !== undefined && <form onSubmit={saveLimit} aria-label='Member email change policy'>
+                <label>Daily email changes per member
+                    <input type='number' min={1} max={10} required value={limitDraft} disabled={limitBusy}
+                        onChange={event => setLimitDraft(event.target.value)} />
+                </label>
+                <p>Resets at midnight EAT. Applies to both member and admin-assisted requests. Each approved email change sends two confirmations.</p>
+                <button type='submit' disabled={limitBusy || Number(limitDraft) === data.email_change_limit}>Save email change limit</button>
+                {limitMessage && <p role='status'>{limitMessage}</p>}
+                {limitError && <p role='alert'>{limitError}</p>}
+            </form>}
             <label>
                 Request status{' '}
                 <select
