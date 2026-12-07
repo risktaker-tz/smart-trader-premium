@@ -322,9 +322,23 @@ const getProposal = async (creds, input, socketPromise) =>
 
 const buyContract = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
-        // Single controlled buy call. The intent is durably recorded BEFORE this
-        // function runs; if the response is lost the caller must reconcile, not
-        // blindly retry (no broker-side idempotency exists).
+        // Reauthorize with the socket already open so OTP/handshake latency cannot
+        // carry an old permission through to a new purchase. Nothing is sent if
+        // the deadline or decision is missing, invalid, unavailable, or expired.
+        let authorization;
+        try {
+            authorization = await input.authorize?.();
+        } catch {
+            authorization = { reason: 'unavailable' };
+        }
+        const deadline = authorization?.expiresAt;
+        if (!Number.isFinite(deadline) || deadline <= Date.now()) {
+            throw Object.assign(new Error('Premium purchase authorization ended before submission.'), {
+                purchaseAuthorization: authorization?.reason ?? (Number.isFinite(deadline) ? 'expired' : 'unavailable'),
+            });
+        }
+        // No await between the deadline check and the socket send. The caller
+        // recorded the intent; if the response is lost it must reconcile, not retry.
         const response = await sendDeriv(socket, { buy: input.proposal_id, price: input.max_price }, 15000);
         const b = response.buy || {};
         return {

@@ -1,0 +1,188 @@
+name: Verify and deploy Premium membership and Admin controls
+
+on:
+  push:
+    branches: [codex/premium-membership-controls-verify-a1b3331, codex/premium-membership-controls-production-a1b3331]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smart-traders-premium-production
+  cancel-in-progress: false
+
+env:
+  PREMIUM_BASE_PATH: /premium
+  APP_ID: '3558zVCzEQFe4ptsXiUHR'
+  SUPABASE_URL: 'https://udbvdzrjufeiftyzngea.supabase.co'
+  SUPABASE_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVkYnZkenJqdWZlaWZ0eXpuZ2VhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4MTg0MzAsImV4cCI6MjExMTM5NDQzMH0.6iFLLQNo_LvjXbWb9_Hk169VDVNoWsDMPu-TyxU8kXE'
+  LIVE_BASELINE: 'a1b33319c32da0af2782723b2a7131c052789389'
+
+jobs:
+  release:
+    if: github.repository == 'risktaker-tz/smart-trader-premium'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify exact Premium release scope
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF" == "refs/heads/codex/premium-membership-controls-verify-a1b3331" || "$GITHUB_REF" == "refs/heads/codex/premium-membership-controls-production-a1b3331" ]]
+          test "$(git rev-parse HEAD^)" = "$LIVE_BASELINE"
+          expected="$(printf '%s\n' .github/workflows/ci.yml .github/workflows/deploy-premium-membership-controls.yml api/__tests__/premium-admin-memberships.node.cjs api/__tests__/premium-contacts-validation.test.js api/__tests__/premium-expired-access.node.cjs api/__tests__/premium-purchase-wire.node.cjs api/__tests__/premium-rise-fall-worker.test.js api/_premium_handlers/_contact_validation.js api/_premium_handlers/_deriv.js api/_premium_handlers/_purchase_authorization.js api/_premium_handlers/_range_broker.js api/_premium_handlers/admin.js api/_premium_handlers/contacts.js api/_premium_handlers/me.js api/_premium_handlers/monitor.js api/_premium_handlers/range.js scripts/premium-admin-membership-renewal.pglite.cjs src/components/premium/PremiumContactIcon.tsx src/components/premium/__tests__/premium-expired-gate.spec.tsx src/components/premium/premium-gate.tsx src/pages/admin_tz/pages/premium/AdminContactsPage.tsx src/pages/admin_tz/pages/premium/PremiumClientsPage.tsx src/pages/admin_tz/pages/premium/PremiumOverviewPage.tsx src/pages/admin_tz/pages/premium/__tests__/premium-command-center.spec.tsx src/pages/admin_tz/pages/premium/premium-command-center.scss src/pages/marketing/MarketingApply.tsx src/pages/marketing/MarketingContact.tsx src/pages/marketing/MarketingHome.tsx src/pages/marketing/__tests__/marketing-contact-icons.spec.tsx src/utils/premium/api.ts src/utils/premium/contact-icon-upload.ts supabase/migrations/20261207102500_premium_purchase_authorization.sql supabase/migrations/premium/20261207100500_contact_channel_icons.sql supabase/migrations/premium/20261207102000_paid_membership_renewal.sql worker/src/rise-fall-session.ts)"
+          actual="$(git -c core.quotepath=false diff --name-only "$LIVE_BASELINE" HEAD | LC_ALL=C sort)"
+          test "$actual" = "$expected"
+          curl -fsS --max-time 15 'https://dsmarttraders.com/premium/release.json' |
+            jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'
+      - run: npm ci
+      - run: npx --no-install tsc --noEmit
+      - run: node --test scripts/test-premium-pwa.cjs
+      - run: node --test api/__tests__/premium-gold-rise-fall.node.cjs
+      - run: node --test api/__tests__/premium-affiliate-config.node.cjs
+      - run: node --test api/__tests__/premium-admin-memberships.node.cjs api/__tests__/premium-expired-access.node.cjs api/__tests__/premium-purchase-wire.node.cjs
+      - name: Verify release regressions
+        run: |
+          set -euo pipefail
+          tests=(
+            api/__tests__/premium-contacts-validation.test.js
+            src/components/premium/__tests__/premium-expired-gate.spec.tsx
+            src/pages/admin_tz/pages/premium/__tests__/premium-command-center.spec.tsx
+            src/pages/marketing/__tests__/marketing-contact-icons.spec.tsx
+            api/__tests__/premium-signal-lab-schedule.test.js
+            api/__tests__/premium-learning-materials.test.js
+            api/__tests__/premium-posts.test.js
+            api/__tests__/premium-rise-fall-worker.test.js
+            api/__tests__/premium-signal-lab-catalog.test.js
+            api/__tests__/premium-signal-lab-market-resilience.test.js
+            src/pages/admin_tz/pages/premium/__tests__/premium-settings.spec.tsx
+            src/hooks/__tests__/useDerivSignup.spec.tsx
+            src/app/__tests__/member-home-layout.spec.tsx
+            src/components/premium/__tests__/premium-membership-navigation.spec.tsx
+            src/utils/premium/__tests__/read-premium-access.spec.ts
+            src/utils/__tests__/version-check.spec.ts
+            src/components/layout/header/mobile-menu/__tests__/menu-content.spec.tsx
+            src/pages/admin_tz/__tests__/admin-layout.spec.tsx
+            src/pages/admin_tz/pages/premium/__tests__/admin-signal-lab.spec.tsx
+            src/components/premium/materials/__tests__/learning-materials.spec.tsx
+            src/pages/guides/__tests__/guides-page.spec.tsx
+            src/pages/home/__tests__/premium-home-status.spec.tsx
+            src/pages/home/__tests__/home.spec.tsx
+            src/pages/digit-trading-lab/__tests__/trading-view-full-view.spec.tsx
+            src/pages/digit-trading-lab/__tests__/card-reorder.spec.tsx
+            src/pages/digit-trading-lab/__tests__/trading-lab-contract-wiring.spec.ts
+            src/pages/digit-trading-lab/__tests__/premium-tool-sanitize.spec.ts
+            src/pages/main/__tests__/navigation-tabs.spec.ts
+            src/pages/marketing/__tests__/marketing-home-logo.spec.tsx
+            src/pages/signal-lab/__tests__/signal-lab.spec.tsx
+            worker/src/__tests__/premium-materials-dispatch.test.js
+          )
+          for test_file in "${tests[@]}"; do test -f "$test_file"; done
+          npx --no-install jest --runInBand --ci --coverage=false --runTestsByPath "${tests[@]}"
+      - name: Build the production candidate
+        run: |
+          WORKERS_CI_COMMIT_SHA="$GITHUB_SHA" npm run build
+          test -s dist/static/signal-lab/carousel-workspaces.webp
+          test -s dist/static/signal-lab/carousel-trading-lab.webp
+          test -s dist/static/signal-lab/carousel-materials.webp
+      - name: Verify candidate Worker bundle
+        run: npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
+      - name: Prepare exact rollback without changing trade execution
+        if: github.ref == 'refs/heads/codex/premium-membership-controls-production-a1b3331'
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/premium-restore" "$LIVE_BASELINE"
+          cd "$RUNNER_TEMP/premium-restore"
+          ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
+          WORKERS_CI_COMMIT_SHA="$LIVE_BASELINE" npm run build
+          npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
+      - name: Confirm exact production baseline and required binding secrets
+        if: github.ref == 'refs/heads/codex/premium-membership-controls-production-a1b3331'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 20 'https://dsmarttraders.com/premium/release.json' |
+            jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'
+          curl -fsS --max-time 20 'https://dsmarttraders.com/premium/api/premium/healthz' |
+            jq -e '.ok == true and .runtime == "cloudflare-worker"'
+          curl -fsS --max-time 20 "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/smart-traders-premium/settings"             -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+            jq -e '.success and (.result.bindings | any(.name == "SUPABASE_SERVICE_ROLE_KEY" and .type == "secret_text")) and (.result.bindings | any(.name == "PREMIUM_ENCRYPTION_KEY" and .type == "secret_text"))'
+      - name: Deploy the verified Premium release
+        if: github.ref == 'refs/heads/codex/premium-membership-controls-production-a1b3331'
+        id: deploy
+        timeout-minutes: 3
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
+      - name: Verify revision, auth fences, and unchanged public settings
+        if: github.ref == 'refs/heads/codex/premium-membership-controls-production-a1b3331'
+        id: smoke
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          main=https://dsmarttraders.com
+          base="$main/premium"
+          revision=''
+          for attempt in {1..12}; do
+            revision="$(curl -fsS --max-time 15 "$base/release.json?verify=$GITHUB_SHA-$attempt" | jq -r '.commit' || true)"
+            if [ "$revision" = "$GITHUB_SHA" ]; then break; fi
+            sleep 5
+          done
+          test "$revision" = "$GITHUB_SHA"
+          curl -fsS --max-time 20 "$base/api/premium/healthz" | jq -e '.ok == true and .runtime == "cloudflare-worker"'
+          curl -fsS --max-time 20 "$base/api/premium/config" | jq -e '.. | objects | select(.min_autonomous_seconds? == 900 and (.gold_min_autonomous_seconds? | type == "number" and . >= 300))'
+          affiliate_headers="$(mktemp)"
+          curl -fsS --max-time 20 -D "$affiliate_headers" "$base/api/premium/config?view=affiliate" |
+            jq -e 'keys == ["affiliate_link"] and (.affiliate_link | type == "string" and startswith("https://"))'
+          grep -qi '^cache-control:.*no-store' "$affiliate_headers"
+          rm -f "$affiliate_headers"
+          curl -fsS --max-time 20 "$base/api/premium/contacts" |
+            jq -e '(.channels // .contacts) | type == "array" and all(.[]; has("private_admin_note") | not)'
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$base/api/premium/me")" = 401
+          curl -fsS --max-time 20 "$base/manifest.json" | jq -e '.id == "/premium/" and .scope == "/premium/" and .start_url == "/premium/?source=premium-launcher"'
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{redirect_url}' "$base/?source=premium-launcher")" = "$base/home#home"
+          for page in "$base/" "$base/home" "$base/guides" "$base/materials" "$base/adminTZ"; do
+            curl -fsS --max-time 20 "$page" -o /dev/null
+          done
+          curl -fsS --max-time 20 "$main/manifest.json" | jq -e '.id == "/" and .scope == "/"'
+          for action in signal-lab signal-lab-runs rise-fall posts materials; do
+            test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$base/api/premium/$action")" = 401
+          done
+          test "$(curl -sS --max-time 20 -X POST -H 'Content-Type: application/json' -d '{"action":"list"}'             -o /dev/null -w '%{http_code}' "$base/api/premium/signal-lab")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$base/api/premium/materials?asset=advanced-price-action&kind=card&theme=light&index=0")" = 401
+          for asset in carousel-workspaces.webp carousel-trading-lab.webp carousel-materials.webp; do
+            file="$(mktemp)"
+            curl -fsS --max-time 15 "$base/static/signal-lab/$asset" -o "$file"
+            cmp "$file" "dist/static/signal-lab/$asset"
+            rm -f "$file"
+          done
+      - name: Restore previous Premium revision if smoke fails
+        if: failure() && (steps.deploy.outcome == 'success' || steps.deploy.outcome == 'failure') && steps.smoke.outcome != 'success'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          observed="$(curl -fsS --max-time 20 'https://dsmarttraders.com/premium/release.json' | jq -r '.commit')"
+          if [ "$observed" != "$GITHUB_SHA" ]; then
+            echo 'Rollback skipped: could not confirm the failed candidate is still live.'
+            exit 1
+          fi
+          cd "$RUNNER_TEMP/premium-restore"
+          npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
+          for attempt in {1..12}; do
+            if curl -fsS --max-time 10 "https://dsmarttraders.com/premium/release.json?restore=$GITHUB_SHA-$attempt" |
+              jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'; then exit 0; fi
+            sleep 5
+          done
+          echo 'Rollback revision was not independently confirmed.'
+          exit 1

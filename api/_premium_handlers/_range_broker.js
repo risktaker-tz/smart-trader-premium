@@ -6,6 +6,7 @@
  * Every response records broker-accepted timestamps; nothing is assumed.
  */
 const deriv = require('./_deriv');
+const { authorizePurchase } = require('./_purchase_authorization');
 const { normalizeContractFamilies } = require('../../src/lib/range-trader/contract-catalog');
 
 const toMs = (seconds) => (seconds == null ? null : Number(seconds) * 1000);
@@ -200,7 +201,12 @@ class DerivBroker {
     async buy(proposalId, maxPrice) {
         try {
             const b = await this.withSocket(socket => deriv.buyContract(this.creds,
-                { proposal_id: proposalId, max_price: maxPrice }, Promise.resolve(socket)));
+                {
+                    proposal_id: proposalId, max_price: maxPrice,
+                    authorize: () => this.supabase && this.creds.userId
+                        ? authorizePurchase(this.supabase, { userId: this.creds.userId, engine: 'range' })
+                        : { reason: 'unavailable' },
+                }, Promise.resolve(socket)));
             return {
                 contract_id: b.contract_id,
                 buy_price: b.buy_price,
@@ -211,7 +217,7 @@ class DerivBroker {
             };
         } catch (e) {
             // Transport-level failure: outcome unknown, never blindly retried.
-            if (e?.brokerRateLimited || (e?.derivCode && !e.timeout)) {
+            if (e?.purchaseAuthorization || e?.brokerRateLimited || (e?.derivCode && !e.timeout)) {
                 throw Object.assign(e, { brokerRejected: true });
             }
             if ((e && e.timeout) || (e && /timed out|connection/i.test(String(e.message)))) {
