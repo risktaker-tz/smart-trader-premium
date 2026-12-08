@@ -11,7 +11,7 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/premium/custom-logos/gilded-porcelain-512-install-maskable.png",
+      "src": "/premium/custom-logos/gilded-porcelain-512-install-fullbleed-maskable.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
