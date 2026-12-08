@@ -22,6 +22,7 @@ type Signal = {
 };
 type Feed = { signals: Signal[]; has_more: boolean };
 type Group = {
+    independent_limits?: boolean;
     id: string; signal_id: string; connection_id: string; trade_limit: number; take_profit: number | null;
     stop_loss: number | null; stop_reason: string | null;
 };
@@ -364,8 +365,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const pendingKey = selected ? 'premium-signal-lab-start:' + selected.id : '';
     const pendingStart = selected && selected.id === pendingId
         ? requestIds.current[pendingKey] ?? readPending(pendingKey) : undefined;
-    const group = selectedGroups.find(item => item.signal_id === selected?.id) ??
-        runs.groups.find(item => item.signal_id === selected?.id);
+    const group = selectedGroups.find(item => item.signal_id === selected?.id && !item.independent_limits) ??
+        runs.groups.find(item => item.signal_id === selected?.id && !item.independent_limits);
     // The global account switcher is the only account selector. Never infer
     // an account from a signal, an existing run, or the first saved link.
     const matching = headerAccountLoginId ? connections?.filter(conn => conn.loginid === headerAccountLoginId) : undefined;
@@ -520,7 +521,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         const old = requestIds.current[key] ?? readPending(key);
         if (old) {
             if (!matchesPendingAccount(old, connection)) return;
-        } else if (groupMismatch || group?.stop_reason || durationProblem ||
+        } else if (groupMismatch || durationProblem ||
             !durationUnit || Date.now() >= Date.parse(selected.closes_at)) return;
 
         sending.current = true;
@@ -531,11 +532,9 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             const payload = {
                 action: 'start', signal_id: selected.id, revision: selected.revision, connection_id: connection.id, account_loginid: connection.loginid,
                 direction, mode, add_layer: Boolean(group),
+                ...(group ? { independent_layer_limits: true } : {}),
                 ...(group && mode === 'force_sync' ? { force_sync_layer_timing: true } : {}),
-                duration_value: durationNumber, duration_unit: durationUnit, settings: {
-                    ...settings,
-                    ...(group ? { tradeLimit: group.trade_limit, takeProfit: group.take_profit ?? 0, stopLoss: group.stop_loss ?? 0 } : {}),
-                },
+                duration_value: durationNumber, duration_unit: durationUnit, settings: { ...settings },
             };
             const stored = old ?? { id: newId(), payload };
             requestIds.current[key] = stored;
@@ -733,11 +732,11 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                             <legend>Trade Settings</legend>
                             <section className='signal-lab__settings-group' aria-label='Stake & limits'>
                                 <h3>Stake &amp; limits</h3>
+                                {group && <p>These settings apply only to the new layer.</p>}
                                 <div className='premium-grid-2'>
                                     {selectSetting('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
                                     {settings.stakeMode === 'percentage' ? num('percentageStake', 'Balance percentage') : num('baseStake', 'Basic stake')}
-                                    {!group ? <>{num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}</>
-                                        : <p className='signal-lab__shared-limits'>Shared limits: {group.trade_limit || 'No trade cap'} · TP {group.take_profit ?? 'Off'} · SL {group.stop_loss ?? 'Off'}</p>}
+                                    {num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}
                                 </div>
                             </section>
                             <section className='signal-lab__settings-group' aria-label='Money management'>
@@ -801,9 +800,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__start' disabled={busy || closed}>
                             <legend>Start / Stop</legend>
                             {accountProblem && <p className='signal-lab__constraint' role='status'>{accountProblem}</p>}
-                            {group?.stop_reason && <p>{messageByReason[group.stop_reason] ?? 'Shared limits reached.'}</p>}
                             <button type='button' className='premium-btn premium-btn--primary signal-lab__start-action' onClick={() => void start()}
-                                disabled={Boolean(pendingStart) || Boolean(group?.stop_reason) || Boolean(accountProblem) || Boolean(durationProblem)}>{group ? 'Add layer' : 'Start signal'}</button>
+                                disabled={Boolean(pendingStart) || Boolean(accountProblem) || Boolean(durationProblem)}>{group ? 'Add layer' : 'Start signal'}</button>
                         </fieldset>
                     </div>
                     {pendingStart && <>

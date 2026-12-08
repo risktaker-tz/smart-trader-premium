@@ -398,6 +398,37 @@ test('requests new timing only when the member enables Force Sync on Add layer',
     expect(writes[1]).toMatchObject({ add_layer: true, mode: 'force_sync', force_sync_layer_timing: true, duration_value: 15, duration_unit: 'm' });
 });
 
+test('each added layer sends its own editable limits, even after the original group stops', async () => {
+    const base = { id: 'base', signal_id: signal.id, connection_id: connection.id, trade_limit: 3,
+        take_profit: 4, stop_loss: 5, stop_reason: 'trade_limit', independent_limits: false };
+    const other = { ...base, id: 'other', connection_id: 'unrelated-new-group', independent_limits: true };
+    request.mockImplementation(async (path, opts) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (opts?.method === 'POST') return { ok: true, data: { id: 'new-layer', armed: true } };
+        return { ok: true, data: { groups: [other, base], layers: [], has_more: false } };
+    });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
+    const first = await screen.findByRole('button', { name: 'Add layer' });
+    expect((first as HTMLButtonElement).disabled).toBe(false);
+    for (const [label, value] of [['Take profit', '20'], ['Stop loss', '8'], ['Trade limit', '6']]) {
+        const field = screen.getByLabelText(label) as HTMLInputElement;
+        expect(field.disabled).toBe(false);
+        fireEvent.change(field, { target: { value } });
+    }
+    fireEvent.click(first);
+    await screen.findByText('Layer started. It will wait for its eligible entry.');
+    await waitFor(() => expect((first as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.change(screen.getByLabelText('Trade limit'), { target: { value: '2' } });
+    fireEvent.click(first);
+    await waitFor(() => expect(request.mock.calls.filter(([, o]) => o?.method === 'POST')).toHaveLength(2));
+    const requests = request.mock.calls.filter(([, o]) => o?.method === 'POST').map(([, o]) => o.body);
+    expect(requests[0]).toMatchObject({ add_layer: true, independent_layer_limits: true, settings: { takeProfit: 20, stopLoss: 8, tradeLimit: 6 } });
+    expect(requests[1]).toMatchObject({ settings: { takeProfit: 20, stopLoss: 8, tradeLimit: 2 } });
+    expect(requests[0].request_id).not.toBe(requests[1].request_id);
+});
+
 test('a refreshed account cannot retarget an unconfirmed Start or its existing run', async () => {
     const real = { ...connection, id: 'real-connection', loginid: 'CR909', is_virtual: false };
     let writes = 0;

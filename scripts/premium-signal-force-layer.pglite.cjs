@@ -89,3 +89,57 @@ test('new explicitly selected Force Sync layers use the member clock and retain 
     assert.ok(+(await result(legacy.id)).scheduled_entry > Date.now());
     assert.equal((await single('SELECT stop_reason FROM premium_signal_lab_groups WHERE id=$1',[fast.group_id])).stop_reason,'trade_limit');
 });
+
+test('independent limits do not leak between new layers or change the original shared group', async t => {
+    const db = new PGlite();
+    t.after(() => db.close());
+    await db.exec(schema);
+    await db.exec(`ALTER TABLE premium_signal_lab_groups
+        ADD CONSTRAINT premium_signal_lab_groups_signal_id_user_id_key UNIQUE (signal_id,user_id)`);
+    await db.exec(migration);
+    const caps = (limit, tp, sl) => ({ baseStake: 1, tradeLimit: limit, takeProfit: tp, stopLoss: sl });
+    const main = caps(3, 50, 25);
+    const one = caps(1, 20, 9);
+    const two = caps(4, 2, 12);
+    const q = async (sql, args) => (await db.query(sql, args)).rows[0];
+    const enroll = (i, mode, add, settings) => q(
+        "SELECT fn_enroll_premium_signal_lab($1,$2,1,$3,$4,'CALL',$5,$6,$7,15,'m','VRT12345') AS run",
+        [u,s,request(i),c,mode,add,settings]).then(a => a.run);
+    const original = await enroll(20,'synchronized',false,main);
+    const previous = await enroll(21,'synchronized',true,main);
+    const newMigration = fs.readFileSync('supabase/migrations/premium/20261208193149_signal_lab_independent_layer_limits.sql','utf8');
+    await db.exec(newMigration);
+    const first = await enroll(22,'synchronized_independent_layer',true,one);
+    const second = await enroll(23,'force_sync_independent_layer',true,two);
+    assert.notEqual(first.group_id,original.group_id);
+    assert.notEqual(first.group_id,second.group_id);
+    assert.equal(original.group_id,previous.group_id);
+    assert.equal((await enroll(21,'synchronized',true,main)).id,previous.id);
+    assert.equal((await enroll(23,'force_sync_independent_layer',true,two)).id,second.id);
+    await assert.rejects(enroll(23,'force_sync_independent_layer',true,one), {code:'22023'});
+    await assert.rejects(enroll(24,'synchronized_independent_layer',false,one), {code:'22023'});
+    const limits = id => q('SELECT independent_limits, trade_limit, take_profit, stop_loss, stop_reason FROM premium_signal_lab_groups WHERE id=$1',[id]);
+    for (const [run,expected] of [[original,main],[first,one],[second,two]]) {
+        const row = await limits(run.group_id);
+        assert.deepEqual([row.trade_limit,+row.take_profit,+row.stop_loss],[expected.tradeLimit,expected.takeProfit,expected.stopLoss]);
+    }
+    const config = id => q('SELECT strategy_config,scheduled_entry FROM bot_sessions WHERE id=$1',[id]);
+    assert.equal((await config(first.id)).strategy_config.forceSync,false);
+    assert.equal((await config(second.id)).strategy_config.signal_force_layer_v2,true);
+    assert.equal(+(await config(first.id)).scheduled_entry, +(await config(original.id)).scheduled_entry);
+    const settle = async (run, id, profit) => {
+        await db.query(`INSERT INTO broker_contracts(session_id,user_id,loginid,broker_contract_id,status,symbol,contract_type,stake,purchase_time)
+                        VALUES($1,$2,'VRT12345',$3,'open','R_100','CALL',1,now())`,[run.id,u,id]);
+        return q("SELECT fn_settle_premium_signal_lab($1,'VRT12345',$2,$3,clock_timestamp(),2,false,NULL::numeric) AS ok",[run.id,id,profit]);
+    };
+    assert.equal((await settle(first,'independent-limit',1)).ok,true);
+    assert.equal((await limits(first.group_id)).stop_reason,'trade_limit');
+    assert.equal((await limits(second.group_id)).stop_reason,null);
+    assert.equal((await limits(original.group_id)).stop_reason,null);
+    assert.equal((await settle(second,'independent-profit',2)).ok,true);
+    assert.equal((await limits(second.group_id)).stop_reason,'take_profit');
+    const third = await enroll(25,'synchronized_independent_layer',true,caps(10,100,1));
+    assert.equal((await settle(third,'independent-loss',-1)).ok,true);
+    assert.equal((await limits(third.group_id)).stop_reason,'stop_loss');
+    assert.equal((await limits(original.group_id)).stop_reason,null);
+});

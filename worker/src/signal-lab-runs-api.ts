@@ -70,9 +70,9 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         const page = Number(url.searchParams.get('page') ?? 0);
         if ((signalId && !UUID.test(signalId)) || !Number.isInteger(page) || page < 0 || page > 10_000) return fail('Invalid signal or page.', 400);
         const groupQuery = client.from('premium_signal_lab_groups')
-            .select('id,signal_id,connection_id,trade_limit,take_profit,stop_loss,stop_reason,created_at')
+            .select('id,signal_id,connection_id,trade_limit,take_profit,stop_loss,stop_reason,created_at,independent_limits')
             .eq('user_id', user.id);
-        if (signalId) groupQuery.eq('signal_id', signalId);
+        if (signalId) groupQuery.eq('signal_id', signalId).order('independent_limits', { ascending: true });
         const { data: foundGroups, error } = await groupQuery.order('created_at', { ascending: false })
             .order('id', { ascending: false }).range(page * 20, (page + 1) * 20);
         if (error) return fail('Could not load your Signal Lab runs.', 503);
@@ -156,6 +156,11 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         (!forceLayerTiming || input.mode !== 'force_sync' || input.add_layer !== true)) {
         return fail('Invalid Force Sync layer settings.', 400);
     }
+    const independentLimits = input.independent_layer_limits === true;
+    if (input.independent_layer_limits !== undefined && (!independentLimits || input.add_layer !== true ||
+        (input.mode === 'force_sync' && !forceLayerTiming))) {
+        return fail('Invalid independent layer settings.', 400);
+    }
     const hasDuration = input.duration_value !== undefined || input.duration_unit !== undefined;
     if (input.account_loginid !== undefined &&
         (typeof input.account_loginid !== 'string' || !LOGIN_ID.test(input.account_loginid))) {
@@ -213,7 +218,9 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
     const { data, error } = await client.rpc('fn_enroll_premium_signal_lab', {
         p_user_id: user.id, p_signal_id: input.signal_id, p_signal_revision: input.revision, p_request_id: input.request_id,
         p_connection_id: input.connection_id, p_direction: input.direction,
-        p_mode: forceLayerTiming ? 'force_sync_layer_v2' : input.mode,
+        p_mode: independentLimits
+            ? forceLayerTiming ? 'force_sync_independent_layer' : 'synchronized_independent_layer'
+            : forceLayerTiming ? 'force_sync_layer_v2' : input.mode,
         p_add_layer: input.add_layer, p_settings: settings,
         p_duration_value: hasDuration ? input.duration_value : null,
         p_duration_unit: hasDuration ? input.duration_unit : null,
@@ -221,7 +228,7 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
     });
     if (error?.code === '42501') return fail('Active Premium membership required.', 403);
     if (error?.code === '40001') return fail('The admin updated the signal. Review it again before starting.', 409);
-    if (error?.code === '55000') return fail('This enrollment or layer is no longer available. Refresh the signal and check your shared limits.', 409);
+    if (error?.code === '55000') return fail('This enrollment or layer is no longer available. Refresh the signal and check your settings.', 409);
     if (error?.code === '22023') return fail('Check your linked account and Start settings.', 400);
     if (error || !data?.id) return fail('Could not confirm Start. Retry the same request.', 503);
     if (!await confirmArm(namespace, data.id, user.id)) return fail('Layer saved but not confirmed armed. Retry the same request.', 503);
