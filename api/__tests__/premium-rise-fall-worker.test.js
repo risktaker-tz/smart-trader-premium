@@ -154,6 +154,11 @@ function setup() {
             proposals.push(input);
             const rejection = typeof quoteError === 'function' ? quoteError(input) : quoteError;
             if (rejection) throw rejection;
+            if (input.force_sync_exact) {
+                const period = input.force_sync_period_seconds * 1_000;
+                const expiry = (Math.floor((input.force_sync_start_ms ?? now) / period) + 1) * period;
+                return { id: 'quote', ask_price: input.amount, expiry_time: expiry, target_expiry_time: expiry };
+            }
             return { id: 'quote', ask_price: input.amount, expiry_time: matchFixedExpiry && input.date_expiry ? input.date_expiry * 1000 : now + 1800000 };
         },
         buyContract: async (creds, input) => {
@@ -1311,4 +1316,74 @@ test('a temporary connection failure retries only after the daily boundary', asy
     } finally {
         now = previous;
     }
+});
+
+test.each([['15-minute Rise/Fall', 'TEST', 15], ['5-minute Gold', 'frxXAUUSD', 5]])(
+    'new %s Force Sync buys only a confirmed exact expiry and sleeps until settlement', async (_, symbol, minutes) => {
+        const env = setup();
+        const layer = env.session('new-exact', true);
+        const duration = minutes * 60;
+        const period = duration * 1000;
+        now = Math.ceil(now / period) * period + 17_000;
+        const boundary = now - (now % period) + period;
+        Object.assign(layer.state, { symbol, created_at: new Date(now).toISOString(), duration_seconds: duration, max_trades: 1,
+            strategy_config: { ...config, ...(minutes === 5 ? { goldRiseFall: true } : {}), duration: minutes,
+                unit: 'm', exactForceSyncV2: true, forceSync: true, tradeLimit: 1 } });
+        await layer.command('arm');
+        await layer.tick();
+        expect(env.buys).toHaveLength(1);
+        expect(env.buys[0].account).toBe('VR123456');
+        expect(env.proposals[0]).toMatchObject({ force_sync_period_seconds: duration, force_sync_exact: true });
+        expect(layer.alarm).toBe(boundary);
+        env.contractStatuses.set(env.buys[0].id, { contract_id: env.buys[0].id, status: 'won', profit: 1 });
+        now = boundary;
+        await layer.tick();
+        expect(env.buys).toHaveLength(1);
+        expect(layer.state.status).toBe('stopped');
+        expect(layer.alarm).toBeNull();
+    }
+);
+
+test('new Gold Force Sync defers once rather than buying an unaligned full-duration substitute', async () => {
+    const env = setup();
+    const layer = env.session('new-gold-exact-defer', false);
+    const period = 300000;
+    now = Math.ceil(now / period) * period + 17_000;
+    const boundary = now - (now % period) + period;
+    Object.assign(layer.state, { symbol: 'frxXAUUSD', created_at: new Date(now).toISOString(), duration_seconds: 300,
+        strategy_config: { ...config, goldRiseFall: true, duration: 5, unit: 'm', exactForceSyncV2: true, forceSync: true } });
+    env.setQuoteError(() => Object.assign(new Error('Deriv refused this remainder'),
+        { derivCode: 'ContractBuyValidationError', derivField: 'duration' }));
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(env.proposals).toHaveLength(1);
+    expect(layer.alarm).toBe(boundary);
+    expect(layer.state.scheduled_entry).toBe(new Date(boundary).toISOString());
+    env.setQuoteError(undefined);
+    now = boundary;
+    layer.restart();
+    await layer.tick();
+    expect(env.proposals[1]).toMatchObject({ force_sync_exact: true, force_sync_start_ms: boundary });
+    expect(env.buys[0].account).toBe('CR123456');
+    expect(layer.alarm).toBe(boundary + period);
+});
+
+test('new Gold Force Sync uses the full selected duration after a confirmed settlement', async () => {
+    const env = setup();
+    const layer = env.session('new-gold-exact-next', true);
+    const period = 300000;
+    now = Math.ceil(now / period) * period;
+    Object.assign(layer.state, { symbol: 'frxXAUUSD', created_at: new Date(now).toISOString(), duration_seconds: 300,
+        strategy_config: { ...config, goldRiseFall: true, duration: 5, unit: 'm', exactForceSyncV2: true, forceSync: true } });
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.buys).toHaveLength(1);
+    const next = layer.alarm;
+    env.contractStatuses.set(env.buys[0].id, { contract_id: env.buys[0].id, status: 'lost', profit: -1 });
+    now = next + 1700;
+    await layer.tick();
+    expect(env.proposals[1]).toMatchObject({ duration: 5, duration_unit: 'm', gold_rise_fall: true });
+    expect(env.proposals[1]).not.toHaveProperty('force_sync_exact');
+    expect(env.buys).toHaveLength(2);
 });

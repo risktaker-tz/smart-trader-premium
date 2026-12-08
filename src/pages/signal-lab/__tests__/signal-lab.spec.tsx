@@ -780,6 +780,38 @@ test('shows a failed Force Sync attempt and pages scheduled and open layers with
     await within(live).findByText('Waiting for entry');
 });
 
+test('shows the selected timeframe and actual open stake, with a local clock up to broker expiry', async () => {
+    jest.useFakeTimers({ now: new Date('2099-01-01T02:59:58Z') });
+    try {
+        const expiry = '2099-01-01T03:00:00Z';
+        const base = { status: 'running', force_sync: true, symbol: 'R_75', contract_type: 'PUT', duration_seconds: 900, currency: 'USD' };
+        const open = { session_id: '00000000-0000-4000-8000-0000a1b2c3d4', group_id: 'a', arm_confirmed: true,
+            open_contract: { expiry_time: expiry, stake: 2.75 }, session: base };
+        const scheduled = { ...open, session_id: 'waiting-layer', open_contract: null,
+            session: { ...base, duration_seconds: 300, status: 'ready', scheduled_entry: '2099-01-01T03:05:00Z' } };
+        request.mockImplementation(async (path) => path === '/signal-lab'
+            ? { ok: true, data: { signals: [], has_more: false } }
+            : { ok: true, data: { groups: [], layers: [open, scheduled], recent: [], has_more: false } });
+        render(<SignalLab />);
+        const live = within(screen.getByRole('region', { name: 'Live Trades' }));
+        expect(await live.findByText('a1b2c3d4')).toBeVisible();
+        expect(live.getByText('15 minutes')).toBeVisible();
+        expect(live.getByText('5 minutes')).toBeVisible();
+        expect(live.getByText(/2\.75/)).toBeVisible();
+        expect(live.getByText('Scheduled entry')).toBeVisible();
+        expect(live.getByText('Contract expiry').nextElementSibling?.querySelector('time')?.dateTime).toBe(expiry);
+        expect(live.getByRole('timer')).toHaveTextContent('00:02 remaining');
+        const requestsBefore = request.mock.calls.length;
+        act(() => jest.advanceTimersByTime(1000));
+        expect(live.getByRole('timer')).toHaveTextContent('00:01 remaining');
+        act(() => jest.advanceTimersByTime(1000));
+        expect(live.queryByRole('timer')).toBeNull();
+        expect(live.getByText('Awaiting settlement')).toBeVisible();
+        expect(live.queryByText('Force Sync')).toBeNull();
+        expect(request.mock.calls).toHaveLength(requestsBefore);
+    } finally { jest.useRealTimers(); }
+});
+
 test('uses one responsive top refresh for feed, connections, live trades and the selected signal', async () => {
     let pending = false;
     const resolvers: (() => void)[] = [];
@@ -873,15 +905,15 @@ test('requires review and explicit confirmation, and sends the actual resale off
     resaleMock(body => body.action === 'resale_quote' ? { ok: true, data: { quote: { sell_price: 5 }, offer_id: resaleOfferId } }
         : { ok: true, data: { sold: true } });
     render(<SignalLab headerAccountLoginId={connection.loginid} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Check resale offer' }));
-    expect(await screen.findByText(/Deriv resale offer: USD\s5\.00/)).toBeVisible();
-    expect(screen.getByText(/Profit\/loss at this offer: -USD\s2\.50/)).toBeVisible();
+    const offer = await screen.findByRole('button', { name: /Resale offer: -USD\s2\.50/ });
+    expect(offer).toBeEnabled();
     expect(screen.queryByRole('button', { name: 'Confirm sale' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Review sale' }));
+    fireEvent.click(offer);
+    expect(screen.getByText(/Deriv resale price: USD\s5\.00/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(resaleRequests()).toEqual([{ action: 'resale_quote', id: resaleLayerId, contract_id: resalePositionId,
         account_loginid: connection.loginid }]);
-    fireEvent.click(screen.getByRole('button', { name: 'Review sale' }));
+    fireEvent.click(screen.getByRole('button', { name: /Resale offer: -USD\s2\.50/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm sale' }));
     expect(await screen.findByText(/Sale confirmed/)).toBeVisible();
     expect(resaleRequests()[1]).toEqual({ action: 'resale_sell', id: resaleLayerId, contract_id: resalePositionId,
@@ -894,17 +926,16 @@ test('withdraws the quote and confirmation when the selected account changes or 
         { ...resaleLayer, session_id: 'expired', open_contract: { ...resaleLayer.open_contract, expiry_time: '2000-01-01T00:00:00Z' } },
     ]);
     const view = render(<SignalLab headerAccountLoginId={connection.loginid} />);
-    const check = await screen.findByRole('button', { name: 'Check resale offer' });
-    expect(screen.getAllByRole('button', { name: 'Check resale offer' })).toHaveLength(1);
-    fireEvent.click(check);
-    fireEvent.click(await screen.findByRole('button', { name: 'Review sale' }));
+    const offer = await screen.findByRole('button', { name: /Resale offer: \+USD\s0\.25/ });
+    expect(screen.getAllByRole('button', { name: /Resale offer:/ })).toHaveLength(1);
+    fireEvent.click(offer);
     view.rerender(<SignalLab headerAccountLoginId='another-account' />);
     expect(screen.queryByRole('button', { name: 'Confirm sale' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Check resale offer' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Resale offer/i })).toBeNull();
     expect(resaleRequests()).toHaveLength(1);
 });
 
-test('distinguishes absent and unavailable quotes, refuses zero, and does not retry an ambiguous sale', async () => {
+test('uses one unavailable label for absent, failed and zero quotes; never retries an ambiguous sale', async () => {
     let lookup = 0;
     resaleMock(body => {
         if (body.action === 'resale_sell') return { ok: false, status: 502, data: { code: 'sale_outcome_unknown' } };
@@ -916,19 +947,16 @@ test('distinguishes absent and unavailable quotes, refuses zero, and does not re
         ][lookup++];
     });
     render(<SignalLab headerAccountLoginId={connection.loginid} />);
-    const check = await screen.findByRole('button', { name: 'Check resale offer' });
-    fireEvent.click(check);
-    await screen.findByText('Deriv resale offer temporarily unavailable.');
-    fireEvent.click(check);
-    await screen.findByText('Deriv is not offering resale for this contract.');
-    fireEvent.click(check);
-    await screen.findByText('Deriv has no positive resale offer for this contract.');
-    expect(screen.queryByRole('button', { name: 'Review sale' })).toBeNull();
-    fireEvent.click(check);
-    fireEvent.click(await screen.findByRole('button', { name: 'Review sale' }));
+    for (let attempt = 0; attempt < 3; attempt++) {
+        expect(await screen.findByRole('button', { name: 'Resale offer not available' })).toBeDisabled();
+        expect(screen.queryByRole('button', { name: 'Confirm sale' })).toBeNull();
+        expect(resaleRequests()).toHaveLength(attempt + 1);
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    }
+    fireEvent.click(await screen.findByRole('button', { name: /Resale offer: -USD\s1\.50/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm sale' }));
     await screen.findByText(/Sale could not be confirmed/);
-    expect(screen.queryByRole('button', { name: 'Check resale offer' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Resale offer/i })).toBeNull();
     expect(resaleRequests().filter(body => body.action === 'resale_sell')).toHaveLength(1);
 });
 
@@ -953,11 +981,11 @@ test('automatically checks a visible open contract once and does not fan out to 
             { ...resaleLayer, session_id: 'second', open_contract: { ...resaleLayer.open_contract, id: 'second-position' } },
         ]);
         render(<SignalLab headerAccountLoginId={connection.loginid} />);
-        await waitFor(() => expect(screen.getAllByRole('button', { name: 'Check resale offer' })).toHaveLength(2));
+        await waitFor(() => expect(screen.getAllByRole('button', { name: 'Loading resale offer…' })).toHaveLength(2));
         expect(resaleRequests()).toHaveLength(0);
         expect(observers).toHaveLength(2);
         act(() => observers[0].emit());
-        await screen.findByText(/Deriv resale offer/);
+        await screen.findByRole('button', { name: /Resale offer: -USD\s2\.50/ });
         act(() => observers[0].emit());
         await act(async () => { await new Promise(resolve => setTimeout(resolve, 475)); });
         expect(resaleRequests()).toEqual([{ action: 'resale_quote', id: resaleLayerId, contract_id: resalePositionId,

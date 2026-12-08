@@ -69,6 +69,7 @@ const entryMessages: Record<string, string> = {
     rise_fall_connection: 'Deriv connection unavailable · retrying before purchase',
     rise_fall_quote: 'Deriv quote unavailable · retrying before purchase',
     rise_fall_quote_rejected: 'Deriv rejected the requested quote',
+    rise_fall_exact_sync_waiting: 'Force Sync · waiting for the next candle boundary',
     rise_fall_sync_rejected: 'Deriv rejected the Force Sync quote · no new order sent',
     rise_fall_scheduled_entry_missing: 'Scheduled entry could not be verified · no order sent',
     rise_fall_scheduled_entry_expired: 'Scheduled entry window missed · no order sent',

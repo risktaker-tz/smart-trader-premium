@@ -37,6 +37,7 @@ test('database atomically schedules the next UTC boundary and fences only the sc
                 ('00000000-0000-4000-8000-000000000002','00000000-0000-4000-8000-000000000001','VRTC100001',true,'USD','active');
         `);
         await db.exec(readFileSync(migration, 'utf8'));
+        await db.exec(readFileSync('supabase/migrations/premium/20261208210000_rise_fall_exact_force_sync.sql', 'utf8'));
         const read = async (sql, params) => (await db.query(sql, params)).rows[0].result;
         const start = (request, config, duration = 86400) => read(`
             SELECT to_jsonb(fn_start_premium_rise_fall('00000000-0000-4000-8000-000000000001',
@@ -93,6 +94,14 @@ test('database atomically schedules the next UTC boundary and fences only the sc
         await db.query("UPDATE app_settings SET value='600' WHERE key='premium_min_autonomous_seconds'");
         await assert.rejects(start(20, opts, 300), { code: '22023' });
         assert.ok((await start(21, opts, 600)).scheduled_entry);
+
+        const exact = { forceSync: true, exactForceSyncV2: true };
+        await db.query("UPDATE app_settings SET value='900' WHERE key='premium_min_autonomous_seconds'");
+        await assert.rejects(start(22, exact, 899), { code: '22023' });
+        const configured = await start(23, exact, 900);
+        assert.equal(configured.scheduled_entry, null);
+        assert.equal(configured.strategy_config.exactForceSyncV2, true);
+        assert.ok(await claim(configured.id));
 
         const synced = await start(11, { forceSync: true, scheduledEntryV1: true });
         assert.equal(synced.scheduled_entry, null);

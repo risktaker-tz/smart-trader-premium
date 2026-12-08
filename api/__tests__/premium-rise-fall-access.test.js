@@ -130,7 +130,7 @@ test('Force Sync off arms only a persisted schedule and returns its entry time',
     assert.equal((await scheduled.start({ ...start, duration: 5, unit: 'm' })).status, 400);
 });
 
-test('scheduled manual Rise/Fall follows the admin minimum without lowering the existing Force Sync minimum', async () => {
+test('scheduled and Force Sync Rise/Fall both use the configured admin minimum', async () => {
     const owned = connection('CR123456', false);
     const due = '2026-12-08T00:00:00.000Z';
     const fixture = setup('active', [owned], due, '300');
@@ -138,7 +138,12 @@ test('scheduled manual Rise/Fall follows the admin minimum without lowering the 
     assert.equal((await fixture.start(order(20, 4))).status, 400);
     assert.equal((await fixture.start(order(21, 5))).status, 202);
     assert.equal((await fixture.start(order(22, 15))).status, 202);
-    assert.equal((await fixture.start(order(23, 15, true))).status, 400);
-    assert.deepEqual(fixture.requests.map(order => order.p_duration_seconds), [300, 900]);
+    assert.equal((await fixture.start(order(23, 15, true))).status, 202);
+    assert.equal((await fixture.start(order(27, 4, true))).status, 400);
+    assert.equal(fixture.requests[2].p_strategy_config.exactForceSyncV2, true);
+    assert.deepEqual(fixture.requests.map(order => order.p_duration_seconds), [300, 900, 900]);
+    const regular = setup('active', [owned], due, '900');
+    assert.equal((await regular.start(order(25, 14, true))).status, 400);
+    assert.equal((await regular.start(order(26, 15, true))).status, 202);
     assert.equal((await setup('active', [owned], due, '600').start(order(24, 5))).status, 400);
 });

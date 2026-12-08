@@ -13264,13 +13264,13 @@ const DigitTradingLabInner = () => {
                 (config.prediction === 'rise' || config.prediction === 'fall') && Boolean(client.loginid);
             const ordinaryDuration = config.purchaseDuration * { t: 0, s: 1, m: 60, h: 3600, d: 86400 }[config.durationUnit];
             const scheduledMinimum = riseFallAvailability.scheduledMinimum;
-            if (ordinaryServerCandidate && !riseFallForceSync && ordinaryDuration > 0) {
+            if (ordinaryServerCandidate && ordinaryDuration > 0) {
                 if (scheduledMinimum === undefined) {
                     emitError('Wait for the scheduled trade settings to load before pressing Start.');
                     return;
                 }
                 if (ordinaryDuration >= scheduledMinimum && !riseFallServerEnabled) {
-                    emitError('Server-side scheduled Rise/Fall is unavailable. No trade was started.');
+                    emitError('Server-side Rise/Fall is unavailable. No trade was started.');
                     return;
                 }
             }
@@ -13340,7 +13340,7 @@ const DigitTradingLabInner = () => {
                     : null;
             }
             if (ct === 'rise_fall') {
-                const minimum = riseFallForceSync ? 1800 : scheduledMinimum ?? Infinity;
+                const minimum = scheduledMinimum ?? Infinity;
                 riseFallArmRefFor(ct).current = ordinaryServerCandidate && riseFallServerEnabled &&
                     ordinaryDuration >= minimum && client.loginid
                     ? { generation, loginid: client.loginid, isVirtual: Boolean(client.is_virtual), forceSync: riseFallForceSync }

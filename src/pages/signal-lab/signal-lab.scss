@@ -193,6 +193,16 @@
         font-weight: 650;
     }
     &__layer-status[data-open='true'] { border-color: var(--signal-live-accent); }
+    &__layer-timer { color: var(--prem-ink); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+    &__layer-details {
+        display: flex;
+        flex-wrap: wrap;
+        column-gap: 1.8rem;
+        row-gap: .6rem;
+        margin: .7rem 0 0;
+    }
+    &__layer-details dt { color: var(--prem-muted); font-size: 1.25rem; font-weight: 650; }
+    &__layer-details dd { margin: .12rem 0 0; font-size: 1.4rem; font-variant-numeric: tabular-nums; }
     &__resale {
         align-items: start;
         border-block-start: 1px solid var(--prem-line);

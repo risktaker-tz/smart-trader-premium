@@ -1,6 +1,6 @@
 import { Activity, Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, NotebookTabs, Radar } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { premiumRequest } from '@/utils/premium/api';
@@ -31,7 +31,7 @@ type Layer = {
     session_id: string; group_id: string; signal_id?: string;
     request_id: string; arm_confirmed: boolean;
     session: { loginid: string; is_virtual: boolean; symbol: string; contract_type: string; status: string;
-        scheduled_entry: string | null; force_sync?: boolean; trade_count: number; cumulative_pl: number; currency: string; stop_reason: string | null; last_error: string | null; };
+        scheduled_entry: string | null; duration_seconds?: number; force_sync?: boolean; trade_count: number; cumulative_pl: number; currency: string; stop_reason: string | null; last_error: string | null; };
     open_contract: { id?: string; expiry_time: string | null; stake: number } | null;
 };
 type RunsCursor = { created_at: string; session_id: string };
@@ -82,18 +82,83 @@ const messageByReason: Record<string, string> = {
 // A stopped run can still have an open position until the broker settles it.
 const showLiveLayer = (layer: Layer) => Boolean(layer.open_contract) || !isTerminal(layer.session.status);
 
-const layerState = (layer: Layer) => {
-    if (layer.open_contract) return layer.open_contract.expiry_time && Date.parse(layer.open_contract.expiry_time) <= Date.now()
+const layerState = (layer: Layer, now: number) => {
+    if (layer.open_contract) return layer.open_contract.expiry_time && Date.parse(layer.open_contract.expiry_time) <= now
         ? 'Awaiting settlement' : 'Open';
     if (layer.arm_confirmed === false) return 'Entry not confirmed';
     if (layer.session.status === 'waiting_contract') return 'Waiting for Deriv';
     return 'Waiting for entry';
 };
 
+const LiveTradesClock = createContext<number>(0);
+
+function LiveTradesClockProvider({ lastExpiry, children }: { lastExpiry: number; children: ReactNode }) {
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        let timer: number | undefined;
+        const update = () => {
+            window.clearTimeout(timer);
+            if (document.hidden) return;
+            const current = Date.now();
+            setNow(current);
+            if (current < lastExpiry) timer = window.setTimeout(update, Math.min(1000, lastExpiry - current));
+        };
+        update();
+        document.addEventListener('visibilitychange', update);
+        return () => {
+            window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', update);
+        };
+    }, [lastExpiry]);
+    return <LiveTradesClock.Provider value={now}>{children}</LiveTradesClock.Provider>;
+}
+
+const durationFromSeconds = (seconds: number) => {
+    const unit = (['d', 'h', 'm', 's'] as const).find(value => seconds % secondsPerUnit[value] === 0) ?? 's';
+    return timeframe(seconds / secondsPerUnit[unit], unit);
+};
+
+const countdown = (expiry: number, now: number) => {
+    const total = Math.max(0, Math.ceil((expiry - now) / 1000));
+    const hours = Math.floor(total / 3600);
+    const minutes = String(Math.floor(total / 60) % 60).padStart(2, '0');
+    const seconds = String(total % 60).padStart(2, '0');
+    return hours ? hours + ':' + minutes + ':' + seconds : minutes + ':' + seconds;
+};
+
+function LiveLayerDetails({ layer }: { layer: Layer }) {
+    const now = useContext(LiveTradesClock);
+    const { session, open_contract: position } = layer;
+    const status = layerState(layer, now);
+    const expiry = Date.parse(position?.expiry_time ?? '');
+    const scheduledEntry = Date.parse(session.scheduled_entry ?? '');
+    return <div>
+        <strong>{session.symbol} · {side(session.contract_type)}</strong>
+        <div className='signal-lab__layer-badges'>
+            <span className='signal-lab__layer-status' data-open={status === 'Open'}>{status}</span>
+            {session.force_sync && status === 'Open' && <span className='signal-lab__layer-status'>Force Sync</span>}
+            {Number.isFinite(expiry) && expiry > now && <span className='signal-lab__layer-timer' role='timer'
+                aria-label='Time until Deriv contract expiry'>{countdown(expiry, now)} remaining</span>}
+        </div>
+        <dl className='signal-lab__layer-details'>
+            <div><dt>Layer ID</dt><dd title={layer.session_id}>{layer.session_id.slice(-8)}</dd></div>
+            {Number.isSafeInteger(session.duration_seconds) && session.duration_seconds! > 0 &&
+                <div><dt>Timeframe</dt><dd>{durationFromSeconds(session.duration_seconds!)}</dd></div>}
+            {position && Number.isFinite(position.stake) && <div><dt>Stake</dt><dd>{formatResale(position.stake, session.currency)}</dd></div>}
+            {position?.expiry_time && Number.isFinite(expiry) &&
+                <div><dt>Contract expiry</dt><dd><time dateTime={position.expiry_time}>{time(position.expiry_time)}</time></dd></div>}
+            {!position && !isTerminal(session.status) && session.scheduled_entry && Number.isFinite(scheduledEntry) &&
+                <div><dt>Scheduled entry</dt><dd><time dateTime={session.scheduled_entry}>{time(session.scheduled_entry)}</time></dd></div>}
+        </dl>
+        {session.stop_reason && <p>{messageByReason[session.stop_reason] ?? 'Layer stopped.'}</p>}
+        {session.last_error && messageByReason[session.last_error] && <p>{messageByReason[session.last_error]}</p>}
+    </div>;
+}
+
 type SaleFence = 'sending' | 'sold' | 'unknown';
 type ResaleOffer =
     | { kind: 'offered'; gross: number; offerId: string; expires: number }
-    | { kind: 'unavailable' | 'not-offered' | 'expired'; message: string };
+    | { kind: 'unavailable' };
 
 const formatResale = (value: number, currency: string, signed = false) => {
     const amount = Math.abs(value) < 1e-8 ? 0 : value;
@@ -116,9 +181,10 @@ function LayerResale({ layerId, contractId, expiresAt, stake, currency, loginid,
     const offer = offerState?.refreshVersion === refreshVersion ? offerState.offer : undefined;
     const [checking, setChecking] = useState(false);
     const [reviewingOffer, setReviewingOffer] = useState<string>();
+    const [saleError, setSaleError] = useState('');
     const [closed, setClosed] = useState(() => expiresAt <= Date.now());
     const offerPanel = useRef<HTMLDivElement>(null);
-    const automaticallyChecked = useRef(false);
+    const checkedVersion = useRef<number>();
     const requested = useRef(false);
     const sale = useRef(false);
 
@@ -136,18 +202,19 @@ function LayerResale({ layerId, contractId, expiresAt, stake, currency, loginid,
     useEffect(() => {
         if (offer?.kind !== 'offered') return;
         const timer = window.setTimeout(() => setOffer(current => current?.offer === offer ? {
-            ...current, offer: { kind: 'expired', message: 'The offer expired. Check again for the current price.' },
+            ...current, offer: { kind: 'unavailable' },
         } : current), Math.max(0, offer.expires - Date.now()));
         return () => window.clearTimeout(timer);
     }, [offer]);
 
     const checkResale = useCallback(async () => {
-        if (requested.current || closed || Date.now() >= expiresAt || fence) return;
+        if (requested.current || checkedVersion.current === refreshVersion || closed || Date.now() >= expiresAt || fence) return;
         requested.current = true;
-        automaticallyChecked.current = true;
+        checkedVersion.current = refreshVersion;
         setChecking(true);
         setOffer(undefined);
         setReviewingOffer(undefined);
+        setSaleError('');
         const update = (next: ResaleOffer) => setOffer({ offer: next, refreshVersion });
         try {
             const result = await premiumRequest<{ quote?: { sell_price: number } | null; offer_id?: string; code?: string }>(
@@ -158,42 +225,45 @@ function LayerResale({ layerId, contractId, expiresAt, stake, currency, loginid,
             const offerId = result.data?.offer_id;
             if (result.data?.code === 'sale_outcome_unknown') {
                 setFence(contractId, 'unknown');
-            } else if (!result.ok || result.data?.quote === undefined) {
-                update({ kind: 'unavailable', message: result.error ?? 'Deriv resale offer temporarily unavailable.' });
-            } else if (result.data.quote === null) {
-                update({ kind: 'not-offered', message: 'Deriv is not offering resale for this contract.' });
-            } else if (gross === 0) {
-                update({ kind: 'not-offered', message: 'Deriv has no positive resale offer for this contract.' });
-            } else if (typeof gross === 'number' && Number.isFinite(gross) && gross > 0 && offerId) {
+            } else if (result.ok && typeof gross === 'number' && Number.isFinite(gross) && gross > 0 &&
+                offerId && Number.isFinite(stake)) {
                 const expires = Math.min(expiresAt, Date.now() + 20_000);
-                if (expires <= Date.now()) update({ kind: 'expired', message: 'The offer expired. Check again for the current price.' });
-                else update({ kind: 'offered', gross, offerId, expires });
+                update(expires > Date.now() ? { kind: 'offered', gross, offerId, expires } : { kind: 'unavailable' });
             } else {
-                update({ kind: 'unavailable', message: 'Deriv did not provide a confirmable resale offer.' });
+                update({ kind: 'unavailable' });
             }
         } catch {
-            update({ kind: 'unavailable', message: 'Deriv resale offer temporarily unavailable.' });
+            update({ kind: 'unavailable' });
         } finally { requested.current = false; setChecking(false); }
-    }, [closed, contractId, expiresAt, fence, layerId, loginid, refreshVersion, setFence]);
+    }, [closed, contractId, expiresAt, fence, layerId, loginid, refreshVersion, setFence, stake]);
 
     useEffect(() => {
         const panel = offerPanel.current;
-        if (!panel || typeof IntersectionObserver === 'undefined' || automaticallyChecked.current || closed || fence) return;
+        if (!panel || checkedVersion.current === refreshVersion || checking || closed || fence) return;
+        const lookup = () => { if (!document.hidden) void checkResale(); };
+        if (typeof IntersectionObserver === 'undefined') {
+            // Older browsers: check only in-view rows, also on scroll.
+            const checkVisible = () => {
+                const rect = panel.getBoundingClientRect();
+                if (rect.bottom >= 0 && rect.top < window.innerHeight) lookup();
+            };
+            const timer = window.setTimeout(checkVisible, 0);
+            document.addEventListener('scroll', checkVisible, true);
+            return () => {
+                window.clearTimeout(timer);
+                document.removeEventListener('scroll', checkVisible, true);
+            };
+        }
         let timer: number | undefined;
         const observer = new IntersectionObserver(([entry]) => {
             window.clearTimeout(timer);
             if (!entry?.isIntersecting) return;
             // Skip rows which pass through the viewport during a quick scroll.
-            timer = window.setTimeout(() => {
-                if (automaticallyChecked.current || requested.current || document.hidden) return;
-                automaticallyChecked.current = true;
-                observer.disconnect();
-                void checkResale();
-            }, 450);
+            timer = window.setTimeout(lookup, 450);
         });
         observer.observe(panel);
         return () => { window.clearTimeout(timer); observer.disconnect(); };
-    }, [checkResale, closed, fence]);
+    }, [checkResale, checking, closed, fence, refreshVersion]);
 
     async function confirmSale() {
         if (sale.current || fence || checking || closed || offer?.kind !== 'offered' || offer.gross <= 0 ||
@@ -210,13 +280,14 @@ function LayerResale({ layerId, contractId, expiresAt, stake, currency, loginid,
                 setFence(contractId, 'sold');
             } else if (result.status === 409 && result.data?.code !== 'sale_outcome_unknown') {
                 setFence(contractId, undefined);
-                setOffer({ refreshVersion, offer: { kind: 'expired',
-                    message: result.error ?? 'The offer changed. Check the latest price before confirming again.' } });
+                setOffer({ refreshVersion, offer: { kind: 'unavailable' } });
+                setSaleError('The offer changed. Refresh before trying again.');
             } else if (result.data?.code === 'sale_outcome_unknown' || result.ok || result.status === 0 || result.status >= 500) {
                 setFence(contractId, 'unknown');
             } else {
                 setFence(contractId, undefined);
-                setOffer({ refreshVersion, offer: { kind: 'unavailable', message: result.error ?? 'The sale was not confirmed.' } });
+                setOffer({ refreshVersion, offer: { kind: 'unavailable' } });
+                setSaleError('The sale was not confirmed.');
             }
         } catch {
             setFence(contractId, 'unknown');
@@ -233,22 +304,19 @@ function LayerResale({ layerId, contractId, expiresAt, stake, currency, loginid,
     </p>;
 
     return <div ref={offerPanel} className='signal-lab__resale'>
-        {offer?.kind === 'offered' ? <>
-            <p><strong>Deriv resale offer: {formatResale(offer.gross, currency)}</strong></p>
-            {Number.isFinite(stake) && <p>Profit/loss at this offer: {formatResale(offer.gross - stake, currency, true)}</p>}
-            {reviewingOffer === offer.offerId ? <>
-                <p>Confirming sells this contract at this offer or better and stops only this layer.</p>
-                <div className='signal-lab__layer-actions'>
-                    <button type='button' className='premium-btn premium-btn--primary' onClick={() => void confirmSale()}>Confirm sale</button>
-                    <button type='button' className='premium-btn premium-btn--ghost' onClick={() => setReviewingOffer(undefined)}>Cancel</button>
-                </div>
-            </> : <button type='button' className='premium-btn premium-btn--ghost'
-                onClick={() => setReviewingOffer(offer.offerId)}>Review sale</button>}
-        </> : <>
-            {offer && <p role='status'>{offer.message}</p>}
-            <button type='button' className='premium-btn premium-btn--ghost' disabled={checking} aria-busy={checking}
-                onClick={() => void checkResale()}>{checking ? 'Checking resale offer…' : 'Check resale offer'}</button>
-        </>}
+        {offer?.kind === 'offered' ? (reviewingOffer === offer.offerId ? <>
+            <p>Deriv resale price: {formatResale(offer.gross, currency)}. Profit/loss: {formatResale(offer.gross - stake, currency, true)}.</p>
+            <p>Confirming sells this contract at this offer or better and stops only this layer.</p>
+            <div className='signal-lab__layer-actions'>
+                <button type='button' className='premium-btn premium-btn--primary' onClick={() => void confirmSale()}>Confirm sale</button>
+                <button type='button' className='premium-btn premium-btn--ghost' onClick={() => setReviewingOffer(undefined)}>Cancel</button>
+            </div>
+        </> : <button type='button' className='premium-btn premium-btn--ghost'
+            onClick={() => setReviewingOffer(offer.offerId)}>Resale offer: {formatResale(offer.gross - stake, currency, true)}</button>
+        ) : <button type='button' className='premium-btn premium-btn--ghost' disabled aria-busy={checking}>
+            {offer ? 'Resale offer not available' : 'Loading resale offer…'}
+        </button>}
+        {saleError && <p role='alert'>{saleError}</p>}
     </div>;
 }
 
@@ -1048,6 +1116,9 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                     </div>
                 </header>
                 {!liveLayers.length && !errors.runs && <p>No active Signal Lab runs{runsPage > 0 || runs.has_more ? ' on this page' : ''}.</p>}
+                <LiveTradesClockProvider lastExpiry={liveLayers.reduce(
+                    (last, layer) => Math.max(last, Date.parse(layer.open_contract?.expiry_time ?? '') || 0), 0
+                )}>
                 {liveLayers.map(layer => {
                     const position = layer.open_contract;
                     const expiry = Date.parse(position?.expiry_time ?? '');
@@ -1055,16 +1126,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         expiry > Date.now() && connection?.loginid === layer.session.loginid &&
                         connection?.is_virtual === layer.session.is_virtual && !errors.connections;
                     return <div key={layer.session_id} className='signal-lab__layer'>
-                        <div><strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
-                            <div className='signal-lab__layer-badges'>
-                                <span className='signal-lab__layer-status' data-open={Boolean(layer.open_contract)}>{layerState(layer)}</span>
-                                {layer.session.force_sync && layerState(layer) === 'Open' && <span className='signal-lab__layer-status'>Force Sync</span>}
-                            </div>
-                            {layer.open_contract?.expiry_time && <p>Contract expiry: {time(layer.open_contract.expiry_time)}</p>}
-                            {!layer.open_contract && !isTerminal(layer.session.status) && layer.session.scheduled_entry && <p>Entry: {time(layer.session.scheduled_entry)}</p>}
-                            {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
-                            {layer.session.last_error && messageByReason[layer.session.last_error] && <p>{messageByReason[layer.session.last_error]}</p>}
-                        </div>
+                        <LiveLayerDetails layer={layer} />
                         {resaleAllowed && position?.id && connection && <LayerResale key={position.id}
                             layerId={layer.session_id} contractId={position.id} expiresAt={expiry}
                             stake={position.stake} currency={layer.session.currency} loginid={connection.loginid}
@@ -1085,6 +1147,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         </div>}
                     </div>;
                 })}
+                </LiveTradesClockProvider>
                 {(runsPage > 0 || runs.has_more) && <nav className='signal-lab__live-pages' aria-label='Live trade pages'>
                     {runsPage > 0 && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void loadRuns(runsPage - 1)}>Previous layers</button>}
                     <span>Page {runsPage + 1}</span>

@@ -125,11 +125,11 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             }
         }
         if (!config) return response({ error: 'Invalid Rise/Fall settings.' }, 400);
-        if (!config.forceSync && !config.goldRiseFall) {
+        if (!config.goldRiseFall) {
             const minimum = await readScheduledMinimum(supabase);
-            if (minimum === null) return response({ error: 'The scheduled trade minimum could not be verified.' }, 503);
+            if (minimum === null) return response({ error: 'The server-side trade minimum could not be verified.' }, 503);
             if (config.duration * UNITS[config.unit] < minimum) {
-                return response({ error: `Scheduled Rise/Fall trades require at least ${minimum} seconds.` }, 400);
+                return response({ error: `Server-side Rise/Fall trades require at least ${minimum} seconds.` }, 400);
             }
         }
         const { data: connection, error: connectionError } = await supabase.from('deriv_connections').select('id')
@@ -141,15 +141,15 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             p_user_id: user.id, p_request_id: input.request_id, p_connection_id: connection.id,
             p_loginid: input.loginid, p_is_virtual: input.is_virtual, p_symbol: input.symbol, p_contract_type: input.contract_type,
             p_duration_seconds: config.duration * UNITS[config.unit], p_base_stake: config.baseStake,
-            p_strategy_config: config.forceSync ? config : { ...config, scheduledEntryV1: true }, p_take_profit: config.takeProfit || null, p_stop_loss: config.stopLoss || null,
+            p_strategy_config: config.forceSync ? { ...config, exactForceSyncV2: true } : { ...config, scheduledEntryV1: true }, p_take_profit: config.takeProfit || null, p_stop_loss: config.stopLoss || null,
             p_max_trades: config.tradeLimit, p_session_end: null,
         });
         if (error?.code === '42501') return response({ error: 'Active Premium membership is required.' }, 403);
         if (error?.code === '22023' && config.goldRiseFall) {
             return response({ error: 'The Gold duration or Start settings are no longer eligible. Refresh and try again.' }, 400);
         }
-        if (error?.code === '22023' && !config.forceSync) {
-            return response({ error: 'The scheduled duration or Start settings are no longer eligible. Refresh and try again.' }, 400);
+        if (error?.code === '22023') {
+            return response({ error: 'The duration or Start settings are no longer eligible. Refresh and try again.' }, 400);
         }
         if (error?.code === '55000') return response({ error: 'Server-side Rise/Fall purchases are paused.' }, 409);
         if (error || !session?.id) return response({ error: 'Could not confirm the Rise/Fall session. Retry the same Start.' }, 503);
@@ -193,7 +193,7 @@ function validStart(input: Record<string, any>): (TradingLabStakeConfig & {
         !['CALL', 'PUT'].includes(input.contract_type) || !Object.prototype.hasOwnProperty.call(UNITS, unit) ||
         !Number.isSafeInteger(input.duration) || input.duration <= 0 ||
         (gold && input.symbol !== GOLD_SYMBOL) ||
-        input.duration * UNITS[unit] < (gold ? GOLD_MIN_SECONDS : input.force_sync === true ? 1800 : 1) || input.duration * UNITS[unit] > 31_536_000 || !c) return null;
+        input.duration * UNITS[unit] < (gold ? GOLD_MIN_SECONDS : 1) || input.duration * UNITS[unit] > 31_536_000 || !c) return null;
     const numeric = (value: unknown, min = 0, max = 1e10) =>
         typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
     if (!numeric(c.baseStake, 0.01) || !numeric(c.percentageStake, 0.01, 100) ||

@@ -245,7 +245,8 @@ const getProposal = async (creds, input, socketPromise) =>
     withSocket(creds, async socket => {
         const forceSyncPeriod = input.force_sync_period_seconds;
         const gold = input.gold_rise_fall === true && input.symbol === GOLD_SYMBOL;
-        const minForceSync = gold ? GOLD_MIN_SECONDS : 1800;
+        const exactForceSync = input.force_sync_exact === true;
+        const minForceSync = exactForceSync ? 1 : gold ? GOLD_MIN_SECONDS : 1800;
         let expiry = input.date_expiry;
         let syncSecondsRemaining;
         if (forceSyncPeriod != null) {
@@ -265,12 +266,12 @@ const getProposal = async (creds, input, socketPromise) =>
                 ? Math.floor(input.force_sync_start_ms / 1000) : time;
             expiry = anchor - (anchor % forceSyncPeriod) + forceSyncPeriod;
             syncSecondsRemaining = expiry - time;
-            if (gold && syncSecondsRemaining < Math.max(GOLD_MIN_SECONDS, input.gold_min_seconds ?? GOLD_MIN_SECONDS)) {
+            if (!exactForceSync && gold && syncSecondsRemaining < Math.max(GOLD_MIN_SECONDS, input.gold_min_seconds ?? GOLD_MIN_SECONDS)) {
                 throw Object.assign(new Error('Too little time remains in the Gold window for the configured minimum.'), {
                     derivCode: 'ForceSyncExpiryPassed', syncWindowTooShort: true,
                 });
             }
-            if (syncSecondsRemaining <= 0) {
+            if (syncSecondsRemaining <= (exactForceSync ? 3 : 0)) {
                 throw Object.assign(new Error('The requested Force Sync expiry has already passed.'), {
                     derivCode: 'ForceSyncExpiryPassed',
                 });
@@ -297,17 +298,25 @@ const getProposal = async (creds, input, socketPromise) =>
         if (input.barrier != null && input.barrier !== '') payload.barrier = String(input.barrier);
         if (input.barrier2 != null && input.barrier2 !== '') payload.barrier2 = String(input.barrier2);
         if (input.prediction != null) payload.barrier = String(input.prediction);
+        let actualExpiry = expiry;
         const response = await sendDeriv(socket, payload).catch(error => {
             if (forceSyncPeriod != null && error.derivCode === 'ContractBuyValidationError' &&
                 error.derivField === 'duration' && syncSecondsRemaining <= 60) {
                 error.syncWindowTooShort = true;
             }
+            if (exactForceSync && input.force_sync_daily === true && syncSecondsRemaining > 4 &&
+                !error.brokerRateLimited && error.derivCode === 'ContractBuyValidationError' &&
+                ['date_expiry', 'expiry_time'].includes(error.derivField)) {
+                // Deriv can represent the close of a daily candle as 23:59:59 UTC.
+                actualExpiry = expiry - 1;
+                return sendDeriv(socket, { ...payload, date_expiry: actualExpiry });
+            }
             throw error;
         });
         const p = response.proposal || {};
         const expiryTime = p.date_expiry == null ? null : Number(p.date_expiry) * 1000;
-        if (hasFixedExpiry && expiryTime !== null && expiryTime !== expiry * 1000) {
-            throw Object.assign(new Error('Deriv returned a proposal with a different expiry.'), { proposalExpiryMismatch: true });
+        if (hasFixedExpiry && (exactForceSync || expiryTime !== null) && expiryTime !== actualExpiry * 1000) {
+            throw Object.assign(new Error('Deriv did not confirm the requested expiry.'), { proposalExpiryMismatch: true });
         }
         return {
             id: p.id,
