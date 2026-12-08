@@ -198,6 +198,7 @@ describe('Admin Home and grouped menu', () => {
         path => {
             renderLayout(path);
             expect(getHome()).toBeInTheDocument();
+            expect(getHome().closest('.admin-layout')).toHaveClass('admin-layout--home');
             expect(screen.getByRole('heading', { level: 1, name: 'Admin Dashboard' })).toBeInTheDocument();
             expect(screen.queryByTestId('command-center-panel')).not.toBeInTheDocument();
             expect(screen.queryByRole('navigation', { name: 'Admin sections' })).not.toBeInTheDocument();
@@ -215,6 +216,7 @@ describe('Admin Home and grouped menu', () => {
         renderLayout();
         for (const { group, tabs } of SHORTCUTS) {
             const category = chooseGroup(group);
+            expect(category.closest('.admin-layout')).not.toHaveClass('admin-layout--home');
             expect(
                 within(category)
                     .getAllByRole('button')

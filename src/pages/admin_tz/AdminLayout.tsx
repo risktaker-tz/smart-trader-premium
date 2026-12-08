@@ -323,7 +323,7 @@ const AdminLayout: React.FC = () => {
     );
 
     return (
-        <div className='admin admin-layout'>
+        <div className={`admin admin-layout${isHome && !isMenuOpen ? ' admin-layout--home' : ''}`}>
             <header className='admin-layout__header'>
                 <button
                     ref={menuButtonRef}
