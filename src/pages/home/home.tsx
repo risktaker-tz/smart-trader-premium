@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
+import { BookOpen, Bot, FlaskConical, Layers, LayoutGrid, Radio } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { Link, useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
@@ -123,31 +124,37 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
     const cards = [
         {
             title: localize('Dashboard'),
+            Icon: LayoutGrid,
             caption: localize('Manage bots'),
             action: () => handleTabChange(DBOT_TABS.DASHBOARD),
         },
         {
             title: localize('Bot Builder'),
+            Icon: Bot,
             caption: localize('Open workspace'),
             action: () => handleTabChange(DBOT_TABS.BOT_BUILDER),
         },
         {
             title: localize('Trading Lab'),
+            Icon: FlaskConical,
             caption: localize('Build strategies'),
             action: () => openMoreTab(DBOT_TABS.DIGIT_TRADING_LAB),
         },
         {
             title: localize('Signal Lab'),
+            Icon: Radio,
             caption: localize('Explore Premium signals'),
             action: () => openMoreTab(DBOT_TABS.SIGNAL_LAB),
         },
         {
             title: localize('Guides'),
+            Icon: BookOpen,
             caption: localize('Read updates'),
             action: () => navigate('/guides'),
         },
         ...(showLearningMaterials ? [{
             title: localize('Extra Learning Materials'),
+            Icon: Layers,
             caption: localize('Explore illustrated lessons'),
             action: () => navigate('/materials'),
         }] : []),
@@ -232,7 +239,10 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
                 <div className='smart-home__cards'>
                     {cards.map(card => (
                         <button className='smart-home__card' key={card.title} type='button' onClick={card.action}>
-                            <strong>{card.title}</strong>
+                            <span className='smart-home__card-title'>
+                                <card.Icon size={22} aria-hidden='true' />
+                                <strong>{card.title}</strong>
+                            </span>
                             <span>{card.caption}</span>
                         </button>
                     ))}

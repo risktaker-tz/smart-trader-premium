@@ -1,7 +1,7 @@
 .learning-materials {
-    --materials-surface: #fcf8ec;
-    --materials-ink: #272013;
-    --materials-gold: #9e741e;
+    --materials-surface: var(--premium-ui-surface, #fcf8ec);
+    --materials-ink: var(--premium-ui-text, #272013);
+    --materials-gold: var(--premium-ui-line-strong, #9e741e);
     max-width: 90rem;
     margin: 0 auto;
     padding: clamp(1.4rem, 4vw, 3.2rem);
@@ -45,9 +45,9 @@
         border: 0;
     }
     &[data-theme='dark'] {
-        --materials-surface: #181511;
-        --materials-ink: #f7e7c5;
-        --materials-gold: #c9a454;
+        --materials-surface: var(--premium-ui-surface, #181511);
+        --materials-ink: var(--premium-ui-text, #f7e7c5);
+        --materials-gold: var(--premium-ui-line-strong, #c9a454);
     }
 }
 .learning-materials-admin {

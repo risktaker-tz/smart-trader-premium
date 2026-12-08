@@ -3,6 +3,8 @@ import {
     applyThemePreset,
     clearScopedThemePreset,
     deriveNavbarThemeVariables,
+    derivePremiumPresentationVariables,
+    getActiveAppThemePresetId,
     deriveSmartHomeThemeVariables,
     getScopedThemePresetId,
     getThemePresetById,
@@ -89,12 +91,11 @@ describe('deriveSmartHomeThemeVariables', () => {
         );
     });
 
-    it('keeps the light preset derivation close to the original hardcoded Home look', () => {
+    it('uses a white and neutral-gray base for Default Light', () => {
         const variables = deriveSmartHomeThemeVariables(getThemePresetById('default-light'));
 
-        // The original gradient stops were #fff3f6 → #ffffff → #eef5ff.
         expect(variables['--smart-home-bg-2']).toBe('#ffffff');
-        expect(variables['--smart-home-bell-count-bg']).toBe('#ff444f');
+        expect(variables['--smart-home-eyebrow']).toBe('#344254');
     });
 });
 
@@ -130,7 +131,7 @@ describe('applyScopedThemePreset', () => {
         expect(getScopedThemePresetId('home')).toBe('crystal-mint');
         expect(home.classList.contains('theme--light')).toBe(true);
         expect(home.style.getPropertyValue('--smart-home-bg-2')).toBe(preset?.bg);
-        expect(home.style.getPropertyValue('--smart-home-card-bg')).toBe(hexToRgba(preset?.bg || '', 0.78));
+        expect(home.style.getPropertyValue('--smart-home-card-bg')).toBe(preset?.panel);
     });
 
     it('still stores the choice when the target is not mounted (Home tab while on another tab)', () => {
@@ -362,7 +363,7 @@ describe('theme preset catalogue', () => {
             'Premium Light',
             'Premium Dark',
         ]);
-        expect(THEME_PRESETS.length).toBe(214);
+        expect(THEME_PRESETS.length).toBe(215);
         expect(new Set(THEME_PRESETS.map(preset => preset.name)).size).toBe(THEME_PRESETS.length);
     });
 
@@ -420,5 +421,52 @@ describe('theme preset catalogue', () => {
             expect(contrast(preset.accent, preset.panel)).toBeGreaterThanOrEqual(2.5);
             expect(contrast(preset.accent2, preset.bg)).toBeGreaterThanOrEqual(2.0);
         });
+    });
+});
+
+describe('shared Premium themes', () => {
+    beforeEach(() => {
+        localStorage.clear();
+        document.body.removeAttribute('style');
+        document.body.removeAttribute('data-theme-preset');
+    });
+
+    it('offers Premium Gold beside Light and Dark without selecting it by default', () => {
+        expect(getThemePresetCategories().Default.map(preset => preset.name))
+            .toEqual(['Default Light', 'Default Dark', 'Premium Gold']);
+        expect(getActiveAppThemePresetId()).toBe('default-light');
+        const gold = applyThemePreset('premium-gold');
+        expect(getActiveAppThemePresetId()).toBe(gold.id);
+        expect(document.body.dataset.themePreset).toBe(gold.id);
+        expect(document.body.style.getPropertyValue('--premium-ui-canvas')).toBe('#f6f4f0');
+        expect(document.body.style.getPropertyValue('--text-profit-success')).toBe('');
+        applyThemePreset('default-light');
+        expect(document.body.style.getPropertyValue('--premium-ui-canvas')).toBe('#f2f5f8');
+        expect(document.body.style.getPropertyValue('--premium-ui-surface')).toBe('#ffffff');
+        expect(document.body.style.getPropertyValue('--premium-ui-accent')).toBe('#344254');
+    });
+
+    it('restores the same shared palette on another surface and preserves a dedicated override', () => {
+        document.body.innerHTML = '<div class="mkt"></div><main class="admin-layout"></main><section class="smart-home"></section>';
+        applyThemePreset('premium-gold');
+        const goldCanvas = document.body.style.getPropertyValue('--premium-ui-canvas');
+        document.body.innerHTML = '<div class="mkt"></div><main class="admin-layout"></main><section class="smart-home"></section>';
+        applyThemePreset(getActiveAppThemePresetId());
+        expect(document.body.style.getPropertyValue('--premium-ui-canvas')).toBe(goldCanvas);
+        const home = document.querySelector<HTMLElement>('.smart-home')!;
+        applyScopedThemePreset('home', 'default-light');
+        expect(home.style.getPropertyValue('--premium-ui-canvas')).toBe('#f2f5f8');
+        expect(document.body.dataset.themePreset).toBe('premium-gold');
+        clearScopedThemePreset('home');
+        expect(home.style.getPropertyValue('--premium-ui-canvas')).toBe('');
+    });
+
+    it('derives surface, text and action colors for every existing preset', () => {
+        for (const preset of THEME_PRESETS) {
+            const tokens = derivePremiumPresentationVariables(preset);
+            expect(tokens['--premium-ui-canvas']).toMatch(/^#[\da-f]{6}$/i);
+            expect(tokens['--premium-ui-action-text']).toMatch(/^#(?:ffffff|000000)$/);
+            expect(tokens['--premium-ui-line']).not.toBe(tokens['--premium-ui-surface']);
+        }
     });
 });

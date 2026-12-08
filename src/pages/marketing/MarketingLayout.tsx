@@ -1,7 +1,10 @@
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { Menu, X } from 'lucide-react';
+import { Menu, Palette, X } from 'lucide-react';
+import ThemeSelector, { getActiveThemePresetId } from '@/components/layout/footer/ThemeSelector';
+import useThemeSwitcher from '@/hooks/useThemeSwitcher';
+import usePublicFeatureFlags from '@/hooks/usePublicFeatureFlags';
 import './marketing.scss';
 
 export type TMarketingHeader = { accountSlot: HTMLElement | null };
@@ -25,11 +28,31 @@ const NAV_LINKS = [
 const MarketingLayout = () => {
     const [accountSlot, setAccountSlot] = useState<HTMLDivElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
+    const [themesOpen, setThemesOpen] = useState(false);
+    const themeTrigger = useRef<HTMLButtonElement>(null);
+    const [activeTheme, setActiveTheme] = useState(getActiveThemePresetId);
+    const { setThemePreset } = useThemeSwitcher();
+    const { flags } = usePublicFeatureFlags();
     const { pathname } = useLocation();
 
     useEffect(() => {
         setMenuOpen(false);
+        setThemesOpen(false);
     }, [pathname]);
+
+    const closeThemes = () => {
+        setThemesOpen(false);
+        themeTrigger.current?.focus();
+    };
+
+    useEffect(() => {
+        if (!themesOpen) return;
+        const handleEscape = (event: KeyboardEvent) => {
+            if (event.key === 'Escape') closeThemes();
+        };
+        window.addEventListener('keydown', handleEscape);
+        return () => window.removeEventListener('keydown', handleEscape);
+    }, [themesOpen]);
 
     // Landing-page-style scroll reveal: fade each page up once when it enters
     // the viewport. Falls back to instantly visible when reduced motion is set.
@@ -90,6 +113,14 @@ const MarketingLayout = () => {
                             Member Login
                         </a>
                     </div>
+                    {flags.theme_selector_enabled && (
+                        <button type='button' className='mkt-theme-trigger' ref={themeTrigger} aria-haspopup='dialog' aria-expanded={themesOpen}
+                            aria-label='Colors & Themes'
+                            onClick={() => { setActiveTheme(getActiveThemePresetId()); setThemesOpen(true); }}>
+                            <Palette size={19} aria-hidden='true' />
+                            <span>Theme</span>
+                        </button>
+                    )}
                     <button
                         type='button'
                         className='mkt-nav__toggle'
@@ -102,6 +133,11 @@ const MarketingLayout = () => {
                     </button>
                 </div>
             </nav>
+
+            {flags.theme_selector_enabled && themesOpen && (
+                <ThemeSelector wholeAppOnly activePresetId={activeTheme} onClose={closeThemes}
+                    onSelect={id => { setThemePreset(id); setActiveTheme(id); }} />
+            )}
 
             <Outlet context={{ accountSlot } satisfies TMarketingHeader} />
 

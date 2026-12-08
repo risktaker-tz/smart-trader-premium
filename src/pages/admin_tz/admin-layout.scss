@@ -4,15 +4,15 @@
 }
 
 .admin-layout {
-    --admin-gold-edge: #9e741e;
-    --admin-gold-ink: #765416;
-    --admin-gold-highlight: rgb(183 133 47 / 14%);
+    --admin-gold-edge: var(--premium-ui-line-strong, #8492a4);
+    --admin-gold-ink: var(--premium-ui-accent, #344254);
+    --admin-gold-highlight: var(--premium-ui-tint, rgb(100 116 139 / 10%));
 
     display: flex;
     flex-direction: column;
     width: 100%;
     color: var(--text-general);
-    background: var(--general-main-1);
+    background: var(--premium-ui-canvas, var(--general-main-1));
 
     &__header {
         position: relative;
@@ -21,8 +21,8 @@
         align-items: center;
         gap: 1rem;
         padding: 1.2rem clamp(1.2rem, 3vw, 3rem);
-        border-bottom: 1px solid var(--admin-gold-edge);
-        background: var(--general-main-2);
+        border-bottom: 1px solid var(--premium-ui-line, var(--admin-gold-edge));
+        background: var(--premium-ui-surface, var(--general-main-2));
 
         .admin__title {
             margin: 0;
@@ -146,8 +146,8 @@
         overflow-x: auto;
         overscroll-behavior-inline: contain;
         padding: 0.7rem clamp(1.2rem, 3vw, 3rem);
-        border-bottom: 1px solid var(--admin-gold-edge);
-        background: var(--general-main-2);
+        border-bottom: 1px solid var(--premium-ui-line, var(--admin-gold-edge));
+        background: var(--premium-ui-surface, var(--general-main-2));
         scrollbar-width: thin;
         scrollbar-color: var(--admin-gold-edge) transparent;
 
@@ -166,10 +166,10 @@
     &__menu-group {
         min-width: 0;
         padding: clamp(1.2rem, 2vw, 1.8rem);
-        border: 1px solid var(--admin-gold-edge);
-        border-radius: 1rem;
-        box-shadow: inset 0 0 0 1px var(--admin-gold-highlight);
-        background: var(--general-main-2);
+        border: 1px solid var(--premium-ui-line, var(--admin-gold-edge));
+        border-radius: 1.25rem;
+        box-shadow: var(--premium-ui-shadow, none);
+        background: var(--premium-ui-surface, var(--general-main-2));
         color: var(--text-general);
     }
 
@@ -411,16 +411,9 @@
         .premium-card,
         .premium-section,
         .settings-card {
-            border-color: var(--admin-gold-edge);
+            border-color: var(--premium-ui-line, var(--admin-gold-edge));
         }
     }
-}
-
-.theme--dark .admin-layout,
-.admin-layout.theme--dark {
-    --admin-gold-edge: #c9a454;
-    --admin-gold-ink: #e7c780;
-    --admin-gold-highlight: rgb(231 199 128 / 16%);
 }
 
 @media (forced-colors: active) {
@@ -431,16 +424,15 @@
     }
 }
 
-/* The Home refresh is visual only. Use the existing Whole App preset palette
-   for custom light/dark themes; the default light preset uses the ivory design. */
+/* Preserve the Home composition across every Whole App palette. */
 .admin-layout--home {
-    --admin-home-canvas: var(--general-main-1);
-    --admin-home-surface: var(--general-section-1, var(--general-main-2));
-    --admin-home-border: var(--border-normal, var(--admin-gold-edge));
+    --admin-home-canvas: var(--premium-ui-canvas, var(--general-main-1));
+    --admin-home-surface: var(--premium-ui-surface, var(--general-main-2));
+    --admin-home-border: var(--premium-ui-line, var(--border-normal));
     --admin-home-accent: var(--admin-gold-ink);
     --admin-home-accent-line: var(--admin-gold-edge);
     --admin-home-highlight: var(--admin-gold-highlight);
-    --admin-home-shadow: 0 0.5rem 1.6rem rgb(0 0 0 / 12%);
+    --admin-home-shadow: var(--premium-ui-shadow, none);
     --admin-home-hover-shadow: 0 0.8rem 2.2rem rgb(0 0 0 / 17%);
 
     background: var(--admin-home-canvas);
@@ -565,23 +557,6 @@
     .admin-layout__shortcut-card button:focus-visible {
         outline-color: var(--admin-home-accent);
     }
-}
-
-:where(body:not(.theme--dark):is(:not([data-theme-preset]), [data-theme-preset='default-light'])) .admin-layout--home {
-    --admin-home-canvas: #f6f4f0;
-    --admin-home-surface: #fffdf9;
-    --admin-home-border: #d7cfc4;
-    --admin-home-accent: #704812;
-    --admin-home-accent-line: #a77b43;
-    --admin-home-highlight: rgb(213 165 92 / 18%);
-    --admin-home-shadow: 0 0.5rem 1.5rem rgb(66 43 24 / 8%), 0 0.1rem 0.3rem rgb(66 43 24 / 6%);
-    --admin-home-hover-shadow: 0 0.75rem 2rem rgb(66 43 24 / 13%);
-}
-
-:where(body[data-theme-preset]:not([data-theme-preset^='default-'])) .admin-layout--home {
-    --admin-home-accent: color-mix(in srgb, var(--text-prominent) 72%, var(--brand-primary));
-    --admin-home-accent-line: color-mix(in srgb, var(--text-prominent) 35%, var(--brand-primary));
-    --admin-home-highlight: color-mix(in srgb, var(--brand-primary) 17%, transparent);
 }
 
 @media (max-width: 600px), (prefers-reduced-motion: reduce) {

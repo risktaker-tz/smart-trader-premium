@@ -22,11 +22,11 @@ export const DEFAULT_THEME_PRESETS: TThemePreset[] = [
         category: 'Default',
         mode: 'light',
         bg: '#ffffff',
-        panel: '#f2f3f4',
-        accent: '#ff444f',
-        accent2: '#2bbade',
-        glow: 'rgba(255, 68, 79, 0.14)',
-        text: '#151717',
+        panel: '#edf1f6',
+        accent: '#344254',
+        accent2: '#637087',
+        glow: 'rgba(100, 116, 139, 0.10)',
+        text: '#202630',
     },
     {
         id: 'default-dark',
@@ -42,8 +42,15 @@ export const DEFAULT_THEME_PRESETS: TThemePreset[] = [
     },
 ];
 
+export const PREMIUM_GOLD_ID = 'premium-gold';
+
 export const THEME_PRESETS: TThemePreset[] = [
     ...DEFAULT_THEME_PRESETS,
+    {
+        id: PREMIUM_GOLD_ID, name: 'Premium Gold', category: 'Default', mode: 'light',
+        bg: '#f6f4f0', panel: '#fffdf9', accent: '#704812', accent2: '#a77b43',
+        glow: 'rgba(213,165,92,.18)', text: '#292420',
+    },
     { id: 'ice-ruby', name: 'Ice Ruby', category: 'Neon Glass Light', mode: 'light', bg: '#ffffff', panel: '#f5f8ff', accent: '#ff2d55', accent2: '#00d4ff', glow: 'rgba(255,45,85,.18)', text: '#111827' },
     { id: 'crystal-mint', name: 'Crystal Mint', category: 'Neon Glass Light', mode: 'light', bg: '#fbfffd', panel: '#effaf6', accent: '#00e5a8', accent2: '#0066ff', glow: 'rgba(0,229,168,.18)', text: '#102018' },
     { id: 'solar-cyan', name: 'Solar Cyan', category: 'Neon Glass Light', mode: 'light', bg: '#fffdf7', panel: '#f2fbff', accent: '#00c8ff', accent2: '#ffb000', glow: 'rgba(0,200,255,.2)', text: '#111827' },
@@ -463,8 +470,65 @@ export const deriveSmartHomeThemeVariables = (preset: TThemePreset): Record<stri
     '--smart-home-comp-active-shadow': hexToRgba(preset.accent2, 0.18),
 });
 
+// Presentation tokens only. Trading gains, losses and warnings retain
+// their semantic colors and do not depend on the decorative palette.
+export const derivePremiumPresentationVariables = (preset: TThemePreset): Record<string, string> => {
+    const light = preset.id === 'default-light';
+    const gold = preset.id === PREMIUM_GOLD_ID;
+    const dark = preset.mode === 'dark';
+    const canvas = light ? '#f2f5f8' : preset.bg;
+    const surface = light ? '#ffffff' : preset.panel;
+    const accent = light ? '#344254' : gold ? '#704812' : mixHex(preset.text, preset.accent, 0.35);
+    const line = light ? '#d4dde8' : gold ? '#d7cfc4' : mixHex(surface, preset.text, dark ? 0.25 : 0.18);
+    const strongLine = light ? '#8492a4' : gold ? '#a77b43' : mixHex(surface, accent, 0.63);
+    const tint = gold ? 'rgba(213,165,92,.18)' : hexToRgba(light ? '#64748b' : preset.accent, dark ? 0.17 : 0.10);
+    const button = light ? '#37475c' : gold ? '#704812' : preset.accent;
+    const channels = parseHexColor(button) ?? [55, 71, 92];
+    const luminance = channels
+        .map(v => v / 255)
+        .map(v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+        .reduce((sum, v, idx) => sum + v * [0.2126, 0.7152, 0.0722][idx], 0);
+    return {
+        '--premium-ui-canvas': canvas,
+        '--premium-ui-surface': surface,
+        '--premium-ui-raised': light ? '#edf1f6' : mixHex(surface, preset.text, dark ? 0.10 : 0.05),
+        '--premium-ui-text': light ? '#202630' : preset.text,
+        '--premium-ui-muted': light ? '#4b5869' : mixHex(preset.text, surface, dark ? 0.26 : 0.27),
+        '--premium-ui-accent': accent,
+        '--premium-ui-line': line,
+        '--premium-ui-line-strong': strongLine,
+        '--premium-ui-tint': tint,
+        '--premium-ui-action': button,
+        '--premium-ui-action-text': luminance > 0.179 ? '#000000' : '#ffffff',
+        '--premium-ui-shadow': dark ? '0 6px 18px rgba(0,0,0,.24)' : '0 5px 15px rgba(30,40,52,.09)',
+    };
+};
+
+const premiumHomeColors = (preset: TThemePreset) => {
+    const tokens = derivePremiumPresentationVariables(preset);
+    return {
+        ...deriveSmartHomeThemeVariables(preset),
+        '--smart-home-bg-1': tokens['--premium-ui-canvas'],
+        '--smart-home-bg-3': tokens['--premium-ui-canvas'],
+        '--smart-home-glow-1': tokens['--premium-ui-tint'],
+        '--smart-home-glow-2': 'transparent',
+        '--smart-home-eyebrow': tokens['--premium-ui-accent'],
+        '--smart-home-bell-count-bg': '#c92e42',
+        '--smart-home-card-bg': tokens['--premium-ui-surface'],
+        '--smart-home-status-card-bg': tokens['--premium-ui-surface'],
+        '--smart-home-card-border': tokens['--premium-ui-line'],
+        '--smart-home-card-hover-border': tokens['--premium-ui-line-strong'],
+        '--smart-home-card-caption': tokens['--premium-ui-muted'],
+        '--smart-home-card-shadow': 'rgba(30,40,52,.09)',
+        '--smart-home-card-hover-shadow': 'rgba(30,40,52,.14)',
+    };
+};
+
 export const deriveScopedThemeVariables = (scope: TScopedThemeTarget, preset: TThemePreset) =>
-    scope === 'navbar' ? deriveNavbarThemeVariables(preset) : deriveSmartHomeThemeVariables(preset);
+    ({
+        ...derivePremiumPresentationVariables(preset),
+        ...(scope === 'navbar' ? deriveNavbarThemeVariables(preset) : premiumHomeColors(preset)),
+    });
 
 const getScopedThemeTarget = (scope: TScopedThemeTarget) =>
     (typeof document === 'undefined' ? null : document.querySelector<HTMLElement>(THEME_SCOPE_TARGET_SELECTORS[scope]));
@@ -516,8 +580,7 @@ export const applyScopedThemePreset = (scope: TScopedThemeTarget, presetId?: str
     const scopeKey = THEME_SCOPE_STORAGE_KEYS[scope];
     const requestedId = presetId ?? localStorage.getItem(scopeKey);
     if (!requestedId) {
-        // Without a stored preset the navigation bar follows the Whole App
-        // theme (light by default); the Home tab keeps its original look.
+        // Without an explicit override, both scopes follow the Whole App preset.
         if (scope === 'navbar') applyNavbarFollowTheme();
         return null;
     }
@@ -546,8 +609,7 @@ export const clearScopedThemePreset = (scope: TScopedThemeTarget) => {
     if (typeof document === 'undefined') return;
     const target = getScopedThemeTarget(scope);
     if (target) removeScopedThemeVariables(target, scope);
-    // "Reset to app theme" restores the follow look immediately for the
-    // navigation bar; the Home tab returns to its original hardcoded look.
+    // Navigation re-resolves its own variables; Home inherits from the body.
     if (scope === 'navbar') applyNavbarFollowTheme();
 };
 
@@ -573,6 +635,9 @@ export const applyThemePreset = (presetId?: string | null) => {
     target.classList.toggle('theme--light', preset.mode === 'light');
     target.classList.toggle('theme--dark', preset.mode === 'dark');
     target.dataset.themePreset = preset.id;
+    Object.entries({ ...derivePremiumPresentationVariables(preset), ...premiumHomeColors(preset) }).forEach(
+        ([name, value]) => target.style.setProperty(name, value)
+    );
     localStorage.setItem('theme', preset.mode);
     localStorage.setItem(THEME_PRESET_STORAGE_KEY, preset.id);
 
@@ -602,7 +667,7 @@ export const applyThemePreset = (presetId?: string | null) => {
     target.style.setProperty('--button-tertiary-hover', lightAccent);
     target.style.setProperty('--border-active', preset.accent2);
     target.style.setProperty('--fill-active', preset.accent2);
-    target.style.setProperty('--text-profit-success', preset.accent2);
+    if (preset.id !== PREMIUM_GOLD_ID) target.style.setProperty('--text-profit-success', preset.accent2);
     target.style.setProperty('--general-main-1', preset.bg);
     target.style.setProperty('--general-main-2', preset.bg);
     target.style.setProperty('--general-main-3', preset.panel);

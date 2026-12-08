@@ -8,22 +8,22 @@
 
 @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap');
 
-:root {
+.mkt {
     /* nb token set, mapped onto the existing --mkt contract */
-    --mkt-bg: #0a0b0d;
-    --mkt-surface: #111214;
-    --mkt-surface-2: #17181b;
-    --mkt-band: #0e0f12;
-    --mkt-line: rgba(255, 255, 255, 0.08);
-    --mkt-line-strong: rgba(255, 255, 255, 0.18);
-    --mkt-ink: #f4f5f6;
-    --mkt-muted: #9ba1aa;
-    --mkt-accent: #fa2c44;
-    --mkt-accent-hover: #e02439;
+    --mkt-bg: var(--premium-ui-canvas, #0a0b0d);
+    --mkt-surface: var(--premium-ui-surface, #111214);
+    --mkt-surface-2: var(--premium-ui-raised, #17181b);
+    --mkt-band: var(--premium-ui-raised, #0e0f12);
+    --mkt-line: var(--premium-ui-line, rgba(255, 255, 255, 0.08));
+    --mkt-line-strong: var(--premium-ui-line-strong, rgba(255, 255, 255, 0.18));
+    --mkt-ink: var(--premium-ui-text, #f4f5f6);
+    --mkt-muted: var(--premium-ui-muted, #9ba1aa);
+    --mkt-accent: var(--premium-ui-accent, #fa2c44);
+    --mkt-accent-hover: var(--premium-ui-accent, #e02439);
     /* legacy aliases (kept so inline styles elsewhere keep resolving) */
-    --mkt-accent-deep: #fa2c44;
-    --mkt-gold: #fa2c44;
-    --mkt-tint: rgba(250, 44, 68, 0.08);
+    --mkt-accent-deep: var(--premium-ui-accent, #fa2c44);
+    --mkt-gold: var(--premium-ui-accent, #fa2c44);
+    --mkt-tint: var(--premium-ui-tint, rgba(250, 44, 68, 0.08));
     --mkt-max: 1120px;
     --mkt-font: 'IBM Plex Sans', system-ui, sans-serif;
 }
@@ -67,7 +67,7 @@
     position: sticky;
     top: 0;
     z-index: 30;
-    background: rgba(10, 11, 13, 0.88);
+    background: color-mix(in srgb, var(--mkt-surface) 90%, transparent);
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--mkt-line);
 }
@@ -148,7 +148,7 @@
 }
 
 .mkt-nav__links a:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--mkt-surface-2);
     color: var(--mkt-ink);
 }
 
@@ -159,16 +159,17 @@
 
 .mkt-nav__login {
     border-radius: 8px;
-    background: var(--mkt-accent);
-    color: #fff !important;
+    background: var(--premium-ui-action, var(--mkt-accent));
+    color: var(--premium-ui-action-text, #fff) !important;
     font-weight: 600 !important;
     padding: 10px 18px !important;
     transition: background 0.15s ease;
 }
 
 .mkt-nav__login:hover {
-    background: var(--mkt-accent-hover) !important;
-    color: #fff !important;
+    background: var(--premium-ui-action, var(--mkt-accent-hover)) !important;
+    filter: brightness(.9);
+    color: var(--premium-ui-action-text, #fff) !important;
 }
 
 .mkt-nav__toggle {
@@ -191,7 +192,7 @@
         top: 100%;
         left: 0;
         right: 0;
-        background: rgba(10, 11, 13, 0.97);
+        background: var(--mkt-surface);
         backdrop-filter: blur(8px);
         border-bottom: 1px solid var(--mkt-line);
         flex-direction: column;
@@ -230,7 +231,7 @@
     letter-spacing: 0.14em;
     text-transform: uppercase;
     color: var(--mkt-accent);
-    border: 1px solid rgba(250, 44, 68, 0.35);
+    border: 1px solid var(--mkt-line-strong);
     background: var(--mkt-tint);
     border-radius: 999px;
     padding: 8px 14px;
@@ -391,20 +392,21 @@
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .mkt-btn--primary:hover {
-        background: var(--mkt-accent-hover);
+        background: var(--premium-ui-action, var(--mkt-accent-hover));
+        filter: brightness(.9);
         transform: translateY(-1px);
     }
 
     .mkt-btn--ghost:hover,
     .mkt-btn--secondary:hover {
-        border-color: rgba(255, 255, 255, 0.34);
-        background: rgba(255, 255, 255, 0.04);
+        border-color: var(--mkt-line-strong);
+        background: var(--mkt-surface-2);
     }
 }
 
 .mkt-btn--primary {
-    background: var(--mkt-accent);
-    color: #fff;
+    background: var(--premium-ui-action, var(--mkt-accent));
+    color: var(--premium-ui-action-text, #fff);
 }
 
 .mkt-btn--secondary {
@@ -549,7 +551,7 @@
     font-size: 12.5px;
     line-height: 1.5;
     color: var(--mkt-muted);
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--mkt-surface-2);
     border: 1px dashed rgba(255, 255, 255, 0.12);
     border-radius: 10px;
     padding: 12px 14px;
@@ -576,7 +578,7 @@
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .mkt-card:hover {
-        border-color: rgba(250, 44, 68, 0.35);
+        border-color: var(--mkt-line-strong);
         transform: translateY(-2px);
     }
 }
@@ -697,7 +699,7 @@
 
 @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .mkt-contact-card:hover {
-        border-color: rgba(250, 44, 68, 0.35);
+        border-color: var(--mkt-line-strong);
         transform: translateY(-2px);
     }
 }
@@ -716,8 +718,8 @@
 }
 
 .mkt-contact-card--featured {
-    border-color: rgba(250, 44, 68, 0.35);
-    background: rgba(250, 44, 68, 0.04);
+    border-color: var(--mkt-line-strong);
+    background: var(--mkt-tint);
 }
 
 .mkt-contact-card strong {
@@ -737,9 +739,9 @@
 /* ---------- risk notice + footer ---------- */
 .mkt-risk {
     margin-top: clamp(40px, 6vw, 64px);
-    border: 1px solid rgba(250, 44, 68, 0.35);
+    border: 1px solid var(--mkt-line-strong);
     border-left-width: 3px;
-    background: rgba(250, 44, 68, 0.04);
+    background: var(--mkt-tint);
     border-radius: 0 10px 10px 0;
     padding: 15px 19px;
     color: var(--mkt-muted);
@@ -816,14 +818,14 @@
     border-radius: 10px;
     padding: 12px 14px;
     font-size: 14.5px;
-    background: rgba(255, 255, 255, 0.03);
+    background: var(--mkt-surface-2);
     color: var(--mkt-ink);
     min-height: 46px;
 }
 
 .mkt-field input::placeholder,
 .mkt-field textarea::placeholder {
-    color: rgba(155, 161, 170, 0.65);
+    color: var(--mkt-muted);
 }
 
 .mkt-field input:focus,
@@ -844,7 +846,7 @@
 .mkt-alert--error {
     background: var(--mkt-tint);
     color: #ff8d99;
-    border: 1px solid rgba(250, 44, 68, 0.35);
+    border: 1px solid var(--mkt-line-strong);
 }
 
 .mkt-alert--info {
@@ -898,13 +900,12 @@
     outline-offset: 2px;
 }
 
-// The public Premium layer uses the same champagne frame on the
-// navigation and card edges. Keep all fills, risk notices, and CTA colors.
+// Public Premium uses the shared theme frame. Risk and status colors stay semantic.
 .mkt {
-    --mkt-champagne-edge: #d0a867;
-    --mkt-champagne-highlight: rgba(255, 226, 163, .37);
+    --mkt-champagne-edge: var(--mkt-line);
+    --mkt-champagne-highlight: var(--mkt-tint);
     --mkt-frame-line: inset 0 0 0 1px var(--mkt-champagne-highlight);
-    --mkt-frame-card: var(--mkt-frame-line), inset 0 2px 0 rgba(255, 235, 182, .22), 0 10px 24px rgba(0, 0, 0, .23);
+    --mkt-frame-card: var(--premium-ui-shadow, 0 5px 15px rgba(30,40,52,.09));
 }
 
 .mkt .mkt-nav {
@@ -921,7 +922,7 @@
 }
 
 .mkt .mkt-nav__toggle {
-    color: #f4cb85;
+    color: var(--mkt-accent);
 }
 
 .mkt .mkt-nav__links a[aria-current='page'] {
@@ -929,7 +930,7 @@
 }
 
 .mkt :is(.mkt-nav__links a, .mkt-nav__toggle, .mkt-btn):focus-visible {
-    outline: 2px solid #ffdb9a;
+    outline: 2px solid var(--mkt-accent);
     outline-offset: 2px;
 }
 
@@ -975,3 +976,28 @@
         outline-offset: 2px;
     }
 }
+
+.mkt-theme-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex: 0 0 auto;
+    min-height: 44px;
+    padding: 0.4rem 0.75rem;
+    border: 1px solid var(--mkt-line-strong);
+    border-radius: 9px;
+    color: var(--mkt-ink);
+    background: var(--mkt-surface);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+
+    &:hover { background: var(--mkt-surface-2); }
+    &:focus-visible { outline: 2px solid var(--mkt-accent); outline-offset: 2px; }
+
+    @media (max-width: 500px) {
+        span { display: none; }
+    }
+}
+.theme--light .mkt :is(.mkt-alert--info, .mkt-status-list li.is-done em) { color: #19593d; }
+.theme--light .mkt .mkt-alert--error { color: #922132; }

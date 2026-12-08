@@ -23,6 +23,7 @@ import { TAuthData } from '@/types/api-types';
 import { initializeI18n, TranslationProvider } from '@deriv-com/translations';
 import CoreStoreProvider from './CoreStoreProvider';
 import MemberHomeLayout from './member-home-layout';
+import { applyThemePreset, getActiveAppThemePresetId } from '@/utils/theme-presets';
 import './app-root.scss';
 
 const Layout = lazy(() => import('../components/layout'));
@@ -101,6 +102,11 @@ const router = createBrowserRouter(
 );
 
 function App() {
+    // Public and Admin routes do not mount the member app's MainBody.
+    React.useLayoutEffect(() => {
+        applyThemePreset(getActiveAppThemePresetId());
+    }, []);
+
     React.useEffect(() => {
         // Wrap async logic in an async function
         const handleAccountSwitching = async () => {

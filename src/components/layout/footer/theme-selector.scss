@@ -19,11 +19,11 @@
         display: flex;
         flex-direction: column;
         overflow: hidden;
-        border: 1px solid var(--border-normal);
-        border-radius: 8px;
+        border: 1px solid var(--premium-ui-line, var(--border-normal));
+        border-radius: 14px;
         background:
-            radial-gradient(circle at 16% 0%, var(--theme-premium-glow, rgba(255, 68, 79, 0.14)), transparent 32%),
-            var(--general-main-1);
+            radial-gradient(circle at 16% 0%, var(--premium-ui-tint, var(--theme-premium-glow, rgba(100, 116, 139, 0.10))), transparent 32%),
+            var(--premium-ui-surface, var(--general-main-1));
         box-shadow: 0 2.4rem 7rem rgba(0, 0, 0, 0.28);
     }
 

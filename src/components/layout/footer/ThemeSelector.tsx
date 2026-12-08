@@ -14,6 +14,7 @@ import './theme-selector.scss';
 
 type TThemeSelectorProps = {
     activePresetId: string;
+    wholeAppOnly?: boolean;
     onClose: () => void;
     onSelect: (preset_id: string) => void;
 };
@@ -54,7 +55,7 @@ const THEME_SCOPES: TThemeScopeOption[] = [
     },
 ];
 
-const ThemeSelector = ({ activePresetId, onClose, onSelect }: TThemeSelectorProps) => {
+const ThemeSelector = ({ activePresetId, onClose, onSelect, wholeAppOnly = false }: TThemeSelectorProps) => {
     const categories = getThemePresetCategories();
     const [scope, setScope] = useState<TSelectorScope>('app');
     const [scopedPresetIds, setScopedPresetIds] = useState<Record<TScopedThemeTarget, string | null>>({
@@ -113,7 +114,7 @@ const ThemeSelector = ({ activePresetId, onClose, onSelect }: TThemeSelectorProp
                     </button>
                 </div>
 
-                <div className='theme-selector__scope-tabs' role='tablist' aria-label='Theme target'>
+                {!wholeAppOnly && <div className='theme-selector__scope-tabs' role='tablist' aria-label='Theme target'>
                     {THEME_SCOPES.map(option => (
                         <button
                             type='button'
@@ -126,7 +127,7 @@ const ThemeSelector = ({ activePresetId, onClose, onSelect }: TThemeSelectorProp
                             {option.label}
                         </button>
                     ))}
-                </div>
+                </div>}
 
                 {scope === 'all' && (
                     <div className='theme-selector__scope-status'>

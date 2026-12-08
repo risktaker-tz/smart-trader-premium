@@ -5,7 +5,7 @@
     min-inline-size: 0;
     margin-block-end: 1.6rem;
     padding: clamp(.8rem, 2.5vw, 1.15rem);
-    border: 1px solid var(--premium-gold-edge, var(--smart-home-card-border, rgb(17 23 34 / 9%)));
+    border: 1px solid var(--smart-home-card-border, var(--premium-gold-edge, rgb(17 23 34 / 9%)));
     border-radius: .8rem;
     background: var(--smart-home-card-bg, rgb(255 255 255 / 78%));
     color: var(--smart-home-text, #111722);
