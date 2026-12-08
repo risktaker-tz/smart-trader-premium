@@ -88,7 +88,7 @@ test('keeps timing, stake, recovery and reset controls reachable', async () => {
 
 test('starts with only New Signal when the admin has no signals', async () => {
     render(<AdminSignalLabPage />);
-    await waitFor(() => expect(call).toHaveBeenCalledWith('list_sections', { published_page: 0, expired_page: 0 }, 'signal-lab'));
+    await waitFor(() => expect(call).toHaveBeenCalledWith('list_sections', { published_page: 0, expired_page: 0, archived_page: 0 }, 'signal-lab'));
     expect(screen.getAllByRole('button').map(button => button.textContent)).toEqual(['New Signal']);
     expect(screen.queryByRole('heading', { name: 'Trade settings' })).toBeNull();
     expect(call.mock.calls.some(([action]) => action === 'catalog')).toBe(false);
@@ -120,4 +120,34 @@ test('lists published and expired cards separately and archives only the selecte
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Expired signals' })).toBeNull());
     expect(call).toHaveBeenCalledWith('archive', { id: 'expired' }, 'signal-lab');
     expect(screen.getByRole('region', { name: 'Published signals' })).toBeTruthy();
+});
+
+test('shows an archived signal and permanently deletes it only after confirmation', async () => {
+    const archived = { id: 'archived', market_symbol: 'R_50', direction: 'PUT', closes_at: '2020-12-04T08:00:00Z' };
+    let removed = false;
+    call.mockImplementation(async (action, args) => {
+        if (action === 'list_sections') return { ok: true, data: {
+            published: { signals: [], has_more: false }, expired: { signals: [], has_more: false },
+            archived: { signals: removed ? [] : [archived], has_more: false }, server_time: '2020-12-04T09:00:00Z',
+        } };
+        if (action === 'delete_expired' && args.id === archived.id && args.confirmed === true) {
+            removed = true;
+            return { ok: true, data: { deleted: true } };
+        }
+        return { ok: false, error: 'Unexpected action' };
+    });
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try {
+        render(<AdminSignalLabPage />);
+        const section = await screen.findByRole('region', { name: 'Archived signals' });
+        const remove = within(section).getByRole('button', { name: 'Delete permanently' });
+        fireEvent.click(remove);
+        expect(call.mock.calls.some(([action]) => action === 'delete_expired')).toBe(false);
+        fireEvent.click(remove);
+        expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/cannot be undone/));
+        await waitFor(() => expect(screen.queryByRole('region', { name: 'Archived signals' })).toBeNull());
+        expect(call).toHaveBeenCalledWith('delete_expired', { id: archived.id, confirmed: true }, 'signal-lab');
+    } finally {
+        confirm.mockRestore();
+    }
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { premiumAdminAction } from '@/utils/premium/api';
+import './admin-signal-lab.scss';
 
 type Market = { symbol: string; label: string; market_display_name?: string };
 type Contract = 'rise_fall' | 'rise_fall_boom_crash';
@@ -25,7 +26,7 @@ type Signal = Timing & {
 };
 type Catalog = { markets: Market[]; draft_defaults: Settings; market_list_refreshing?: boolean; retry_after_seconds?: number };
 type Feed = { signals: Signal[]; has_more: boolean };
-type Sections = { published: Feed; expired: Feed; server_time: string };
+type Sections = { published: Feed; expired: Feed; archived?: Feed; server_time: string };
 type Preview = { symbol: string; requestId: string; published?: boolean };
 
 const call = <T,>(action: string, args: Record<string, unknown> = {}) => premiumAdminAction<T>(action, args, 'signal-lab');
@@ -54,6 +55,7 @@ export default function AdminSignalLabPage() {
     const [sections, setSections] = useState<Sections>();
     const [publishedPage, setPublishedPage] = useState(0);
     const [expiredPage, setExpiredPage] = useState(0);
+    const [archivedPage, setArchivedPage] = useState(0);
     const [serverOffset, setServerOffset] = useState(0);
     const [editing, setEditing] = useState<Signal>();
     const [composerOpen, setComposerOpen] = useState(false);
@@ -76,9 +78,9 @@ export default function AdminSignalLabPage() {
     const saving = useRef(false);
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-    const refresh = useCallback(async (nextPublished = 0, nextExpired = 0) => {
+    const refresh = useCallback(async (nextPublished = 0, nextExpired = 0, nextArchived = 0) => {
         const requestId = ++listGeneration.current;
-        const result = await call<Sections>('list_sections', { published_page: nextPublished, expired_page: nextExpired });
+        const result = await call<Sections>('list_sections', { published_page: nextPublished, expired_page: nextExpired, archived_page: nextArchived });
         if (requestId !== listGeneration.current) return;
         if (!result.ok || !result.data) {
             setError(result.error ?? 'Could not load signals.');
@@ -88,6 +90,7 @@ export default function AdminSignalLabPage() {
         setServerOffset(Date.parse(result.data.server_time) - Date.now());
         setPublishedPage(nextPublished);
         setExpiredPage(nextExpired);
+        setArchivedPage(nextArchived);
     }, []);
 
     const load = useCallback(async () => {
@@ -112,9 +115,9 @@ export default function AdminSignalLabPage() {
         const expiry = Math.min(...(sections?.published.signals ?? []).map(signal => Date.parse(signal.closes_at)));
         if (!Number.isFinite(expiry)) return;
         const delay = Math.min(2147483647, Math.max(250, expiry - (Date.now() + serverOffset) + 100));
-        const timeout = window.setTimeout(() => void refresh(publishedPage, expiredPage), delay);
+        const timeout = window.setTimeout(() => void refresh(publishedPage, expiredPage, archivedPage), delay);
         return () => window.clearTimeout(timeout);
-    }, [sections, serverOffset, publishedPage, expiredPage, refresh]);
+    }, [sections, serverOffset, publishedPage, expiredPage, archivedPage, refresh]);
 
     const reset = () => {
         setComposerOpen(true);
@@ -217,7 +220,29 @@ export default function AdminSignalLabPage() {
                 return;
             }
             setNotice('Expired signal archived. Member runs are unchanged.');
-            await refresh(publishedPage, 0);
+            await refresh(publishedPage, 0, 0);
+        } finally {
+            setBusy(false);
+            saving.current = false;
+        }
+    };
+
+    const permanentlyDelete = async (signal: Signal) => {
+        if (saving.current || !window.confirm(
+            `Permanently delete the expired ${signal.market_symbol} signal? This cannot be undone. Member trade and settlement history will stay intact.`
+        )) return;
+        saving.current = true;
+        setBusy(true);
+        setError('');
+        setNotice('');
+        try {
+            const result = await call<{ deleted: boolean }>('delete_expired', { id: signal.id, confirmed: true });
+            if (!result.ok || !result.data?.deleted) {
+                setError(result.error ?? 'Could not delete this signal.');
+                return;
+            }
+            setNotice('Signal permanently deleted. Member runs are unchanged.');
+            await refresh(publishedPage, 0, 0);
         } finally {
             setBusy(false);
             saving.current = false;
@@ -255,23 +280,24 @@ export default function AdminSignalLabPage() {
     };
 
     return (
-        <section className='premium-page'>
+        <section className='premium-page signal-admin'>
             <header className='premium-page__header'>
                 <div><h2>Signal Lab</h2><p className='premium-page__hint'>Prepare, preview and publish individual signals. Publishing never starts a member trade.</p></div>
                 <button type='button' className='premium-btn premium-btn--ghost' disabled={busy} onClick={reset}>New Signal</button>
             </header>
             {error && <p className='premium-alert premium-alert--error' role='alert'>{error}</p>}
             {notice && <p className='premium-alert premium-alert--info' role='status'>{notice}</p>}
-                {composerOpen && <fieldset className='premium-card' disabled={busy}>
+                {composerOpen && <fieldset className='premium-card signal-admin__composer' disabled={busy}>
                     <legend>{editing ? 'Edit published signal · revision ' + editing.revision : 'Create signal'}</legend>
-                    <h3>Market &amp; contract</h3>
+                    <section className='signal-admin__step' aria-labelledby='signal-lab-market-heading'>
+                    <h3 id='signal-lab-market-heading'>Market &amp; contract</h3>
                     {editing || previews[0]?.published ? <p><strong>Market:</strong> {selectedMarketLabel}</p> : (
-                        <div className='premium-card'>
+                        <div className='signal-admin__market'>
                             <button ref={marketButton} type='button' className='premium-btn premium-btn--ghost' aria-expanded={marketOpen}
                                 aria-controls='signal-lab-market-options' onClick={() => setMarketOpen(value => !value)}>
                                 {selectedMarketLabel ?? 'Choose market'}
                             </button>
-                            <div id='signal-lab-market-options' hidden={!marketOpen} onKeyDown={event => {
+                            <div className='signal-admin__market-options' id='signal-lab-market-options' hidden={!marketOpen} onKeyDown={event => {
                                 if (event.key !== 'Escape') return;
                                 event.preventDefault();
                                 setMarketOpen(false);
@@ -281,7 +307,7 @@ export default function AdminSignalLabPage() {
                                 <input type='search' placeholder='Name or symbol' value={marketQuery}
                                     onChange={event => setMarketQuery(event.target.value)} />
                             </label>
-                            <div role='group' aria-label='Available markets' style={{ maxHeight: '16rem', overflowY: 'auto' }}>
+                            <div role='group' aria-label='Available markets' className='signal-admin__market-list'>
                                 {visibleMarkets.length === 0 && (catalog?.markets.length ? <p>No markets match your search.</p> : (
                                     <p role='status'>{catalogBusy ? 'Loading markets…' : 'Market list is refreshing. You can set up the rest of the signal now.'}</p>
                                 ))}
@@ -308,7 +334,9 @@ export default function AdminSignalLabPage() {
                             </select>
                         </label>
                     </div>
-                    <h3>Duration &amp; schedule</h3>
+                    </section>
+                    <section className='signal-admin__step' aria-labelledby='signal-lab-schedule-heading'>
+                    <h3 id='signal-lab-schedule-heading'>Duration &amp; schedule</h3>
                     <div className='premium-grid-2'>
                         <label className='premium-field'>Purchase duration
                             <input value={duration} type='number' min={minimumDuration(unit)} step='1' placeholder='Choose duration'
@@ -330,8 +358,10 @@ export default function AdminSignalLabPage() {
                     <p className='premium-page__hint'>Signal Lab requires at least 5 minutes. The suggested entry uses the next timeframe boundary. Enrollment is suggested to close three windows later.</p>
                     <button type='button' className='premium-btn premium-btn--ghost' disabled={!validDuration(duration, unit)}
                         onClick={() => { renewDrafts(); void suggest(duration, unit, true); }}>Suggest fresh timing</button>
-                    <section aria-labelledby='signal-lab-trade-settings'>
+                    </section>
+                    <section className='signal-admin__step' aria-labelledby='signal-lab-trade-settings'>
                         <h3 id='signal-lab-trade-settings'>Trade settings</h3>
+                        <div className='signal-admin__setting-group'>
                         <h4>Stake &amp; limits</h4>
                         <div className='premium-grid-2'>
                             {selectField('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
@@ -339,6 +369,8 @@ export default function AdminSignalLabPage() {
                             {numberField('takeProfit', 'Take profit', '0.01')}{numberField('stopLoss', 'Stop loss', '0.01')}
                             {numberField('tradeLimit', 'Trade limit')}
                         </div>
+                        </div>
+                        <div className='signal-admin__setting-group'>
                         <h4>Money management</h4>
                         <div className='premium-grid-2'>
                             {selectField('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
@@ -357,6 +389,8 @@ export default function AdminSignalLabPage() {
                                 {numberField('cwrRecoveryMultiplier', 'Recovery amount', '0.01')}
                             </>}
                         </div>
+                        </div>
+                        <div className='signal-admin__setting-group'>
                         <h4>Stake reset</h4>
                         <div className='premium-grid-2'>
                             <label className='premium-field'>Reset to base stake
@@ -369,12 +403,14 @@ export default function AdminSignalLabPage() {
                                 {settings.resetStakeProfitMode === 'custom' && numberField('resetStakeProfitThreshold', 'Reset threshold', '0.01')}
                             </>}
                         </div>
+                        </div>
                         <p className='premium-page__hint'>Tick speed: Normal</p>
                     </section>
-                    <h3>{editing ? 'Edit preview' : 'Signal preview'}</h3>
+                    <section className='signal-admin__step' aria-labelledby='signal-lab-preview-heading'>
+                    <h3 id='signal-lab-preview-heading'>{editing ? 'Edit preview' : 'Signal preview'}</h3>
                     {previews.length === 0 && <p>Choose a market to create a preview.</p>}
                     {previews.map(item => (
-                        <div key={item.symbol} className='premium-card'>
+                        <div key={item.symbol} className='premium-card signal-admin__preview'>
                             <h4>{selectedMarketLabel ?? item.symbol}</h4>
                             <p>{contractName(family)} · {direction === 'CALL' ? 'Rise' : 'Fall'} · {duration || 'No duration selected'} {duration && unit}</p>
                             <p>{timing.entry_at && timing.closes_at ? new Date(timing.entry_at).toLocaleString() + ' → ' + new Date(timing.closes_at).toLocaleString() : 'Set the entry and closing time.'}</p>
@@ -385,28 +421,38 @@ export default function AdminSignalLabPage() {
                             </button>
                         </div>
                     ))}
+                    </section>
                 </fieldset>}
-            {sections && (['published', 'expired'] as const).map(view => {
+            {sections && (['published', 'expired', 'archived'] as const).map(view => {
                 const list = sections[view];
-                const expired = view === 'expired';
-                const page = expired ? expiredPage : publishedPage;
+                const published = view === 'published';
+                const archived = view === 'archived';
+                const page = archived ? archivedPage : published ? publishedPage : expiredPage;
+                if (!list) return null;
                 if (!list.signals.length && !list.has_more && page === 0) return null;
-                const navigatePage = (next: number) => expired ? refresh(publishedPage, next) : refresh(next, expiredPage);
-                const title = expired ? 'Expired signals' : 'Published signals';
-                return <section key={view} className='premium-card' aria-label={title}>
+                const navigatePage = (next: number) => archived ? refresh(publishedPage, expiredPage, next)
+                    : published ? refresh(next, expiredPage, archivedPage) : refresh(publishedPage, next, archivedPage);
+                const title = archived ? 'Archived signals' : published ? 'Published signals' : 'Expired signals';
+                return <section key={view} className='premium-card signal-admin__feed' aria-label={title}>
                     <h3>{title}</h3>
                     {list.signals.map(signal => (
-                        <div key={signal.id} className='premium-card'>
+                        <div key={signal.id} className='premium-card signal-admin__entry'>
                             <h4>{catalog?.markets.find(market => market.symbol === signal.market_symbol)?.label ?? signal.market_symbol} · {signal.direction === 'CALL' ? 'Rise' : 'Fall'}</h4>
-                            <p>{expired ? 'Expired' : 'Open for enrollment until'} · {new Date(signal.closes_at).toLocaleString()}</p>
-                            <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
-                                onClick={() => { if (expired) void archive(signal.id); else beginEdit(signal); }}>
-                                {expired ? 'Archive signal' : 'Edit signal'}
-                            </button>
+                            <p>{archived ? 'Archived · expired' : published ? 'Open for enrollment until' : 'Expired'} · {new Date(signal.closes_at).toLocaleString()}</p>
+                            <div className='signal-admin__actions'>
+                            {published && <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                                onClick={() => beginEdit(signal)}>Edit signal</button>}
+                            {!published && !archived && <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                                onClick={() => void archive(signal.id)}>Archive signal</button>}
+                            {!published && <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                                onClick={() => void permanentlyDelete(signal)}>Delete permanently</button>}
+                            </div>
                         </div>
                     ))}
-                    {page > 0 && <button type='button' disabled={busy} onClick={() => void navigatePage(page - 1)}>Previous page</button>}
-                    {list.has_more && <button type='button' disabled={busy} onClick={() => void navigatePage(page + 1)}>Next page</button>}
+                    {(page > 0 || list.has_more) && <div className='signal-admin__actions'>
+                    {page > 0 && <button type='button' className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => void navigatePage(page - 1)}>Previous page</button>}
+                    {list.has_more && <button type='button' className='premium-btn premium-btn--ghost' disabled={busy} onClick={() => void navigatePage(page + 1)}>Next page</button>}
+                    </div>}
                 </section>;
             })}
         </section>

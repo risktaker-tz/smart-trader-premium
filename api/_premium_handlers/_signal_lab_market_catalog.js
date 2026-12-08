@@ -8,6 +8,10 @@ const SOCKET = 'wss://api.derivws.com/trading/v1/options/ws/public';
 const CACHE_ORIGIN = 'https://dsmarttraders.com/premium/_cache/signal-lab-market-v1/';
 const MARKETS_FRESH = 15 * 60_000;
 const CONTRACTS_FRESH = 5 * 60_000;
+// Only a successful Deriv contracts_for response for this exact symbol may
+// bridge a short provider outage while publishing a catalog entry. Starting
+// a member run intentionally keeps the stricter five-minute rule.
+const PUBLISH_CONTRACTS_MAX_AGE = 60 * 60_000;
 const RETENTION = 24 * 60 * 60_000;
 const SNAPSHOT_LIFE = 14 * RETENTION;
 const FALLBACK = readSignalMarkets(snapshot);
@@ -47,7 +51,8 @@ const cached = async (key, freshness) => {
 };
 
 const temporarilyUnavailable = until => Object.assign(new Error('Market verification is pending.'), {
-    statusCode: 429, retryAfterSeconds: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
+    statusCode: 429,
+    brokerRateLimited: true, retryAfterSeconds: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
 });
 
 const refresh = (key, symbol) => {
@@ -98,14 +103,33 @@ const getSignalLabMarkets = async ({ background, selection } = {}) => {
     }
 };
 
-const getSignalLabContracts = async symbol => {
+// Only explicit transient transport failures qualify; a provider error
+// such as InvalidSymbol/PermissionDenied is authoritative, not an outage.
+const isTemporaryBrokerFailure = error => {
+    if (error?.brokerRateLimited) return true;
+    if (error?.derivCode) return false;
+    if (error?.timeout === true || error?.name === 'AbortError' || error?.name === 'TimeoutError') return true;
+    const message = String(error?.message ?? '');
+    return /^Deriv (?:connection (?:timed out|failed)|socket disconnected before responding\.|WebSocket handshake (?:timed out|failed (?:to resolve the broker host|TLS negotiation|during the HTTP upgrade|before receiving an HTTP response)|rejected \(HTTP (?:408|500|502|503|504)\)))$/i.test(message);
+};
+
+const getSignalLabContracts = async (symbol, { allowRecentVerifiedFallback = false } = {}) => {
     if (typeof symbol !== 'string' || !SYMBOL_PATTERN.test(symbol)) throw new RangeError('Select a valid Deriv market.');
     const key = 'contract:' + symbol;
     const entry = await cached(key, CONTRACTS_FRESH);
     if (entry && Date.now() - entry.fetchedAt < CONTRACTS_FRESH) return entry.value;
-    // A saved picker listing never authorizes a publish. Both directions and
-    // the exact timeframe must be checked against recent provider metadata.
-    return refresh(key, symbol);
+    if (!allowRecentVerifiedFallback) return refresh(key, symbol);
+    try {
+        return await refresh(key, symbol);
+    } catch (error) {
+        if (!isTemporaryBrokerFailure(error)) throw error;
+        // Never use the static picker snapshot, a different symbol, or
+        // metadata past the publish limit. The caller still checks every
+        // contract family and the exact duration for both directions.
+        if (entry && Date.now() - entry.fetchedAt < PUBLISH_CONTRACTS_MAX_AGE) return entry.value;
+        if (error.brokerRateLimited) throw error;
+        throw temporarilyUnavailable(Date.now() + 15_000);
+    }
 };
 
 module.exports = { getSignalLabMarkets, getSignalLabContracts };
