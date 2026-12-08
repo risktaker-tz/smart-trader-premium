@@ -11,19 +11,19 @@
   "orientation": "portrait-primary",
   "icons": [
     {
-      "src": "/premium/custom-logos/gilded-porcelain-512-maskable.png",
+      "src": "/premium/custom-logos/gilded-porcelain-512-install-maskable.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/premium/custom-logos/gilded-porcelain-512.png",
+      "src": "/premium/custom-logos/gilded-porcelain-512-install.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/premium/custom-logos/gilded-porcelain-192.png",
+      "src": "/premium/custom-logos/gilded-porcelain-192-install.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"

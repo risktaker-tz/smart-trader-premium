@@ -75,22 +75,24 @@ test('serves Premium’s manifest, service worker, and fallback as assets, not S
 
 test('Premium links use the versioned Gilded Porcelain artwork with valid PNG dimensions', () => {
     for (const icon of manifest.icons) {
-        assert.match(icon.src, /^\/premium\/custom-logos\/gilded-porcelain-\d+(?:-maskable)?\.png$/);
+        assert.match(icon.src, /^\/premium\/custom-logos\/gilded-porcelain-\d+-install(?:-maskable)?\.png$/);
         const png = fs.readFileSync(icon.src.replace('/premium/', 'public/'));
         assert.equal(png.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
         assert.equal(png.readUInt32BE(16) + 'x' + png.readUInt32BE(20), icon.sizes);
         assert.ok(worker.includes(icon.src.replace('/premium/', '/')));
+        assert.equal(png[25], icon.purpose === 'maskable' ? 2 : 6);
     }
     const brand = fs.readFileSync('src/utils/premium/brand.ts', 'utf8');
     assert.ok(brand.includes('gilded-porcelain-192.png'));
-    assert.ok(shell.includes('gilded-porcelain-180.png'));
-    const apple = fs.readFileSync('public/custom-logos/gilded-porcelain-180.png');
+    assert.ok(shell.includes('gilded-porcelain-180-install.png'));
+    const apple = fs.readFileSync('public/custom-logos/gilded-porcelain-180-install.png');
+    assert.equal(apple[25], 6);
     assert.equal(apple.readUInt32BE(16), 180);
     assert.equal(apple.readUInt32BE(20), 180);
 });
 
 
-test('ships the exact approved transparent dark rim without changing install artwork', () => {
+test('ships the exact approved transparent dark rim independent of the install artwork', () => {
     const png = fs.readFileSync('public/custom-logos/gilded-porcelain-gold-rim.png');
     assert.equal(png[25], 6, 'Expected an RGBA PNG with transparency');
     assert.equal(require('node:crypto').createHash('sha256').update(png).digest('hex'), 'b4a5cafc67ea3f5acb0bbd42a5eebdee8214cd8f833d7a24b29d6fca561fc6d4');
