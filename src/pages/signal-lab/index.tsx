@@ -1,4 +1,4 @@
-import { Activity, Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, NotebookTabs, Radar } from 'lucide-react';
+import { Activity, Blocks, BookOpen, BookOpenCheck, ChartCandlestick, ChartNoAxesCombined, NotebookTabs, Radar } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
@@ -321,7 +321,7 @@ function LayerResale({ layerId, contractId, expiresAt, stake, currency, loginid,
     </div>;
 }
 
-export type SignalLabWorkspace = 'bot-builder' | 'trading-lab' | 'signal-lab' | 'tradingview' | 'guides' | 'materials';
+export type SignalLabWorkspace = 'bot-builder' | 'trading-lab' | 'signal-lab' | 'tradingview' | 'guides' | 'materials' | 'trading-journal';
 const carouselCards = [
     { workspace: 'bot-builder', title: 'Bot Builder', detail: 'Build your bot' },
     { workspace: 'trading-lab', title: 'Trading Lab', detail: 'Choose and configure trades' },
@@ -329,6 +329,7 @@ const carouselCards = [
     { workspace: 'tradingview', title: 'TradingView', detail: 'Explore charts' },
     { workspace: 'guides', title: 'Guides', detail: 'Learn how Premium works' },
     { workspace: 'materials', title: 'Extra Learning Materials', detail: 'Explore member resources' },
+    { workspace: 'trading-journal', title: 'Trading Journal', detail: 'Review your trading activity' },
 ] as const;
 const premiumBasePath = process.env.PREMIUM_BASE_PATH || '/premium';
 const standaloneArtworkPath = `${premiumBasePath}/static/premium-home-icons`;
@@ -341,10 +342,10 @@ const artworkByWorkspace: Record<SignalLabWorkspace, { source: string; icon: Luc
     tradingview: { source: `${standaloneArtworkPath}/tradingview.webp`, icon: ChartNoAxesCombined },
     guides: { source: `${standaloneArtworkPath}/guides.webp`, icon: BookOpen },
     materials: { source: materialsArtwork, icon: NotebookTabs },
+    'trading-journal': { source: `${standaloneArtworkPath}/trading-journal.svg`, icon: BookOpenCheck },
 };
-const coreArtwork = [brandArtwork, ...carouselCards
-    .filter(card => card.workspace !== 'materials')
-    .map(card => artworkByWorkspace[card.workspace].source)];
+const visibleCarouselCards = (showMaterials: boolean) =>
+    showMaterials ? carouselCards : carouselCards.filter(card => card.workspace !== 'materials');
 
 function preloadArtwork(source: string) {
     const image = new Image();
@@ -378,7 +379,8 @@ function useGalleryArtwork(active: boolean, showMaterials: boolean) {
         const subscribed = new Set<string>();
         const warm = () => {
             if (document.visibilityState === 'hidden') return;
-            const sources = showMaterials ? [...coreArtwork, materialsArtwork] : coreArtwork;
+            const sources = [brandArtwork, ...visibleCarouselCards(showMaterials)
+                .map(card => artworkByWorkspace[card.workspace].source)];
             for (const source of sources) {
                 if (subscribed.has(source)) continue;
                 subscribed.add(source);
@@ -463,7 +465,8 @@ function WorkspaceGallery({ active, onWorkspace, showMaterials, readyArtwork }: 
     showMaterials: boolean;
     readyArtwork: ReadonlySet<string>;
 }) {
-    const slideCount = carouselCards.length + (showMaterials ? 1 : 0);
+    const cards = visibleCarouselCards(showMaterials);
+    const slideCount = cards.length + 1;
     const sourceReady = (source: string) => active && readyArtwork.has(source);
     const [rotation, setRotation] = useState({ step: 0, departing: -1, direction: 1, revision: 0 });
     const { step, departing, direction, revision } = rotation;
@@ -472,8 +475,8 @@ function WorkspaceGallery({ active, onWorkspace, showMaterials, readyArtwork }: 
     const gesture = useRef<{ id: number; x: number; y: number } | null>(null);
     const suppressClick = useRef(false);
     const [reducedMotion, setReducedMotion] = useState(() => Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches));
-    const shown = step > 0 ? carouselCards[step - 1] : undefined;
-    const leaving = departing > 0 ? carouselCards[departing - 1] : undefined;
+    const shown = step > 0 ? cards[step - 1] : undefined;
+    const leaving = departing > 0 ? cards[departing - 1] : undefined;
     const move = useCallback((delta: number) => setRotation(previous => ({
         step: (previous.step + delta + slideCount) % slideCount,
         departing: reducedMotion ? -1 : previous.step,

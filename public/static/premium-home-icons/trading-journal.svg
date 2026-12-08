@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="Ivory and gold trading ledger with organized settlement records">
+<defs>
+<linearGradient id="gold" x2=".9" y2="1"><stop stop-color="#75461c"/><stop offset=".22" stop-color="#f6ce88"/><stop offset=".43" stop-color="#fff0be"/><stop offset=".66" stop-color="#9a622f"/><stop offset=".86" stop-color="#e9bd77"/><stop offset="1" stop-color="#926036"/></linearGradient>
+<linearGradient id="frame" x2="1" y2="1"><stop stop-color="#596a7a"/><stop offset=".44" stop-color="#273748"/><stop offset="1" stop-color="#0b1421"/></linearGradient>
+<linearGradient id="page" x2="1" y2="1"><stop stop-color="#ffffed"/><stop offset=".47" stop-color="#f7e9c9"/><stop offset="1" stop-color="#d6b98a"/></linearGradient>
+<linearGradient id="clip" x2=".7" y2="1"><stop stop-color="#fff4c6"/><stop offset=".52" stop-color="#dfad63"/><stop offset="1" stop-color="#90602e"/></linearGradient>
+<filter id="shadow" x="-40%" y="-250%" width="180%" height="600%"><feGaussianBlur stdDeviation="6"/></filter>
+</defs>
+<ellipse cx="129" cy="228" rx="88" ry="10" fill="#000" opacity=".68" filter="url(#shadow)"/>
+<g transform="rotate(7 126 128)">
+  <rect x="58" y="43" width="145" height="185" rx="17" fill="#593b20"/>
+  <rect x="53" y="37" width="145" height="188" rx="17" fill="url(#frame)" stroke="url(#gold)" stroke-width="4"/>
+  <rect x="61" y="45" width="129" height="172" rx="11" fill="none" stroke="#f4d38f" stroke-opacity=".48"/>
+  <path d="M187 78h19q6 0 6 6v15q0 6-6 6h-19zm0 46h19q6 0 6 6v15q0 6-6 6h-19z" fill="url(#clip)" stroke="#e8c383" stroke-width="1.2"/>
+  <rect x="68" y="53" width="114" height="154" rx="7" fill="#000" opacity=".35" transform="translate(2 2)"/>
+  <rect x="68" y="53" width="114" height="154" rx="7" fill="url(#page)" stroke="#e7ca94" stroke-width="1"/>
+  <path d="M87 44h21v-6a17 17 0 0 1 34 0v6h22v16a8 8 0 0 1-8 8H95a8 8 0 0 1-8-8z" fill="#4e331b" opacity=".45" transform="translate(2 2)"/>
+  <path d="M87 44h21v-6a17 17 0 0 1 34 0v6h22v16a8 8 0 0 1-8 8H95a8 8 0 0 1-8-8z" fill="url(#clip)" stroke="#ffe3a4" stroke-width="1.8"/>
+  <circle cx="125" cy="38" r="5.5" fill="#283646" stroke="#d6ac6e" stroke-width="1"/>
+  <path d="M83 85h83" stroke="#ab8655" stroke-width="1.8"/>
+  <path d="M84 82h32" stroke="#806033" stroke-width="3.2" stroke-linecap="round"/>
+  <g stroke-linecap="round" fill="none">
+    <rect x="82.5" y="96" width="84" height="25" rx="5" fill="#bfa273" fill-opacity=".16" stroke="#af8c5a" stroke-opacity=".58"/>
+    <rect x="82.5" y="130" width="84" height="25" rx="5" fill="#bfa273" fill-opacity=".16" stroke="#af8c5a" stroke-opacity=".58"/>
+    <rect x="82.5" y="164" width="84" height="25" rx="5" fill="#bfa273" fill-opacity=".16" stroke="#af8c5a" stroke-opacity=".58"/>
+    <path d="M94 106h31m-31 7h20m-20 27h33m-33 7h16m-16 27h30m-30 7h20" stroke="#776144" stroke-width="2.4"/>
+    <circle cx="151" cy="108.5" r="8" fill="#364d62"/>
+    <circle cx="151" cy="142.5" r="8" fill="#856038"/>
+    <circle cx="151" cy="176.5" r="8" fill="#364d62"/>
+    <path d="M147 108.5h8m-4-4v8m-4 30h8m-8 34h8m-4-4v8" stroke="#fff0ce" stroke-width="1.8"/>
+  </g>
+</g></svg>

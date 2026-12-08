@@ -30,7 +30,7 @@ const advance = () => act(() => jest.advanceTimersByTime(5500));
 it('starts with the Premium logo, loops in the original artwork order and never offers workspace navigation', () => {
     const { container } = render(<MarketingServiceShowcase />);
     expect(active(container)).toHaveAttribute('data-service-slide', 'premium');
-    for (const id of ['bot-builder', 'trading-lab', 'signal-lab', 'tradingview', 'guides', 'materials', 'premium']) {
+    for (const id of ['bot-builder', 'trading-lab', 'signal-lab', 'tradingview', 'guides', 'materials', 'trading-journal', 'premium']) {
         advance();
         const card = active(container)!;
         expect(card).toHaveAttribute('data-service-slide', id);
@@ -69,6 +69,15 @@ it('renders only the isolated icon per service and keeps its label outside the i
             expect(card.querySelector('strong')).toHaveTextContent(label);
             expect(art).not.toHaveTextContent(label);
         }
+        advance(); // Extra Learning Materials
+        advance(); // Trading Journal
+        const journal = active(container)!;
+        expect(journal.querySelector('img')).toHaveAttribute('src', '/premium/static/premium-home-icons/trading-journal.svg');
+        expect(journal.querySelector('strong')).toHaveTextContent('Trading Journal');
+        const path = window.location.href;
+        fireEvent.click(journal);
+        expect(window.location.href).toBe(path);
+        expect(screen.getByRole('button', { name: 'Pause icon animation' })).toHaveAttribute('aria-pressed', 'true');
     } finally {
         width.mockRestore();
         complete.mockRestore();
@@ -115,7 +124,7 @@ it('swipes in both directions, wraps, and never mistakes a swipe for a pause tap
         fireEvent.click(stage, { detail: 1 });
     };
     swipe(40, 130);
-    expect(active(container)).toHaveAttribute('data-service-slide', 'materials');
+    expect(active(container)).toHaveAttribute('data-service-slide', 'trading-journal');
     swipe(130, 40);
     expect(active(container)).toHaveAttribute('data-service-slide', 'premium');
     expect(stage).toHaveAttribute('aria-pressed', 'false');

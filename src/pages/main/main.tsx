@@ -619,6 +619,7 @@ const AppWrapper = observer(() => {
                                             case 'tradingview': handleTabChange(DBOT_TABS.TRADING_VIEW); break;
                                             case 'guides': navigate('/guides'); break;
                                             case 'materials': navigate('/materials'); break;
+                                            case 'trading-journal': handleTabChange(DBOT_TABS.TRADING_JOURNAL); break;
                                         }
                                     }} />
                                 </Suspense>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
+import { Blocks, BookOpen, BookOpenCheck, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
 import './marketing-service-showcase.scss';
 
 const ROTATION_MS = 5500;
@@ -33,6 +33,7 @@ const SLIDES = [
         icon: NotebookTabs,
         source: `${BASE}/static/signal-lab/carousel-materials.webp`,
     },
+    { id: 'trading-journal', label: 'Trading Journal', icon: BookOpenCheck, source: `${homeArt}/trading-journal.svg` },
 ] as const;
 
 type TSlide = (typeof SLIDES)[number];
@@ -180,7 +181,7 @@ const MarketingServiceShowcase = () => {
     return (
         <section ref={root} className='mkt-service-motion' aria-label='Premium tools and services'>
             <span className='mkt-service-motion__sr'>
-                Bot Builder, Trading Lab, Signal Lab, TradingView, Guides, and Extra Learning Materials.
+                Bot Builder, Trading Lab, Signal Lab, TradingView, Guides, Extra Learning Materials, and Trading Journal.
             </span>
             {reduced ? (
                 <div className='mkt-service-motion__stage' aria-hidden='true'>
