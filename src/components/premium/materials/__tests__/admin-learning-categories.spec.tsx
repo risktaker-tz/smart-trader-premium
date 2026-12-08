@@ -25,7 +25,7 @@ test('a new category is created as a separate draft after existing categories', 
     fireEvent.change(screen.getByLabelText('Category ID'), { target: { value: 'chart-basics' } });
     fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Chart Basics' } });
     expect(screen.getByLabelText('Position')).toHaveValue(4);
-    expect(screen.getByLabelText('Publish category')).not.toBeChecked();
+    expect(screen.queryByLabelText('Publish category')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save category' }));
     await screen.findByText('Category saved.');
     expect(api).toHaveBeenCalledWith('save_topic', expect.objectContaining({ slug: 'chart-basics', published: false, position: 4 }));
@@ -35,13 +35,14 @@ test('a new category is created as a separate draft after existing categories', 
 test('a batch stays within the selected category and preserves the chosen upload order', async () => {
     render(<AdminLearningMaterials />);
     fireEvent.click(await screen.findByRole('button', { name: 'Candle Science (Draft)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gallery uploads' }));
     const form = screen.getByRole('group', { name: 'Upload pictures to Candle Science' });
     const first = new File(['first'], '01.webp', { type: 'image/webp' });
     const second = new File(['second'], '02.webp', { type: 'image/webp' });
     fireEvent.change(within(form).getByLabelText('Theme'), { target: { value: 'both' } });
     fireEvent.change(within(form).getByLabelText('Starting page number'), { target: { value: '3' } });
     fireEvent.change(within(form).getByLabelText(/WebP pictures/), { target: { files: [first, second] } });
-    expect(within(within(form).getByRole('list', { name: 'Picture upload order' })).getAllByRole('listitem').map(el => el.textContent))
+    expect(within(within(form).getByRole('list', { name: 'Picture upload order' })).getAllByRole('listitem').map(el => el.firstElementChild?.textContent))
         .toEqual(['01.webp', '02.webp']);
     fireEvent.click(within(form).getByRole('button', { name: 'Upload pictures' }));
     await screen.findByText('Private pictures uploaded to Candle Science.');
@@ -50,4 +51,21 @@ test('a batch stays within the selected category and preserves the chosen upload
         ['candle-science', 'card', 'light', 3, second], ['candle-science', 'card', 'dark', 3, second],
     ]));
     expect(api.mock.calls.filter(([action]) => action === 'save_topic')).toHaveLength(0);
+});
+
+test('details, picture uploads, and publishing are separate controls', async () => {
+    render(<AdminLearningMaterials />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Candle Science (Draft)' }));
+    expect(screen.getByRole('group', { name: 'Category settings' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Upload pictures' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Publishing' }));
+    expect(screen.queryByRole('group', { name: 'Category settings' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Upload pictures' })).toBeNull();
+    fireEvent.click(screen.getByLabelText('Publish category'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save publishing' }));
+    await screen.findByText('Category published.');
+    expect(api).toHaveBeenCalledWith('save_topic', expect.objectContaining({ slug: 'candle-science', published: true }));
+    expect(api.mock.calls.some(([action]) => action === 'set_enabled')).toBe(false);
+    expect(upload).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Advanced Price Action (Published)' })).toBeVisible();
 });
