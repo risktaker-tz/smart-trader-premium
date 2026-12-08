@@ -5,10 +5,11 @@
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="theme-color" content="#0b0e18" />
         <meta name="robots" content="noindex,nofollow" />
-        <link rel="manifest" href="./admin-manifest.json" />
-        <link rel="icon" type="image/png" href="./custom-logos/192X192-TST.png" />
-        <link rel="apple-touch-icon" href="./custom-logos/192X192-TST.png" />
-        <title>Install Smart Traders Admin</title>
+        <link rel="manifest" href="/premium/admin-manifest.json" />
+        <link rel="icon" type="image/png" href="/premium/custom-logos/premium-admin-192.png" />
+        <link rel="apple-touch-icon" href="/premium/custom-logos/premium-admin-192.png" />
+        <meta name="apple-mobile-web-app-title" content="Premium Admin" />
+        <title>Install Smart Traders Premium Admin</title>
         <style>
             :root {
                 color-scheme: light dark;
@@ -52,6 +53,7 @@
                 font-size: 15px;
                 line-height: 1.45;
             }
+            [hidden] { display: none !important; }
             button,
             a {
                 width: 100%;
@@ -101,12 +103,13 @@
     </head>
     <body>
         <main>
-            <img src="./custom-logos/192X192-TST.png" alt="Smart Traders" />
-            <h1>Smart Traders Admin</h1>
-            <p id="status" role="status">Preparing secure installation...</p>
-            <button id="install" type="button" disabled>Install Admin App</button>
-            <a href="./adminTZ#bots_management">Return to Admin Panel</a>
+            <img src="/premium/custom-logos/premium-admin-192.png" alt="Smart Traders Premium Admin" />
+            <h1>Smart Traders Premium Admin</h1>
+            <p id="status" role="status">Open this page in your regular browser to install Premium Admin.</p>
+            <button id="install" type="button">Install Admin App</button>
+            <a id="browser" href="/premium/adminTZ/install" target="_blank" rel="noopener noreferrer" hidden>Open install page in browser</a>
+            <a href="/premium/adminTZ">Return to Admin Panel</a>
         </main>
-        <script src="./admin-install.js" defer></script>
+        <script src="/premium/admin-install.js" defer></script>
     </body>
 </html>

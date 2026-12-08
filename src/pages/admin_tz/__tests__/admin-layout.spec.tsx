@@ -374,7 +374,7 @@ describe('Admin Home and grouped menu', () => {
             fireEvent.click(getToggle());
             const utils = within(getMenu()).getByRole('region', { name: 'Utilities' });
             fireEvent.click(within(utils).getByRole('button', { name: 'Install Admin App' }));
-            expect(install).toHaveBeenCalledWith('/admin-install.html', '_blank', 'noopener,noreferrer');
+            expect(install).toHaveBeenCalledWith('/premium/adminTZ/install', '_blank', 'noopener,noreferrer');
 
             const themes = within(utils).getByRole('button', { name: 'Color & Themes' });
             fireEvent.click(themes);
