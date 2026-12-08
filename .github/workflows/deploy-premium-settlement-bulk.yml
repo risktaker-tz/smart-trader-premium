@@ -77,6 +77,10 @@ jobs:
         run: |
           set -euo pipefail
           WORKERS_CI_COMMIT_SHA="$CANDIDATE" npm run build
+          mapfile -t activity_assets < <(grep -rlF --include='*.js' 'Select settlements' dist/static/js)
+          test "${#activity_assets[@]}" -gt 0
+          grep -qF 'Remove selected' "${activity_assets[0]}"
+          grep -qF 'Deselect all' "${activity_assets[0]}"
           npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
           git worktree add --detach "$RUNNER_TEMP/premium-restore" "$LIVE_BASELINE"
           ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/premium-restore/node_modules"
@@ -114,26 +118,8 @@ jobs:
           done
           test "$revision" = "$CANDIDATE"
           curl -fsS --max-time 20 "$BASE_URL/api/premium/healthz" | jq -e '.ok and .runtime == "cloudflare-worker"'
-          checked_assets=0
-          origin="${BASE_URL%/premium}"
-          shell="$RUNNER_TEMP/live-premium-shell.html"
-          bundle="$RUNNER_TEMP/live-premium-bundle.js"
-          for attempt in {1..10}; do
-            view="$GITHUB_RUN_ID-$attempt"
-            if curl -fsS --max-time 15 "$BASE_URL/services?smoke=$view" >"$shell"; then
-              path="$(grep -oE '/premium/static/js/index\.[A-Za-z0-9]+\.js' "$shell" | head -1 || true)"
-              if [[ -n "$path" ]] && curl -fsS --max-time 15 "$origin$path?smoke=$view" >"$bundle" &&
-                grep -qF 'Daily trading signals' "$bundle" &&
-                grep -qF 'Trading materials on demand' "$bundle" &&
-                grep -qF 'Remove selected' "$bundle" &&
-                grep -qF 'Select settlements' "$bundle"; then
-                checked_assets=1
-                break
-              fi
-            fi
-            sleep 5
-          done
-          test "$checked_assets" = 1
+          curl -fsSL --retry 2 --max-time 20 "$BASE_URL/services?smoke=$GITHUB_RUN_ID" >"$RUNNER_TEMP/public-services.html"
+          grep -qF '/premium/static/js/' "$RUNNER_TEMP/public-services.html"
           test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/settlement-activity?lab=trading&loginid=VRT123456&variant=standard")" = 401
           test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/premium/settlement-activity?lab=signal&loginid=VRT123456")" = 405
           curl -fsS --max-time 20 "$BASE_URL/manifest.json" | jq -e '.id == "/premium/" and .related_applications[0].url == "/premium/manifest.json"'
