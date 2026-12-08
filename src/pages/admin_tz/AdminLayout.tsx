@@ -94,7 +94,7 @@ const AdminLayout: React.FC = () => {
     };
 
     const onInstallAdminApp = () => {
-        window.open('/admin-install.html', '_blank', 'noopener,noreferrer');
+        window.open(`${process.env.PREMIUM_BASE_PATH || '/premium'}/adminTZ/install`, '_blank', 'noopener,noreferrer');
     };
 
     const onSelectThemePreset = (preset_id: string) => {

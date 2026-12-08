@@ -1,8 +1,8 @@
 {
-  "name": "Smart Traders Admin",
-  "short_name": "ST Admin",
+  "name": "Smart Traders Premium Admin",
+  "short_name": "Premium Admin",
   "id": "/premium/adminTZ",
-  "description": "Secure administration for Smart Traders.",
+  "description": "Secure administration for Smart Traders Premium.",
   "start_url": "/premium/adminTZ",
   "scope": "/premium/adminTZ",
   "display": "standalone",
@@ -11,20 +11,33 @@
   "orientation": "any",
   "icons": [
     {
-      "src": "./custom-logos/192X192-TST.png",
+      "src": "/premium/custom-logos/premium-admin-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
-      "src": "./custom-logos/512X512-TST.png",
+      "src": "/premium/custom-logos/premium-admin-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/premium/custom-logos/premium-admin-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
   "categories": [
     "business",
     "finance"
+  ],
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "id": "https://dsmarttraders.com/premium/adminTZ",
+      "url": "/premium/admin-manifest.json"
+    }
   ]
 }

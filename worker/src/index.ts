@@ -31,7 +31,18 @@ export interface Env {
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z-]+)$/;
 const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
-const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|offline\.html|manifest\.json|preboot\.js|admin-manifest\.json|release\.json)$)/;
+const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|offline\.html|manifest\.json|preboot\.js|admin-install\.js|admin-manifest\.json|release\.json)$)/;
+
+const ADMIN_INSTALL_PATH = '/premium/adminTZ/install';
+const ADMIN_MANIFEST_PATH = '/premium/admin-manifest.json';
+const ADMIN_ICON_PATH = '/premium/custom-logos/premium-admin-192.png';
+const ADMIN_SHELL_PATH = /^\/premium\/(?:adminTZ|admin_tz)(?:\/(?:bots_management|statics))?$/i;
+
+const adminNoStore = (response: Response) => {
+    const copy = new Response(response.body, response);
+    copy.headers.set('Cache-Control', 'no-store');
+    return copy;
+};
 
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
@@ -119,6 +130,17 @@ export default {
             return jsonResponse({ error: 'Method not allowed' }, 405);
         }
 
+        if (path === '/premium/admin-install.html') {
+            url.pathname = ADMIN_INSTALL_PATH;
+            return Response.redirect(url.href, 307);
+        }
+        if (path === ADMIN_INSTALL_PATH) {
+            url.pathname = '/admin-install.html';
+            url.search = '';
+            const installer = await env.ASSETS.fetch(new Request(url, request));
+            return adminNoStore(installer);
+        }
+
         // The bundle is stored at the asset binding root; its public URLs
         // retain /premium. SPA deep links load the same entry document.
         const assetUrl = new URL(request.url);
@@ -128,6 +150,14 @@ export default {
         const response = await env.ASSETS.fetch(new Request(assetUrl, request));
         if (isAsset && relativePath !== '/offline.html' && response.headers.get('Content-Type')?.includes('text/html')) {
             return jsonResponse({ error: 'Asset not found' }, 404);
+        }
+        if (relativePath === '/admin-manifest.json') return adminNoStore(response);
+        if (ADMIN_SHELL_PATH.test(path) && response.headers.get('Content-Type')?.includes('text/html')) {
+            const manifest = new HTMLRewriter()
+                .on('link[rel="manifest"]', { element: el => { el.setAttribute('href', ADMIN_MANIFEST_PATH); } })
+                .on('link[rel="icon"]', { element: el => { el.setAttribute('href', ADMIN_ICON_PATH); } })
+                .on('link[rel="apple-touch-icon"]', { element: el => { el.setAttribute('href', ADMIN_ICON_PATH); } });
+            return adminNoStore(manifest.transform(response));
         }
         return response;
     },
