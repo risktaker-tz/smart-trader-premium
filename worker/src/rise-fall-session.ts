@@ -53,6 +53,7 @@ type Configuration = TradingLabStakeConfig & {
     duration: number;
     signal_duration_override?: boolean;
     goldRiseFall?: boolean;
+    scheduledEntryV1?: boolean;
     unit: 's' | 'm' | 'h' | 'd';
     forceSync: boolean;
 };
@@ -112,7 +113,7 @@ export class RiseFallSession extends DurableObject {
             if (input.action === 'arm') {
                 await this.storage.put('session', input.id);
                 if (!(await this.storage.getAlarm())) {
-                    const due = this.signalLab ? Date.parse(session.scheduled_entry ?? '') : NaN;
+                    const due = this.signalLab || this.isScheduledFirstEntry(session) ? Date.parse(session.scheduled_entry ?? '') : NaN;
                     const position = this.signalLab ? await this.openPosition(session) : null;
                     if (!this.signalLab || RUNNING.includes(session.status) || position) {
                         const expiry = Date.parse(position?.expiry_time ?? '');
@@ -224,7 +225,7 @@ export class RiseFallSession extends DurableObject {
                         : Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
                     const time = Math.max(Date.now() + entryDelay, Number(failure.retryAtMs) || 0);
                     if (deadline !== null && time >= deadline) {
-                        await this.stop(session, 'rise_fall_start_expired');
+                        await this.stop(session, this.entryExpiryReason(session));
                         return;
                     }
                     await serviceClient().from('bot_sessions').update({ last_error: failure.entryStage, next_check_at: iso(time) })
@@ -257,8 +258,8 @@ export class RiseFallSession extends DurableObject {
         const client = serviceClient();
         if (this.signalLab && !checked(await client.from('premium_signal_lab_layers')
             .select('session_id').eq('session_id', id).maybeSingle())) return null;
-        const columns = 'id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end,created_at';
-        return checked(await client.from('bot_sessions').select(this.signalLab ? columns + ',scheduled_entry' : columns)
+        const columns = 'id,user_id,deriv_connection_id,loginid,is_virtual,status,currency,symbol,contract_type,generation,trade_count,base_stake,duration_seconds,max_trades,strategy_config,session_end,created_at,scheduled_entry';
+        return checked(await client.from('bot_sessions').select(columns)
             .eq('id', id).eq('strategy_key', this.signalLab ? 'signal_lab_rise_fall' : STRATEGY).maybeSingle()) as Session | null;
     }
 
@@ -308,7 +309,7 @@ export class RiseFallSession extends DurableObject {
                 ? await this.signalLabStopReason(session.id) : null;
             const reasons: Record<string, string> = {
                 expired: 'subscription_inactive',
-                start_expired: 'rise_fall_start_expired',
+                start_expired: this.entryExpiryReason(session),
                 purchase_paused: 'purchase_control_or_limit',
                 unavailable: 'purchase_authorization_unavailable',
             };
@@ -370,7 +371,20 @@ export class RiseFallSession extends DurableObject {
         }
     }
 
+    private isScheduledFirstEntry(session: Session): boolean {
+        return !this.signalLab && session.trade_count === 0 && session.strategy_config.forceSync === false &&
+            session.strategy_config.scheduledEntryV1 === true;
+    }
+
+    private entryExpiryReason(session: Session): string {
+        return this.isScheduledFirstEntry(session) ? 'rise_fall_scheduled_entry_expired' : 'rise_fall_start_expired';
+    }
+
     private initialSyncDeadline(session: Session): number | null {
+        if (this.isScheduledFirstEntry(session)) {
+            const due = Date.parse(session.scheduled_entry ?? '');
+            return Number.isFinite(due) ? due + INITIAL_SYNC_DEADLINE : Date.now();
+        }
         if (this.signalLab) {
             const due = Date.parse(session.scheduled_entry ?? '');
             return Number.isFinite(due) ? due + INITIAL_SYNC_DEADLINE : Date.now();
@@ -458,6 +472,17 @@ export class RiseFallSession extends DurableObject {
                 return;
             }
         }
+        if (this.isScheduledFirstEntry(session)) {
+            const due = Date.parse(session.scheduled_entry ?? '');
+            if (!Number.isFinite(due)) {
+                await this.stop(session, 'rise_fall_scheduled_entry_missing');
+                return;
+            }
+            if (Date.now() < due) {
+                await this.storage.setAlarm(due);
+                return;
+            }
+        }
         const config = session.strategy_config;
         const gold = !this.signalLab && config.goldRiseFall === true;
         const goldMin = gold ? goldMinimum((await getAppSettings(client))[GOLD_MIN_SETTING]) : null;
@@ -468,7 +493,7 @@ export class RiseFallSession extends DurableObject {
         }
         const syncDeadline = this.initialSyncDeadline(session);
         if (syncDeadline !== null && Date.now() >= syncDeadline) {
-            await this.stop(session, 'rise_fall_start_expired');
+            await this.stop(session, this.entryExpiryReason(session));
             return;
         }
         const creds = await this.credentials(session).catch(error => { throw entryFailure(error, 'rise_fall_link'); });
@@ -565,7 +590,7 @@ export class RiseFallSession extends DurableObject {
                 throw entryFailure(error, 'rise_fall_quote');
             }
             if (syncDeadline !== null && Date.now() >= syncDeadline) {
-                await this.stop(session, 'rise_fall_start_expired');
+                await this.stop(session, this.entryExpiryReason(session));
                 return;
             }
             if (!quote.id || quote.ask_price == null || quote.ask_price > stake) {
@@ -579,7 +604,8 @@ export class RiseFallSession extends DurableObject {
                 p_expected_trade_count: session.trade_count, p_stake: stake, p_proposal_id: quote.id,
             }));
             if (!intent?.id) {
-                await this.stop(session, 'purchase_control_or_limit');
+                await this.stop(session, this.isScheduledFirstEntry(session) && syncDeadline !== null && Date.now() >= syncDeadline
+                    ? this.entryExpiryReason(session) : 'purchase_control_or_limit');
                 await this.storage.deleteAlarm();
                 return;
             }
@@ -601,13 +627,18 @@ export class RiseFallSession extends DurableObject {
                             !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
                             return { reason: 'requote' };
                         }
+                        if (this.isScheduledFirstEntry(session) && syncDeadline !== null && authorization.expiresAt != null) {
+                            return { expiresAt: Math.min(authorization.expiresAt, syncDeadline) };
+                        }
                         return authorization;
                     },
                 }, socket);
             } catch (error) {
                 const authorization = (error as { purchaseAuthorization?: string })?.purchaseAuthorization;
                 if (authorization) {
-                    const unsent = { intentId: intent.id, reason: authorization };
+                    const reason = authorization === 'expired' && this.isScheduledFirstEntry(session) &&
+                        syncDeadline !== null && Date.now() >= syncDeadline ? 'start_expired' : authorization;
+                    const unsent = { intentId: intent.id, reason };
                     await this.storage.put('unsentPurchase', unsent);
                     await this.cancelUnsentPurchase(session, unsent);
                     return;

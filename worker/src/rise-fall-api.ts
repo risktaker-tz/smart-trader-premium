@@ -6,7 +6,7 @@ import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/tr
 
 const STRATEGY = 'rise_fall_settlement';
 const ACTIVE = ['ready', 'scheduled', 'running', 'waiting_contract', 'stop_requested'];
-const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason,duration_seconds,last_error,strategy_config';
+const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,status,current_stake,trade_count,cumulative_pl,stop_reason,duration_seconds,last_error,strategy_config,scheduled_entry';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -125,7 +125,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             p_user_id: user.id, p_request_id: input.request_id, p_connection_id: connection.id,
             p_loginid: input.loginid, p_is_virtual: input.is_virtual, p_symbol: input.symbol, p_contract_type: input.contract_type,
             p_duration_seconds: config.duration * UNITS[config.unit], p_base_stake: config.baseStake,
-            p_strategy_config: config, p_take_profit: config.takeProfit || null, p_stop_loss: config.stopLoss || null,
+            p_strategy_config: config.forceSync ? config : { ...config, scheduledEntryV1: true }, p_take_profit: config.takeProfit || null, p_stop_loss: config.stopLoss || null,
             p_max_trades: config.tradeLimit, p_session_end: null,
         });
         if (error?.code === '42501') return response({ error: 'Active Premium membership is required.' }, 403);
@@ -134,9 +134,15 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         }
         if (error?.code === '55000') return response({ error: 'Server-side Rise/Fall purchases are paused.' }, 409);
         if (error || !session?.id) return response({ error: 'Could not confirm the Rise/Fall session. Retry the same Start.' }, 503);
+        // Fail closed during a partial rollout. A saved request must be
+        // idempotent; never convert an older immediate session into a schedule.
+        if (!config.forceSync && !Number.isFinite(Date.parse(session.scheduled_entry ?? ''))) {
+            return response({ error: 'Scheduled entry was not confirmed. No new order was sent by this request.' }, 503);
+        }
         const armed = await worker(session.id, 'arm');
         if (!armed.ok) return response({ error: 'Session saved. Retry the same Start to confirm the handoff.' }, 503);
-        return response({ id: session.id, server_owned: true }, 202);
+        return response({ id: session.id, server_owned: true, ...(session.scheduled_entry ?
+            { scheduled_entry: session.scheduled_entry } : {}) }, 202);
     }
     if (!['stop', 'quote', 'sell'].includes(input.action) || !UUID.test(input.id ?? '') ||
         (input.action !== 'stop' && !UUID.test(input.contract ?? '')) ||

@@ -19,7 +19,7 @@ const first = {
 };
 const second = {
     ...first, id: 'session-22222222', open_contract: null, symbol: 'R_50', contract_type: 'PUT',
-    status: 'scheduled',
+    status: 'ready', force_sync: false, scheduled_entry: '2099-12-08T00:00:00Z',
 };
 
 function Harness() {
@@ -65,6 +65,7 @@ it('separates a sent Start, server acceptance, and a confirmed Deriv purchase ac
     await act(async () => acknowledge({ ok: true, status: 202, data: { id: second.id, server_owned: true } }));
     expect(screen.getByRole('status')).toHaveTextContent('Active layers: 3 · Deriv-confirmed open trades: 2');
     expect(screen.getByRole('status')).toHaveTextContent('Scheduled · awaiting entry');
+    expect(screen.getByText(/^Scheduled entry$/).querySelector('time')).toHaveAttribute('datetime', second.scheduled_entry);
     expect(sessionStorage.getItem(pendingRiseFallStart)).toBeNull();
 
     rows = [...rows.slice(0, 2), { ...second, status: 'waiting_contract', open_contract: {

@@ -26,6 +26,7 @@ type Session = {
     duration_seconds?: number; force_sync?: boolean; gold_rise_fall?: boolean; last_error?: string | null; stop_reason?: string | null;
     last_settlement?: { broker_contract_id: string; profit: number; settled_at: string } | null;
     cumulative_pl?: number;
+    scheduled_entry?: string | null;
     purchase_state?: 'in_flight' | 'unknown' | null;
 };
 type Quote = { sell_price: number | null };
@@ -69,6 +70,8 @@ const entryMessages: Record<string, string> = {
     rise_fall_quote: 'Deriv quote unavailable · retrying before purchase',
     rise_fall_quote_rejected: 'Deriv rejected the requested quote',
     rise_fall_sync_rejected: 'Deriv rejected the Force Sync quote · no new order sent',
+    rise_fall_scheduled_entry_missing: 'Scheduled entry could not be verified · no order sent',
+    rise_fall_scheduled_entry_expired: 'Scheduled entry window missed · no order sent',
     rise_fall_start_expired: 'Too little time left before the Force Sync boundary · no new order sent',
 };
 const timeframe = (s: number) => s % 86400 === 0 ? `${s / 86400}d`
@@ -94,7 +97,9 @@ function layerStatus(row: Session, now = Date.now()) {
     if (row.status === 'stop_requested') return 'Stopping';
     if (row.last_error && entryMessages[row.last_error]) return entryMessages[row.last_error];
     if (row.trade_count > 0) return 'Previous contract settled · awaiting next entry';
-    if (row.status === 'scheduled') return 'Scheduled · awaiting entry';
+    if (row.status === 'scheduled' || (row.scheduled_entry && Date.parse(row.scheduled_entry) > now)) {
+        return 'Scheduled · awaiting entry';
+    }
     return 'Preparing order · not sent to Deriv';
 }
 
@@ -246,6 +251,9 @@ function LayerDetails({ row, now }: { row: Session; now: number }) {
             <span>{layerId(row.id)} · {layerStatus(row, now)}</span>
             {Boolean(row.duration_seconds) && (
                 <span>{timeframe(row.duration_seconds!)} timeframe · Force Sync {row.force_sync ? 'on' : 'off'}</span>
+            )}
+            {!position && row.trade_count === 0 && row.scheduled_entry && !row.force_sync && (
+                <span>Scheduled entry <time dateTime={row.scheduled_entry}>{new Date(row.scheduled_entry).toLocaleString()}</time></span>
             )}
             {position && <span>Stake {position.stake} {row.currency} · Contract #{position.broker_contract_id}</span>}
             {position?.expiry_time && (

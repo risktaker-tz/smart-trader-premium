@@ -13,7 +13,7 @@ const api = ts.transpileModule(fs.readFileSync('worker/src/rise-fall-api.ts', 'u
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function setup(membership, accounts) {
+function setup(membership, accounts, scheduledEntry = null) {
     const requests = [];
     const armed = [];
     const supabase = {
@@ -31,10 +31,11 @@ function setup(membership, accounts) {
             return query;
         },
         async rpc(name, args) {
+            if (name === 'fn_is_trading_enabled') return { data: membership === 'active' };
             assert.equal(name, 'fn_start_premium_rise_fall');
             if (membership !== 'active') return { error: { code: '42501' } };
             requests.push(args);
-            return { data: { id: args.p_request_id } };
+            return { data: { id: args.p_request_id, scheduled_entry: scheduledEntry } };
         },
     };
     const context = {
@@ -89,7 +90,7 @@ test('approved members can start independent layers on their selected accounts w
     for (const order of orders) assert.equal((await fixture.start(order)).status, 202);
     assert.deepEqual(fixture.armed, orders.map(order => order.request_id));
     assert.deepEqual(fixture.requests.map(order => order.p_max_trades), [0, 5, 0, 5]);
-    assert.ok(fixture.requests.every(order => order.p_strategy_config.forceSync));
+    assert.ok(fixture.requests.every(order => order.p_strategy_config.forceSync && !order.p_strategy_config.scheduledEntryV1));
 });
 
 test('Start still requires authentication, subscription approval, and a connection owned by the member', async () => {
@@ -103,4 +104,22 @@ test('Start still requires authentication, subscription approval, and a connecti
     assert.equal((await banned.start(input(3, owned, 0))).status, 403);
     assert.equal((await active.start(input(4, other, 0))).status, 409);
     assert.deepEqual([...active.armed, ...pending.armed, ...banned.armed], []);
+});
+
+test('Force Sync off arms only a persisted schedule and returns its entry time', async () => {
+    const owned = connection('CR123456', false);
+    const start = { ...input(5, owned, 0), duration: 1, unit: 'd', force_sync: false };
+    const due = '2026-12-08T00:00:00.000Z';
+    const scheduled = setup('active', [owned], due);
+    const response = await scheduled.start(start);
+    assert.equal(response.status, 202);
+    assert.equal(response.body.scheduled_entry, due);
+    assert.equal(scheduled.requests[0].p_strategy_config.scheduledEntryV1, true);
+    assert.deepEqual(scheduled.armed, [start.request_id]);
+
+    const noSchedule = setup('active', [owned]);
+    const rejected = await noSchedule.start(start);
+    assert.equal(rejected.status, 503);
+    assert.deepEqual(noSchedule.armed, []);
+    assert.equal((await scheduled.start({ ...start, duration: 5, unit: 'm' })).status, 400);
 });

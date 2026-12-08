@@ -815,3 +815,117 @@ test('an unavailable wire fence stops cleanly without unknown outcome or recurri
     assert.equal(env.buys.length, 0);
     assert.equal(env.db.tables.trade_intents.length, 1);
 });
+
+test('scheduled daily Start persists its exact alarm, buys only once at the boundary and waits for settlement', async () => {
+    const previous = now;
+    try {
+        const due = Date.parse('2026-12-08T00:00:00Z');
+        now = due - 4 * 3600000;
+        const env = setup();
+        const layer = env.session('daily-scheduled', true);
+        layer.state.duration_seconds = 86400;
+        layer.state.strategy_config = { ...config, duration: 1, unit: 'd', forceSync: false, scheduledEntryV1: true };
+        layer.state.scheduled_entry = new Date(due).toISOString();
+        await layer.command('arm');
+        assert.equal(layer.alarm, due);
+        layer.restart();
+        await layer.command('arm');
+        assert.equal(layer.alarm, due);
+        now = due - 1;
+        await layer.tick(); // Even an unexpected early wake cannot request a quote.
+        assert.equal(layer.alarm, due);
+        assert.equal(env.proposals.length, 0);
+        assert.equal(env.buys.length, 0);
+
+        now = due;
+        await layer.tick();
+        assert.equal(env.buys.length, 1);
+        assert.equal(env.proposals[0].duration, 1);
+        assert.equal(env.proposals[0].duration_unit, 'd');
+        assert.equal(env.proposals[0].force_sync_period_seconds, undefined);
+        assert.equal(layer.alarm, due + 1800000); // broker fixture's actual expiry
+        await layer.tick(); // A duplicate wake cannot buy again while open.
+        assert.equal(env.buys.length, 1);
+        const first = env.buys[0].id;
+        now = due + 1800000;
+        env.contractStatuses.set(first, { contract_id: first, status: 'lost', profit: -5 });
+        await layer.tick();
+        assert.equal(layer.state.trade_count, 1);
+        assert.equal(env.buys.length, 2); // existing settlement/limit path decides the next entry
+        assert.equal(env.buys[1].stake, 10);
+    } finally {
+        now = previous;
+    }
+});
+
+test('scheduled Start safely expires at the cutoff, including a late dispatch after authorization', async () => {
+    const previous = now;
+    try {
+        const due = Date.parse('2026-12-08T00:00:00Z');
+        const make = () => {
+            const env = setup();
+            const layer = env.session('daily-deadline', true);
+            layer.state.scheduled_entry = new Date(due).toISOString();
+            layer.state.strategy_config = { ...config, forceSync: false, scheduledEntryV1: true };
+            return { env, layer };
+        };
+
+        now = due + 60000;
+        const missed = make();
+        await missed.layer.command('arm');
+        await missed.layer.tick();
+        assert.equal(missed.env.proposals.length, 0);
+        assert.equal(missed.layer.state.stop_reason, 'rise_fall_scheduled_entry_expired');
+
+        now = due + 59000;
+        const late = make();
+        late.env.setAfterAuthorization(() => { now = due + 60000; });
+        await late.layer.command('arm');
+        await late.layer.tick();
+        assert.equal(late.env.buys.length, 0);
+        assert.equal(late.env.db.tables.trade_intents[0].status, 'cancelled');
+        assert.equal(late.layer.state.stop_reason, 'rise_fall_scheduled_entry_expired');
+    } finally {
+        now = previous;
+    }
+});
+
+test('scheduled first entry fails closed if the database did not save its boundary', async () => {
+    const env = setup();
+    const layer = env.session('missing-due', true);
+    layer.state.strategy_config = { ...config, forceSync: false, scheduledEntryV1: true };
+    await layer.command('arm');
+    await layer.tick();
+    assert.equal(env.proposals.length, 0);
+    assert.equal(env.buys.length, 0);
+    assert.equal(layer.state.stop_reason, 'rise_fall_scheduled_entry_missing');
+});
+
+test('a temporary connection failure retries only after the daily boundary', async () => {
+    const previous = now;
+    try {
+        const due = Date.parse('2026-12-08T00:00:00Z');
+        now = due - 10000;
+        const env = setup();
+        const layer = env.session('daily-retry', true);
+        layer.state.strategy_config = { ...config, forceSync: false, scheduledEntryV1: true };
+        layer.state.scheduled_entry = new Date(due).toISOString();
+        env.setBalanceError(new Error('Connection temporarily unavailable'));
+        await layer.command('arm');
+        await layer.tick();
+        assert.equal(layer.alarm, due);
+        assert.equal(layer.state.last_error, undefined);
+        now = due;
+        await layer.tick();
+        assert.equal(layer.state.last_error, 'rise_fall_connection');
+        assert.equal(layer.alarm, due + 3000);
+        assert.equal(env.buys.length, 0);
+        now = layer.alarm;
+        env.setBalanceError(undefined);
+        await layer.tick();
+        assert.equal(env.buys.length, 1);
+        assert.equal(layer.state.last_error, null);
+    } finally {
+        now = previous;
+    }
+});
