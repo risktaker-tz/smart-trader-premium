@@ -58,3 +58,30 @@ test('swipe and keyboard navigation work without visible controls', async () => 
     fireEvent.keyDown(last, { key: 'Home' });
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Normal Invalidation. Pause gallery' }));
 });
+
+test('published category buttons switch private slides and restart the selected slideshow', async () => {
+    const candleScience = {
+        slug: 'candle-science',
+        title: 'Candle Science',
+        description: 'Twelve illustrated lessons.',
+        cards: ['Start with the level', 'Read one candle'],
+        readerPages: [],
+    };
+    (getAsset as jest.Mock).mockClear();
+    (fetchMaterials as jest.Mock).mockResolvedValue({ ok: true, data: { enabled: true, topics: [topic, candleScience] } });
+    await act(async () => { render(<LearningMaterials />); });
+    const original = screen.getByRole('button', { name: 'Advanced Price Action' });
+    const candle = screen.getByRole('button', { name: 'Candle Science' });
+    expect(original).toHaveAttribute('aria-pressed', 'true');
+    await act(async () => { jest.advanceTimersByTime(5700); });
+    expect(screen.getByRole('button', { name: 'New Invalidation. Pause gallery' })).toBeVisible();
+    await act(async () => { fireEvent.click(candle); });
+    expect(candle).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Start with the level. Pause gallery' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'New Invalidation. Pause gallery' })).toBeNull();
+    expect(getAsset).toHaveBeenCalledWith('candle-science', 'card', 'dark', 0, expect.any(Object));
+    await act(async () => { jest.advanceTimersByTime(5700); });
+    expect(screen.getByRole('button', { name: 'Read one candle. Pause gallery' })).toBeVisible();
+    await act(async () => { fireEvent.click(original); });
+    expect(screen.getByRole('button', { name: 'Normal Invalidation. Pause gallery' })).toBeVisible();
+});

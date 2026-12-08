@@ -141,15 +141,23 @@ export default function LearningMaterials() {
         <Link className='learning-materials__back' to={PREMIUM_MEMBER_HOME}>{localize('Back to Home')}</Link>
         <h1>Extra Learning Materials</h1>
         {topics === null ? <p role='status'>Loading learning materials…</p> : !topic ? <p role='status'>Learning materials are not available.</p> : <>
-            {topics.length > 1 && <label>Topic <select value={topic.slug} onChange={event => { setSelected(event.target.value); setReader(false); }}>
-                {topics.map(item => <option value={item.slug} key={item.slug}>{item.title}</option>)}
-            </select></label>}
-            <h2>{topic.title}</h2><p>{topic.description}</p>
-            {topic.readerPages.length > 0 && <button type='button' onClick={() => setReader(value => !value)}>
-                {reader ? 'Back to gallery' : 'Open reading edition'}
-            </button>}
-            {!(reader && topic.readerPages.length) && <p className='learning-materials__hint'>Swipe to browse. Tap to pause or resume.</p>}
-            <GalleryTrack key={`${topic.slug}:${reader}:${preference.theme}`} topic={topic} kind={reader && topic.readerPages.length ? 'reader' : 'card'} {...preference} />
+            {topics.length > 1 && <div role='group' aria-label='Learning material categories' className='learning-materials__categories'>
+                {topics.map(item => <button type='button' key={item.slug} aria-pressed={item.slug === topic.slug}
+                    aria-controls='learning-materials-category'
+                    onClick={() => {
+                        if (item.slug === topic.slug) return;
+                        setSelected(item.slug);
+                        setReader(false);
+                    }}>{item.title}</button>)}
+            </div>}
+            <div id='learning-materials-category' role='region' aria-labelledby='learning-materials-category-title'>
+                <h2 id='learning-materials-category-title'>{topic.title}</h2><p>{topic.description}</p>
+                {topic.readerPages.length > 0 && <button type='button' onClick={() => setReader(value => !value)}>
+                    {reader ? 'Back to gallery' : 'Open reading edition'}
+                </button>}
+                {!(reader && topic.readerPages.length) && <p className='learning-materials__hint'>Swipe to browse. Tap to pause or resume.</p>}
+                <GalleryTrack key={`${topic.slug}:${reader}:${preference.theme}`} topic={topic} kind={reader && topic.readerPages.length ? 'reader' : 'card'} {...preference} />
+            </div>
         </>}
     </main>;
 }
