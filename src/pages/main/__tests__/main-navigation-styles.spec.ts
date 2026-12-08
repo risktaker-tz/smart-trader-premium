@@ -14,6 +14,13 @@ describe('primary navigation style isolation', () => {
         expect(mainStyles).not.toMatch(/^\s*\.dc-themed-scrollbars-wrapper\s*\{/m);
     });
 
+    it('gives Trading View and Journal non-shrinking, content-sized hit areas in the scroll rail', () => {
+        expect(mainStyles).toMatch(
+            /&#id-trading-view,\s*&#id-trading-journal\s*\{[\s\S]*?flex-shrink:\s*0;[\s\S]*?inline-size:\s*max-content;[\s\S]*?min-inline-size:\s*max-content;[\s\S]*?padding-inline:\s*1rem;/
+        );
+        expect(mainStyles).toMatch(/&#id-trading-journal > svg\s*\{\s*fill:\s*none;/);
+    });
+
     it('uses one compact height through the navigation bar and selected item', () => {
         expect(mainStyles).toContain('--primary-navigation-height: 4rem');
         expect(mainStyles).toMatch(

@@ -295,6 +295,31 @@
                             stroke: var(--primary-navigation-icon);
                         }
 
+                        // Keep both adjacent labels inside their own hit areas.
+                        // The Gold theme otherwise assigns each tab a fixed basis.
+                        &#id-trading-view,
+                        &#id-trading-journal {
+                            box-sizing: border-box;
+                            flex-basis: auto;
+                            flex-shrink: 0;
+                            inline-size: max-content;
+                            min-inline-size: max-content;
+                            padding-inline: 1rem;
+                            column-gap: .55rem;
+
+                            > svg {
+                                flex: none;
+                                margin-inline-end: 0;
+                            }
+                        }
+
+                        // Lucide notebooks use an outline; the default filled
+                        // navigation treatment would obscure the journal glyph.
+                        &#id-trading-journal > svg {
+                            fill: none;
+                            stroke: var(--primary-navigation-icon);
+                        }
+
                         &:not(.dc-tabs__active) {
                             color: var(--primary-navigation-text);
 
