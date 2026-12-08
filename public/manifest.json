@@ -29,6 +29,9 @@
       "purpose": "any"
     }
   ],
+  "related_applications": [
+    { "platform": "webapp", "id": "https://dsmarttraders.com/premium/", "url": "/premium/manifest.json" }
+  ],
   "categories": [
     "finance",
     "trading",

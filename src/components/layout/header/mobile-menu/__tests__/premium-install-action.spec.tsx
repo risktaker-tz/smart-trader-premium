@@ -76,3 +76,49 @@ it('does not mistake the installed main app for the installed Premium app if a n
     render(<PremiumInstallAction />);
     expect(screen.getByRole('button', { name: 'Install App' })).toBeInTheDocument();
 });
+
+describe('public Premium install', () => {
+    const setAPI = (name: string, fn: unknown) => {
+        Object.defineProperty(window.navigator, name, { configurable: true, value: fn });
+    };
+
+    afterEach(() => {
+        Reflect.deleteProperty(window.navigator, 'install');
+        Reflect.deleteProperty(window.navigator, 'getInstalledRelatedApps');
+    });
+
+    it('offers install when only the main app is installed and opens the Premium native prompt', async () => {
+        setAPI('getInstalledRelatedApps', jest.fn().mockResolvedValue([{ platform: 'webapp', id: '/' }]));
+        const native = nativePrompt();
+        window.deferredPrompt = native;
+        render(<PremiumInstallAction marketing />);
+        fireEvent.click(await screen.findByRole('button', { name: 'Install App' }));
+        expect(native.prompt).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(screen.queryByText('Install help')).not.toBeInTheDocument());
+    });
+
+    it('hides both the button and help when the browser confirms Premium is installed', async () => {
+        const detectInstalled = jest.fn().mockResolvedValue([{ platform: 'webapp', id: '/premium/' }]);
+        setAPI('getInstalledRelatedApps', detectInstalled);
+        setAPI('install', jest.fn());
+        await act(async () => { render(<PremiumInstallAction marketing />); });
+        expect(detectInstalled).toHaveBeenCalled();
+        expect(screen.queryByRole('button', { name: 'Install App' })).not.toBeInTheDocument();
+        expect(screen.queryByText('Install help')).not.toBeInTheDocument();
+    });
+
+    it('uses direct install when the browser suppresses the usual prompt', async () => {
+        const direct = jest.fn().mockResolvedValue({ manifestId: '/premium/' });
+        setAPI('install', direct);
+        render(<PremiumInstallAction marketing />);
+        await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install App' })); });
+        expect(direct).toHaveBeenCalledTimes(1);
+        expect(screen.queryByRole('button', { name: 'Install App' })).not.toBeInTheDocument();
+    });
+
+    it('provides browser-menu steps instead of a fake button when neither prompt is available', () => {
+        render(<PremiumInstallAction marketing />);
+        expect(screen.queryByRole('button', { name: 'Install App' })).not.toBeInTheDocument();
+        expect(screen.getByText('Install help')).toBeInTheDocument();
+    });
+});

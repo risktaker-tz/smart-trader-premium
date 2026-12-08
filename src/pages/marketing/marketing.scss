@@ -975,3 +975,51 @@
         outline-offset: 2px;
     }
 }
+
+/* Public Premium install affordance; leave hero and reveal motion untouched. */
+.mkt-install {
+    position: relative;
+    flex: 0 0 auto;
+
+    &__button,
+    summary {
+        font: 600 13px/1.2 var(--mkt-font);
+        white-space: nowrap;
+        min-height: 44px;
+    }
+
+    &__button {
+        cursor: pointer;
+        padding: 0 11px;
+    }
+
+    summary {
+        cursor: pointer;
+        display: flex;
+        align-items: center;
+        color: var(--mkt-ink);
+    }
+
+    &__panel {
+        position: absolute;
+        z-index: 1;
+        top: 100%;
+        right: 0;
+        width: min(300px, calc(100vw - 32px));
+        background: var(--mkt-surface);
+        color: var(--mkt-ink);
+        border: 1px solid var(--mkt-line-strong);
+        border-radius: 12px;
+        padding: 14px;
+        font-size: 13px;
+        line-height: 1.45;
+        box-shadow: 0 12px 36px rgb(0 0 0 / 42%);
+    }
+
+    &__panel p + p { margin-top: 9px; }
+}
+
+@media (max-width: 500px) {
+    .mkt-nav__inner:has(.mkt-install) { gap: 8px; padding-inline: 12px; }
+    .mkt-install__panel { right: -42px; }
+}

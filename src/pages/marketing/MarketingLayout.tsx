@@ -1,3 +1,4 @@
+import PremiumInstallAction from '@/components/layout/header/mobile-menu/premium-install-action';
 import { SMART_TRADERS_MARK_SRC } from '@/utils/premium/brand';
 import { useEffect, useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
@@ -90,6 +91,7 @@ const MarketingLayout = () => {
                             Member Login
                         </a>
                     </div>
+                    <PremiumInstallAction marketing />
                     <button
                         type='button'
                         className='mkt-nav__toggle'

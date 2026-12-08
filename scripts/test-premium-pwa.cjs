@@ -21,6 +21,8 @@ test('keeps a distinct existing Premium install ID and local assets', () => {
     for (const [key, value] of Object.entries({
         name: 'Smart Traders Premium', id: '/premium/', start_url: '/premium/?source=premium-launcher', scope: '/premium/', display: 'standalone',
     })) assert.equal(manifest[key], value);
+    assert.deepEqual(manifest.related_applications, [{ platform: 'webapp', id: 'https://dsmarttraders.com/premium/', url: '/premium/manifest.json' }]);
+    assert.notEqual(manifest.prefer_related_applications, true);
     assert.ok(manifest.icons.every(icon => icon.src.startsWith('/premium/')));
     assert.ok(['192x192', '512x512'].every(size => manifest.icons.some(icon => icon.sizes === size)));
     assert.ok(shell.includes('<link rel="manifest" href="<%= PREMIUM_BASE %>/manifest.json"'));

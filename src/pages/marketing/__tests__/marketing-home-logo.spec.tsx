@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import MarketingLayout from '../MarketingLayout';
 
@@ -39,5 +39,19 @@ test('the public first layer never offers the signed-in theme picker', () => {
         expect(document.body.dataset.themePreset).toBe('premium-gold');
     } finally {
         delete document.body.dataset.themePreset;
+    }
+});
+
+test('public navigation promotes the Premium install and hides it after installation', async () => {
+    const prompt = jest.fn().mockResolvedValue(undefined);
+    window.deferredPrompt = { prompt, userChoice: Promise.resolve({ outcome: 'accepted' }) };
+    try {
+        renderPublicPage('/premium/');
+        const nav = screen.getByRole('navigation', { name: 'Primary' });
+        await act(async () => { fireEvent.click(within(nav).getByRole('button', { name: 'Install App' })); });
+        expect(prompt).toHaveBeenCalledTimes(1);
+        expect(within(nav).queryByRole('button', { name: 'Install App' })).toBeNull();
+    } finally {
+        window.deferredPrompt = null;
     }
 });
