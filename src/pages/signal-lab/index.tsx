@@ -1,4 +1,4 @@
-import { Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
+import { Activity, Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
@@ -27,13 +27,14 @@ type Group = {
     stop_loss: number | null; stop_reason: string | null;
 };
 type Layer = {
-    session_id: string; group_id: string;
+    session_id: string; group_id: string; signal_id?: string;
     request_id: string; arm_confirmed: boolean;
     session: { loginid: string; is_virtual: boolean; symbol: string; contract_type: string; status: string;
-        scheduled_entry: string | null; trade_count: number; cumulative_pl: number; currency: string; stop_reason: string | null; last_error: string | null; };
+        scheduled_entry: string | null; force_sync?: boolean; trade_count: number; cumulative_pl: number; currency: string; stop_reason: string | null; last_error: string | null; };
     open_contract: { expiry_time: string | null; stake: number } | null;
 };
-type Runs = { groups: Group[]; layers: Layer[]; has_more: boolean };
+type RunsCursor = { created_at: string; session_id: string };
+type Runs = { groups: Group[]; layers: Layer[]; recent?: Layer[]; has_more: boolean; next_cursor?: RunsCursor | null };
 type Connection = { id: string; loginid: string; is_virtual: boolean; currency: string; status: string };
 
 const time = (value: string) => new Date(value).toLocaleString();
@@ -341,6 +342,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const liveLayers = runs.layers.filter(showLiveLayer);
     const [selectedGroups, setSelectedGroups] = useState<Runs['groups']>([]);
     const [runsPage, setRunsPage] = useState(0);
+    const [recentRuns, setRecentRuns] = useState<Layer[]>([]);
+    const runsCursors = useRef<Record<number, RunsCursor>>({});
     const [connections, setConnections] = useState<Connection[]>();
     const [selected, setSelected] = useState<Signal>();
     const [direction, setDirection] = useState<Direction>('CALL');
@@ -405,13 +408,22 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const loadRuns = useCallback(async (next = 0, signalId?: string) => {
         const sequence = signalId ? groupRequest : runsRequest;
         const generation = ++sequence.current;
-        const result = await premiumRequest<Runs>('/signal-lab-runs', { query: signalId
-            ? { page: String(next), signal_id: signalId } : { page: String(next) } });
+        const cursor = signalId ? undefined : runsCursors.current[next];
+        if (!signalId && next !== 0 && !cursor) return;
+        const query: Record<string, string> = signalId ? { page: String(next), signal_id: signalId }
+            : { view: 'live', ...(cursor ? { before_time: cursor.created_at, before_id: cursor.session_id } : {}) };
+        const result = await premiumRequest<Runs>('/signal-lab-runs', { query });
         if (generation !== sequence.current) return;
         const errorKey = signalId ? 'signalGroup' : 'runs';
         if (!result.ok || !result.data) return message(errorKey, result.error ?? 'Could not load your live trades.');
         if (signalId) setSelectedGroups(result.data.groups);
-        else { setRuns(result.data); setRunsPage(next); }
+        else {
+            setRuns(result.data);
+            setRunsPage(next);
+            if (next === 0) setRecentRuns(result.data.recent ?? []);
+            if (result.data.next_cursor) runsCursors.current[next + 1] = result.data.next_cursor;
+            else delete runsCursors.current[next + 1];
+        }
         message(errorKey, '');
     }, [message]);
 
@@ -513,6 +525,15 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         returnToHeading();
     };
 
+    const focusLiveTrades = () => {
+        const target = liveHeading.current;
+        const pane = scrollPane.current;
+        if (target && pane) {
+            target.focus({ preventScroll: true });
+            pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+        }
+    };
+
     const start = async () => {
         if (!selected || sending.current || !connection) return;
         const key = 'premium-signal-lab-start:' + selected.id;
@@ -562,12 +583,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 : stored.payload.add_layer ? 'Layer started. It will wait for its eligible entry.'
                 : 'Run started. It will wait for its eligible entry.');
             await Promise.all([loadRuns(0, selected.id), loadRuns(0)]);
-            const target = liveHeading.current;
-            const pane = scrollPane.current;
-            if (target && pane) {
-                target.focus({ preventScroll: true });
-                pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
-            }
+            focusLiveTrades();
         } finally { sending.current = false; setBusy(false); }
     };
 
@@ -586,7 +602,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 if (result.status === 409) await loadRuns(runsPage);
                 return;
             }
-            const signalId = runs.groups.find(item => item.id === layer.group_id)?.signal_id;
+            const signalId = layer.signal_id ?? runs.groups.find(item => item.id === layer.group_id)?.signal_id;
             const key = 'premium-signal-lab-start:' + signalId;
             const stored = requestIds.current[key] ?? readPending(key);
             if (signalId && stored?.id === layer.request_id) {
@@ -635,6 +651,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             <header className='premium-page__header'>
                 <div><h1 ref={heading} tabIndex={-1}>Signal Lab</h1><p className='premium-page__hint'>Review an admin signal and decide whether to start your own run.</p></div>
                 <div className='signal-lab__actions'>
+                    <button type='button' className='premium-btn premium-btn--ghost' onClick={focusLiveTrades}>Go to Live Trades</button>
                     {selected && <button type='button' className='premium-btn premium-btn--ghost' onClick={goBack} disabled={busy}>Back to signals</button>}
                     <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
                         onClick={() => { void loadFeed(page); void loadRuns(runsPage); if (selected) void loadRuns(0, selected.id); void loadConnections(); }}>Refresh</button>
@@ -813,12 +830,23 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 </section>
             )}
             <section className='premium-card signal-lab__live' aria-label='Live Trades'>
-                <h2 ref={liveHeading} tabIndex={-1}>Live Trades</h2>
+                <header className='signal-lab__live-header'>
+                    <Activity aria-hidden='true' focusable='false' className='signal-lab__live-icon' />
+                    <div>
+                        <h2 ref={liveHeading} tabIndex={-1}>Live Trades</h2>
+                        <p>Manage your scheduled entries and open positions here.</p>
+                    </div>
+                    <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
+                        onClick={() => void loadRuns(0)}>Refresh trades</button>
+                </header>
                 {!liveLayers.length && !errors.runs && <p>No active Signal Lab runs{runsPage > 0 || runs.has_more ? ' on this page' : ''}.</p>}
                 {liveLayers.map(layer => (
                     <div key={layer.session_id} className='signal-lab__layer'>
                         <div><strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
-                            <p>{layerState(layer)}</p>
+                            <div className='signal-lab__layer-badges'>
+                                <span className='signal-lab__layer-status' data-open={Boolean(layer.open_contract)}>{layerState(layer)}</span>
+                                {layer.session.force_sync && <span className='signal-lab__layer-status'>Force Sync</span>}
+                            </div>
                             {layer.open_contract?.expiry_time && <p>Contract expiry: {time(layer.open_contract.expiry_time)}</p>}
                             {!layer.open_contract && !isTerminal(layer.session.status) && layer.session.scheduled_entry && <p>Entry: {time(layer.session.scheduled_entry)}</p>}
                             {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
@@ -839,8 +867,25 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         </div>}
                     </div>
                 ))}
-                {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1)}>Previous page</button>}
-                {runs.has_more && <button type='button' onClick={() => void loadRuns(runsPage + 1)}>Next page</button>}
+                {(runsPage > 0 || runs.has_more) && <nav className='signal-lab__live-pages' aria-label='Live trade pages'>
+                    {runsPage > 0 && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void loadRuns(runsPage - 1)}>Previous layers</button>}
+                    <span>Page {runsPage + 1}</span>
+                    {runs.has_more && runs.next_cursor && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void loadRuns(runsPage + 1)}>More layers</button>}
+                </nav>}
+                {!!recentRuns.length && <section className='signal-lab__recent' aria-label='Recent outcomes'>
+                    <h3>Recent outcomes</h3>
+                    <p>These layers are no longer active.</p>
+                    {recentRuns.map(layer => (
+                        <div key={layer.session_id} className='signal-lab__layer signal-lab__layer--ended'>
+                            <strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
+                            <div className='signal-lab__layer-badges'>
+                                <span className='signal-lab__layer-status'>{layer.session.status === 'completed' ? 'Completed' : 'Ended'}</span>
+                                {layer.session.force_sync && <span className='signal-lab__layer-status'>Force Sync</span>}
+                            </div>
+                            {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
+                        </div>
+                    ))}
+                </section>}
             </section>
         </section>
     );

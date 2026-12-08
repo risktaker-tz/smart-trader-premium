@@ -738,3 +738,34 @@ test('groups member trade settings like Trading Lab without changing the submitt
         }),
     })));
 });
+
+test('shows a failed Force Sync attempt and pages scheduled and open layers without filtering by signal', async () => {
+    const id = '00000000-0000-4000-8000-000000000042';
+    const cursor = { created_at: '2026-12-08T19:29:54.162957+00:00', session_id: id };
+    const scheduled = { session_id: 'scheduled', group_id: 'a', arm_confirmed: true, open_contract: null,
+        session: { status: 'ready', symbol: 'R_50', contract_type: 'CALL', scheduled_entry: '2099-01-01T02:00:00Z' } };
+    const open = { ...scheduled, session_id: 'open', group_id: 'b', open_contract: { expiry_time: '2099-01-01T03:00:00Z' },
+        session: { ...scheduled.session, symbol: 'R_75', status: 'running', force_sync: true } };
+    const failed = { ...scheduled, session_id: 'failed', group_id: 'c',
+        session: { ...scheduled.session, symbol: 'R_100', status: 'stopped', force_sync: true, stop_reason: 'rise_fall_quote_rejected' } };
+    request.mockImplementation(async (path, opts) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        return { ok: true, data: opts?.query?.before_id ? { groups: [], layers: [open], recent: [], has_more: false }
+            : { groups: [], layers: [scheduled], recent: [failed], has_more: true, next_cursor: cursor } };
+    });
+    render(<SignalLab />);
+    const live = screen.getByRole('region', { name: 'Live Trades' });
+    const feed = screen.getByRole('region', { name: 'Published signals' });
+    expect(feed.contains(live)).toBe(false);
+    await within(live).findByText('Waiting for entry');
+    const recent = within(live).getByRole('region', { name: 'Recent outcomes' });
+    expect(within(recent).getByText('Deriv rejected the quote')).toBeTruthy();
+    expect(within(recent).queryByRole('button', { name: 'Stop layer' })).toBeNull();
+    fireEvent.click(within(live).getByRole('button', { name: 'More layers' }));
+    await within(live).findByText('Open');
+    expect(within(live).getByText('Page 2')).toBeTruthy();
+    expect(request.mock.calls.some(([p, o]) => p==='/signal-lab-runs' && o.query.before_time===cursor.created_at && o.query.before_id===id)).toBe(true);
+    fireEvent.click(within(live).getByRole('button', { name: 'Previous layers' }));
+    await within(live).findByText('Waiting for entry');
+});

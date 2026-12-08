@@ -129,7 +129,6 @@
         border-block-start: 1px solid var(--premium-ui-line, var(--border-normal));
     }
     &__settings-group .premium-grid-2 { align-items: end; gap: .9rem 1.4rem; }
-    &__shared-limits { grid-column: 1 / -1; }
     &__settings > p:last-child { margin-block-start: 1.2rem; }
 
 
@@ -150,6 +149,58 @@
     &__actions, &__layer-actions { display: flex; flex-wrap: wrap; gap: .8rem; }
     &__layer { border-block-start: 1px solid var(--premium-gold-edge, var(--prem-line)); padding-block: 1.1rem; }
     &__layer p { margin-block-start: .35rem; }
+    &__live.premium-card {
+        --signal-live-accent: #16877d;
+        border-inline-start: .4rem solid var(--signal-live-accent);
+        background: var(--prem-surface-2);
+        background: color-mix(in srgb, var(--prem-surface) 94%, var(--signal-live-accent));
+    }
+    &__live-header {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: .9rem 1.2rem;
+        padding-block-end: 1rem;
+        border-block-end: 1px solid var(--prem-line);
+    }
+    &__live-header > div { flex: 1 1 20rem; }
+    &__live-header p, &__recent > p { margin-block-start: .35rem; font-size: 1.35rem; }
+    &__live-icon {
+        flex: 0 0 auto;
+        inline-size: 3.7rem;
+        block-size: 3.7rem;
+        padding: .7rem;
+        border-radius: .8rem;
+        box-sizing: border-box;
+        color: var(--prem-ink);
+        background: var(--prem-surface);
+        border: 1px solid var(--signal-live-accent);
+    }
+    &__live &__layer {
+        background: var(--prem-surface);
+        border: 1px solid var(--prem-line);
+        border-radius: .9rem;
+        padding: 1.1rem 1.3rem;
+    }
+    &__layer-badges, &__live-pages { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+    &__layer-badges { margin-block: .4rem; }
+    &__layer-status {
+        border: 1px solid var(--prem-line);
+        border-radius: 999px;
+        background: var(--prem-surface-2);
+        padding: .15rem .7rem;
+        font-size: 1.3rem;
+        font-weight: 650;
+    }
+    &__layer-status[data-open='true'] { border-color: var(--signal-live-accent); }
+    &__recent {
+        display: grid;
+        gap: .8rem;
+        border-block-start: 1px solid var(--prem-line);
+        padding-block-start: 1.2rem;
+    }
+    &__live &__layer--ended { border-style: dashed; }
+
     &__start-action, &__stop-action { min-height: 4.4rem; font-size: 1.55rem; font-weight: 700; }
     &__start-action { margin-block-start: 1rem; }
     &__gallery { display: flex; justify-content: center; align-items: center; text-align: center; padding-block: 1.2rem; }

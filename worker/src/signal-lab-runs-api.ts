@@ -66,6 +66,18 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         const membership = await client.rpc('fn_has_active_subscription', { p_user_id: user.id });
         if (membership.error) return fail('Premium access could not be verified.', 503);
         if (membership.data !== true) return fail('Active Premium membership required.', 403);
+        if (url.searchParams.get('view') === 'live') {
+            const beforeTime = url.searchParams.get('before_time');
+            const beforeId = url.searchParams.get('before_id');
+            const cursorTimestamp = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/;
+            if ((beforeTime === null) !== (beforeId === null) ||
+                (beforeTime !== null && (!cursorTimestamp.test(beforeTime) || !Number.isFinite(Date.parse(beforeTime)))) ||
+                (beforeId !== null && !UUID.test(beforeId))) return fail('Invalid live trades page.', 400);
+            const { data, error } = await client.rpc('fn_premium_signal_lab_live_page', {
+                p_user_id: user.id, p_before_time: beforeTime, p_before_id: beforeId,
+            });
+            return !error && data ? ok(data) : fail('Could not load your live trades.', 503);
+        }
         const signalId = url.searchParams.get('signal_id');
         const page = Number(url.searchParams.get('page') ?? 0);
         if ((signalId && !UUID.test(signalId)) || !Number.isInteger(page) || page < 0 || page > 10_000) return fail('Invalid signal or page.', 400);
