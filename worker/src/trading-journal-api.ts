@@ -16,7 +16,11 @@ const reply = (body: unknown, status = 200) => Response.json(body, { status, hea
     'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
 } });
 
-async function readBatch(request: Request): Promise<{ action: string | null; trades: unknown[] }> {
+type DayRange = { from: string; until: string };
+type DeletedDay = DayRange & { mode: 'real' | 'demo'; account: string; family: string };
+type JournalBatch = { action: null | 'hide' | 'restore'; trades: unknown[] } | { action: 'delete_day'; rule: DeletedDay };
+
+async function readBatch(request: Request): Promise<JournalBatch> {
     const reader = request.body?.getReader();
     if (!reader) throw new Error('Missing body');
     const decoder = new TextDecoder();
@@ -31,7 +35,12 @@ async function readBatch(request: Request): Promise<{ action: string | null; tra
         }
         const body = JSON.parse(raw + decoder.decode());
         const action = body?.action ?? null;
-        if (![null, 'hide', 'restore'].includes(action) || !Array.isArray(body?.trades) ||
+        if (action === 'delete_day') {
+            const rule = deletedDayRule(body.rule);
+            if (!rule) throw new Error('Invalid day rule');
+            return { action, rule };
+        }
+        if ((action !== null && action !== 'hide' && action !== 'restore') || !Array.isArray(body?.trades) ||
             body.trades.length < 1 || body.trades.length > (action ? 100 : 25)) throw new Error('Invalid batch');
         return { action, trades: body.trades };
     } finally { await reader.cancel().catch(() => undefined); }
@@ -42,8 +51,32 @@ const short = (v: unknown) => typeof v === 'string' && /^[A-Za-z0-9_:. -]{1,90}$
 const iso = (v: unknown): v is string => typeof v === 'string' && ISO.test(v) && Number.isFinite(Date.parse(v));
 const browserPrefix = 'premium-journal-browser-v1:';
 const visibilityPrefix = 'premium-journal-hidden-v1:';
+const deletedDayPrefix = 'premium-journal-deleted-day-v1:';
 
-async function journalId(owner: string, account: string, contract: string, purpose: 'browser' | 'hidden') {
+function dayRange(from: unknown, until: unknown): DayRange | null {
+    // The client converts local date boundaries to UTC. DST can make a civil day 23–25 hours.
+    if (!iso(from) || !iso(until)) return null;
+    const start = Date.parse(from), end = Date.parse(until);
+    const canonicalFrom = new Date(start).toISOString(), canonicalUntil = new Date(end).toISOString();
+    const hasSubmillis = (value: string) => /\.\d{3}\d*[1-9]\d*(?:Z|\+00:00)$/.test(value);
+    if (from.slice(0, 19) !== canonicalFrom.slice(0, 19) || until.slice(0, 19) !== canonicalUntil.slice(0, 19) ||
+        hasSubmillis(from) || hasSubmillis(until) ||
+        end - start < 23 * 3600000 || end - start > 25 * 3600000) return null;
+    return { from: canonicalFrom, until: canonicalUntil };
+}
+
+function deletedDayRule(value: unknown): DeletedDay | null {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    const { from, until, mode, account, family } = value as Record<string, unknown>;
+    const range = dayRange(from, until);
+    if (!range || (mode !== 'real' && mode !== 'demo') ||
+        typeof account !== 'string' || !/^(?:[A-Z0-9]{6,20})?$/i.test(account) ||
+        typeof family !== 'string' || family.length > 100 || family !== family.trim() ||
+        /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(family)) return null;
+    return { ...range, mode, account: account.toUpperCase(), family };
+}
+
+async function journalId(owner: string, account: string, contract: string, purpose: 'browser' | 'hidden' | 'deleted-day') {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',
         new TextEncoder().encode(`premium-${purpose}-journal:${owner}:${account}:${contract}`)));
     digest[6] = (digest[6] & 15) | 80;
@@ -93,9 +126,40 @@ async function readVisibility(client: ReturnType<typeof serviceClient>, userId: 
     return { error: false, hidden };
 }
 
+async function readDeletedDays(client: ReturnType<typeof serviceClient>, userId: string) {
+    const deletedDays: DeletedDay[] = [];
+    for (let offset = 0; ; offset += 1000) {
+        const result = await client.from('journal_entries').select('notes')
+            .eq('user_id', userId).is('broker_contract_id', null).like('notes', `${deletedDayPrefix}%`)
+            .order('id').range(offset, offset + 999);
+        if (result.error) return { error: true, deletedDays: [] as DeletedDay[] };
+        const rows = result.data ?? [];
+        for (const row of rows) {
+            if (typeof row.notes !== 'string' || !row.notes.startsWith(deletedDayPrefix)) continue;
+            try {
+                const rule = deletedDayRule(JSON.parse(row.notes.slice(deletedDayPrefix.length)));
+                if (rule) deletedDays.push(rule);
+            } catch { /* malformed notes are not deletion rules */ }
+        }
+        if (rows.length < 1000) break;
+    }
+    return { error: false, deletedDays };
+}
+
+async function saveDeletedDay(client: ReturnType<typeof serviceClient>, userId: string, rule: DeletedDay) {
+    const identity = JSON.stringify(rule);
+    const id = await journalId(userId, '', identity, 'deleted-day');
+    const saved = await client.from('journal_entries').upsert([{
+        id, user_id: userId, broker_contract_id: null, notes: deletedDayPrefix + identity, mode: 'supervised',
+    }], { onConflict: 'id', ignoreDuplicates: true });
+    if (saved.error) return reply({ error: 'Could not delete the selected journal day.' }, 503);
+    return reply({ deletedDay: rule });
+}
+
 async function saveBrowserTrades(request: Request, client: ReturnType<typeof serviceClient>, userId: string) {
     let batch;
     try { batch = await readBatch(request); } catch { return reply({ error: 'Invalid journal batch.' }, 400); }
+    if (batch.action === 'delete_day') return saveDeletedDay(client, userId, batch.rule);
     if (batch.action) return saveVisibility(client, userId, batch.action, batch.trades);
     const { data: owned, error: ownerError } = await client.from('premium_deriv_identity_accounts')
         .select('account_id').eq('user_id', userId);
@@ -157,21 +221,48 @@ export async function handleTradingJournal(request: Request): Promise<Response> 
     if (membership.data !== true) return reply({ error: 'Active Premium membership required.' }, 403);
     if (request.method === 'POST') return saveBrowserTrades(request, client, user.id);
 
+    const from = url.searchParams.get('from'), until = url.searchParams.get('until');
+    const day = dayRange(from, until);
+    if ((from !== null || until !== null) && (!day || url.searchParams.getAll('from').length !== 1 ||
+        url.searchParams.getAll('until').length !== 1)) return reply({ error: 'Invalid journal day.' }, 400);
+
     let query = client.from('journal_entries').select(
         'id,session_id,loginid,broker_contract_id,symbol,contract_type,duration_label,stake,profit,currency,purchased_at,settled_at,created_at,mode,notes'
     ).eq('user_id', user.id).eq('is_deleted', false).not('broker_contract_id', 'is', null).not('purchased_at', 'is', null)
         .order('created_at', { ascending: false }).order('id', { ascending: false }).limit(PAGE + 1);
-    if (before && beforeId) query = query.or(`created_at.lt.${before},and(created_at.eq.${before},id.lt.${beforeId})`);
-    const [history, accounts, open, visibility] = await Promise.all([
-        query,
-        client.from('deriv_connections').select('loginid,is_virtual').eq('user_id', user.id),
-        before ? Promise.resolve({ data: [], error: null }) : client.from('broker_contracts')
+    const cursorFilter = before && beforeId ? `created_at.lt.${before},and(created_at.eq.${before},id.lt.${beforeId})` : null;
+    const dateFilter = day ? `and(purchased_at.gte.${day.from},purchased_at.lt.${day.until}),and(settled_at.gte.${day.from},settled_at.lt.${day.until})` : null;
+    if (cursorFilter && dateFilter) query = query.or(`and(or(${dateFilter}),or(${cursorFilter}))`);
+    else if (dateFilter || cursorFilter) query = query.or((dateFilter || cursorFilter)!);
+    const openQuery = () => {
+        let q = client.from('broker_contracts')
             .select('id,session_id,loginid,broker_contract_id,symbol,contract_type,stake,purchase_time,bot_sessions!inner(user_id,is_virtual,currency,status,stop_reason,duration_seconds,strategy_key)')
             .eq('user_id', user.id).eq('bot_sessions.user_id', user.id).eq('status', 'open')
-            .order('purchase_time', { ascending: false }).limit(200),
-        before ? Promise.resolve({ error: false, hidden: [] as string[] }) : readVisibility(client, user.id),
+            .order('purchase_time', { ascending: false }).order('id', { ascending: false });
+        if (day) q = q.gte('purchase_time', day.from).lt('purchase_time', day.until);
+        return q;
+    };
+    const readOpen = async () => {
+        if (before) return { data: [], error: null };
+        if (!day) return openQuery().limit(200);
+        // Day expansion must include all verified positions in range, not just the general overview cap.
+        const data = [];
+        for (let offset = 0; ; offset += 200) {
+            const page = await openQuery().range(offset, offset + 199);
+            if (page.error) return page;
+            data.push(...(page.data ?? []));
+            if ((page.data?.length ?? 0) < 200) return { data, error: null };
+        }
+    };
+    const includePreferences = !before && !day;
+    const [history, accounts, open, visibility, deletions] = await Promise.all([
+        query,
+        client.from('deriv_connections').select('loginid,is_virtual').eq('user_id', user.id),
+        readOpen(),
+        includePreferences ? readVisibility(client, user.id) : Promise.resolve({ error: false, hidden: [] as string[] }),
+        includePreferences ? readDeletedDays(client, user.id) : Promise.resolve({ error: false, deletedDays: [] as DeletedDay[] }),
     ]);
-    if (history.error || accounts.error || open.error || visibility.error) return reply({ error: 'Could not load your journal history.' }, 503);
+    if (history.error || accounts.error || open.error || visibility.error || deletions.error) return reply({ error: 'Could not load your journal history.' }, 503);
     const records = (history.data ?? []).slice(0, PAGE);
     const sessionIds = [...new Set(records.flatMap(row => row.session_id ? [row.session_id] : []))];
     const states = sessionIds.length ? await client.from('bot_sessions').select('id,is_virtual,loginid,status,stop_reason,trade_count,strategy_key')
@@ -200,7 +291,7 @@ export async function handleTradingJournal(request: Request): Promise<Response> 
             : /^VRTC?\d+$/i.test(row.loginid ?? '') ? 'demo' : /^CR\d+$/i.test(row.loginid ?? '') ? 'real' : null);
         if (!mode || !row.loginid || !row.contract_type || !row.broker_contract_id || !row.purchased_at) return [];
         let action: string | null = null;
-        if (!before && s && s.loginid === row.loginid && row.session_id) {
+        if (!before && !day && s && s.loginid === row.loginid && row.session_id) {
             const later = latestFor.get(row.session_id);
             if (later && Date.parse(later) >= Date.parse(row.settled_at ?? row.purchased_at)) action = 'Next trade bought';
             else if (!later && terminal.has(s.status)) action = Object.hasOwn(messages, s.stop_reason ?? '')
@@ -225,5 +316,5 @@ export async function handleTradingJournal(request: Request): Promise<Response> 
         });
     }
     const last = records.at(-1);
-    return reply({ trades, ...(!before ? { hidden: visibility.hidden } : {}), next: last && (history.data?.length ?? 0) > PAGE ? { at: last.created_at, id: last.id } : null });
+    return reply({ trades, ...(includePreferences ? { hidden: visibility.hidden, deletedDays: deletions.deletedDays } : {}), next: last && (history.data?.length ?? 0) > PAGE ? { at: last.created_at, id: last.id } : null });
 }

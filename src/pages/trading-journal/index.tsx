@@ -8,13 +8,14 @@ import {
     JOURNAL_ARCHIVE_CHANGED, readJournalArchive, scheduleJournalSync, toBrowserJournalTrade, writeJournalArchive,
 } from '@/utils/premium/trading-journal-browser';
 import {
-    contractFamily, dateKey, daysWithActivity, finite, journalTotals, mergeJournalTrades, type JournalMode,
+    dateKey, dayBounds, daysWithActivity, finite, journalFamily as family, journalTotals, mergeJournalTrades, occurrenceVisible,
+    type JournalDayDeletion, type JournalMode,
     type JournalTrade, tradeKey,
 } from '@/utils/premium/trading-journal-data';
 import './trading-journal.scss';
 
 type Cursor = { at: string; id: string };
-type History = { trades: JournalTrade[]; next: Cursor | null; hidden?: string[] };
+type History = { trades: JournalTrade[]; next: Cursor | null; hidden?: string[]; deletedDays?: JournalDayDeletion[] };
 type Props = { initialMode?: JournalMode };
 
 const money = (value: number | null, currency: string, signed = false) => {
@@ -29,10 +30,6 @@ const labelDate = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateStrin
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const pl = (value: number | null) => value == null || Number(value) === 0 ? '' : Number(value) > 0 ? 'journal-profit' : 'journal-loss';
-const family = (t: JournalTrade) =>
-    /^(BOOM|CRASH)/i.test(t.symbol) && contractFamily(t.contractType) === 'Rise / Fall' ? 'Rise / Fall Boom & Crash'
-        : t.symbol === 'frxXAUUSD' && contractFamily(t.contractType) === 'Rise / Fall' ? 'Rise / Fall Gold' : contractFamily(t.contractType);
-
 export default function TradingJournal({ initialMode = 'real' }: Props) {
     const { state, me } = usePremiumAccess();
     if (state !== 'approved' || !me?.profile.id) return <p className='premium-trading-journal'>Active Premium access is required.</p>;
@@ -45,6 +42,7 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
     const [mode, setMode] = useState<JournalMode>(initialMode);
     const [server, setServer] = useState<JournalTrade[]>([]);
     const [hidden, setHidden] = useState(new Set<string>());
+    const [deletedDays, setDeletedDays] = useState<JournalDayDeletion[]>([]);
     const [managing, setManaging] = useState(false);
     const [showHidden, setShowHidden] = useState(false);
     const [selection, setSelection] = useState(new Set<string>());
@@ -58,11 +56,14 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
     const [error, setError] = useState('');
     const [view, setView] = useState<string | null>(null);
     const [pickedDay, setPickedDay] = useState('');
-    const [dayLimit, setDayLimit] = useState(6);
+    const [dayFetch, setDayFetch] = useState<{ day: string; rows: JournalTrade[]; busy: boolean; error: boolean } | null>(null);
+    const [retryDay, setRetryDay] = useState(0);
+    const [dayDeleting, setDayDeleting] = useState(false);
     const [account, setAccount] = useState('');
     const request = useRef(0);
     const inFlight = useRef(false);
     const top = useRef<HTMLHeadingElement>(null);
+    const historySentinel = useRef<HTMLDivElement>(null);
     const load = useCallback(async (cursor?: Cursor) => {
         if (inFlight.current) return;
         const gen = ++request.current;
@@ -83,6 +84,7 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
             setServer(old => cursor ? [...old, ...rows] : rows);
             setNext(result.data.next);
             if (!cursor && result.data.hidden) setHidden(new Set(result.data.hidden));
+            if (!cursor && result.data.deletedDays) setDeletedDays(result.data.deletedDays);
         } finally {
             if (gen === request.current) { inFlight.current = false; setRequesting(false); }
         }
@@ -126,7 +128,8 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
     const merged = useMemo(() => mergeJournalTrades(server, browser), [server, browser]);
     const available = useMemo(() => merged.filter(t => t.mode === mode), [merged, mode]);
     const accounts = [...new Set(available.map(t => t.account))];
-    const accountTrades = account ? available.filter(t => t.account === account) : available;
+    const accountTrades = available.filter(t => (!account || t.account === account) &&
+        (occurrenceVisible(t, t.purchasedAt, deletedDays) || Boolean(t.settledAt && occurrenceVisible(t, t.settledAt, deletedDays))));
     const scoped = accountTrades.filter(t => !hidden.has(tradeKey(t)));
     const manageRows = accountTrades.filter(t => hidden.has(tradeKey(t)) === showHidden);
     const selectedRows = manageRows.filter(t => selection.has(tradeKey(t)));
@@ -174,13 +177,83 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
         const name = family(trade);
         groups.set(name, [...(groups.get(name) ?? []), trade]);
     }
-    const chronological = daysWithActivity(!view || view === 'general' ? scoped : groups.get(view) ?? []);
-    const active = chronological.find(([day]) => day === pickedDay) ?? chronological[0];
+    const chronological = daysWithActivity(!view || view === 'general' ? scoped : groups.get(view) ?? [], deletedDays);
+    const latestDay = chronological[0]?.[0];
     const changeView = (value: string | null) => {
-        setView(value); setPickedDay(''); setDayLimit(6);
+        setView(value); setPickedDay('');
         window.requestAnimationFrame(() => top.current?.focus());
     };
-    const changeMode = (value: JournalMode) => { setMode(value); setAccount(''); setPickedDay(''); setDayLimit(6); setView(null); setSelection(new Set()); setLastChange(null); setManageLimit(12); };
+    const changeMode = (value: JournalMode) => {
+        setMode(value); setAccount(''); setPickedDay(''); setView(null); setSelection(new Set()); setLastChange(null); setManageLimit(12);
+    };
+
+    useEffect(() => {
+        if (!view || managing || !next || error || requesting || !historySentinel.current || !('IntersectionObserver' in window)) return;
+        const sentinel = historySentinel.current;
+        const observer = new IntersectionObserver(entries => {
+            if (entries.some(entry => entry.isIntersecting)) {
+                observer.disconnect();
+                void load(next);
+            }
+        }, { rootMargin: '160px' });
+        observer.observe(sentinel);
+        return () => observer.disconnect();
+    }, [view, managing, next, error, requesting, load]);
+
+    useEffect(() => {
+        if (!pickedDay || managing) { setDayFetch(null); return; }
+        let active = true;
+        const bounds = dayBounds(pickedDay);
+        setDayFetch({ day: pickedDay, rows: [], busy: true, error: false });
+        void (async () => {
+            const found: JournalTrade[] = [];
+            let cursor: Cursor | null = null;
+            const cursors = new Set<string>();
+            try {
+                do {
+                    const query: Record<string, string> = { ...bounds };
+                    if (cursor) { query.before = cursor.at; query.before_id = cursor.id; }
+                    const result = await premiumRequest<History>('/trading-journal', { query });
+                    if (!active) return;
+                    if (!result.ok || !result.data || !Array.isArray(result.data.trades)) {
+                        setDayFetch({ day: pickedDay, rows: found, busy: false, error: true });
+                        return;
+                    }
+                    found.push(...result.data.trades);
+                    cursor = result.data.next;
+                    if (cursor) {
+                        if (cursors.has(cursor.id)) throw new Error('Journal cursor did not advance');
+                        cursors.add(cursor.id);
+                    }
+                    setDayFetch({ day: pickedDay, rows: [...found], busy: Boolean(cursor), error: false });
+                } while (cursor && active);
+            } catch {
+                if (active) setDayFetch({ day: pickedDay, rows: found, busy: false, error: true });
+            }
+        })();
+        return () => { active = false; };
+    }, [pickedDay, managing, retryDay]);
+
+    const deleteDay = async (day: string) => {
+        if (saving || dayDeleting || !view) return;
+        const rule: JournalDayDeletion = { ...dayBounds(day), mode, account, family: view === 'general' ? '' : view };
+        const scope = [mode === 'real' ? 'Real' : 'Demo', account ? `account ending ${account.slice(-4)}` : 'all accounts',
+            rule.family || 'all contract types'].join(' · ');
+        if (!window.confirm(`Permanently delete ${labelDate(day)} from this journal?\n${scope}\n\nThis cannot be undone. Deriv trade history and other days are unchanged.`)) return;
+        setDayDeleting(true); setManageError('');
+        try {
+            const response = await premiumRequest<{ deletedDay: JournalDayDeletion }>('/trading-journal', {
+                method: 'POST', body: { action: 'delete_day', rule },
+            });
+            if (response.ok && response.data?.deletedDay) {
+                const deleted = response.data.deletedDay;
+                setDeletedDays(previous => [...previous, deleted]);
+                setPickedDay('');
+                window.requestAnimationFrame(() => top.current?.focus());
+            } else setManageError('The day could not be deleted. No journal records were removed.');
+        } catch { setManageError('The day could not be deleted. Refresh the journal before retrying.'); }
+        finally { setDayDeleting(false); }
+    };
 
     return <main className='premium-trading-journal' aria-label='Trading Journal'>
         {view && <button type='button' className='journal-link' onClick={() => changeView(null)}>
@@ -193,7 +266,7 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
                     ? 'Your trading activity for this contract type.' : 'Your private record of trades and sessions.'}</p>
             </div>
             <div className='journal-controls'>
-                <button type='button' className='journal-link' disabled={requesting || saving} onClick={() => { void load(); }}>Refresh journal</button>
+                <button type='button' className='journal-link' disabled={requesting || saving || dayDeleting} onClick={() => { void load(); }}>Refresh journal</button>
                 <button type='button' className='journal-link' disabled={saving} onClick={() => {
                     setManaging(v => !v); setSelection(new Set()); setShowHidden(false); setManageLimit(12);
                 }}>{managing ? 'Back to journal' : 'Manage records'}</button>
@@ -201,11 +274,11 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
         </header>
 
         <div className='journal-modes' role='group' aria-label='Journal account type'>
-            <button type='button' disabled={saving} aria-pressed={mode === 'real'} onClick={() => changeMode('real')}>Real journal</button>
-            <button type='button' disabled={saving} aria-pressed={mode === 'demo'} onClick={() => changeMode('demo')}>Demo journal</button>
+            <button type='button' disabled={saving || dayDeleting} aria-pressed={mode === 'real'} onClick={() => changeMode('real')}>Real journal</button>
+            <button type='button' disabled={saving || dayDeleting} aria-pressed={mode === 'demo'} onClick={() => changeMode('demo')}>Demo journal</button>
         </div>
         {accounts.length > 1 && <label className='journal-account'>Journal account
-            <select disabled={saving} value={account} onChange={e => { setAccount(e.target.value); setPickedDay(''); setSelection(new Set()); setManageLimit(12); }}>
+            <select disabled={saving || dayDeleting} value={account} onChange={e => { setAccount(e.target.value); setPickedDay(''); setSelection(new Set()); setManageLimit(12); }}>
                 <option value=''>All {mode === 'real' ? 'Real' : 'Demo'} accounts</option>
                 {accounts.map(a => <option key={a} value={a}>Account ending {a.slice(-4)}</option>)}
             </select>
@@ -253,7 +326,7 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
                 <span className='journal-icon'><CalendarDays size={23} aria-hidden='true' /></span>
                 <span><span className='journal-tag'>By date</span><strong>General Journal</strong>
                     <span>See every day you traded across all contract types. Days with no activity are skipped.</span>
-                    {active && <small>Latest: {labelDate(active[0])}</small>}
+                    {latestDay && <small>Latest: {labelDate(latestDay)}</small>}
                 </span>
                 <ChevronRight size={20} aria-hidden='true' />
             </button>
@@ -262,7 +335,7 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
                 <p>Only contract types you’ve traded are shown.</p>
                 <div className='journal-family-grid'>
                     {[...groups].map(([name, rows]) => {
-                        const totals = journalTotals(rows);
+                        const totals = journalTotals(rows, undefined, deletedDays);
                         return <button type='button' className='journal-card journal-family' key={name} onClick={() => changeView(name)}>
                             <span className='journal-icon'><ChartNoAxesCombined size={20} aria-hidden='true' /></span>
                             <span><strong>{name}</strong><small>{rows.length} trades · {totals.wins} wins · {totals.losses} losses</small></span>
@@ -274,19 +347,45 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
             </section>
         </> : <>
             <section aria-label='Days with activity' className='journal-days'>
-                {chronological.slice(0, dayLimit).map(([day, rows]) =>
-                    <button className='journal-card journal-day' type='button' key={day}
-                        aria-pressed={day === active?.[0]} onClick={() => setPickedDay(day)}>
-                        <CalendarDays size={18} aria-hidden='true' /><strong>{labelDate(day)}</strong>
-                        <small>{rows.length} {rows.length === 1 ? 'contract' : 'contracts'}</small>
-                        <ChevronRight size={17} aria-hidden='true' />
-                    </button>)}
-                {chronological.length > dayLimit && <button type='button' className='journal-link'
-                    onClick={() => setDayLimit(n => n + 6)}>Show more days</button>}
+                {chronological.map(([day, rows]) => {
+                    const expanded = day === pickedDay;
+                    const detail = expanded && dayFetch?.day === day ? dayFetch : null;
+                    const additional = detail?.rows.filter(t => t.mode === mode && (!account || t.account === account) &&
+                        !hidden.has(tradeKey(t)) && (view === 'general' || family(t) === view)) ?? [];
+                    const mergedDay = [...rows, ...additional];
+                    const known = mergeJournalTrades(
+                        mergedDay.filter(t => t.source === 'Server'), mergedDay.filter(t => t.source === 'Browser'));
+                    const map = daysWithActivity(known, deletedDays).find(([date]) => date === day);
+                    const allForDay = map?.[1] ?? rows;
+                    return <article className='journal-card journal-date-card' key={day}>
+                        <button className='journal-day' type='button' id={`journal-date-label-${day}`}
+                            aria-expanded={expanded} aria-controls={`journal-date-panel-${day}`} disabled={dayDeleting}
+                            onClick={() => setPickedDay(expanded ? '' : day)}>
+                            <CalendarDays size={18} aria-hidden='true' /><strong>{labelDate(day)}</strong>
+                            <small>{allForDay.length} {allForDay.length === 1 ? 'contract' : 'contracts'}</small>
+                            <ChevronRight size={17} className='journal-date-chevron' aria-hidden='true' />
+                        </button>
+                        <div id={`journal-date-panel-${day}`} className='journal-date-content' hidden={!expanded}
+                            role='region' aria-labelledby={`journal-date-label-${day}`}>
+                            {expanded && <>
+                                <div className='journal-date-actions'>
+                                    <button type='button' className='journal-link journal-delete-day' disabled={dayDeleting}
+                                        onClick={() => { void deleteDay(day); }}>{dayDeleting ? 'Deleting day…' : 'Delete day'}</button>
+                                </div>
+                                {(!detail || detail.busy) && <p className='journal-notice' role='status'>Loading all records for this date…</p>}
+                                {detail?.error && <div className='journal-notice'>
+                                    <span role='status'>Some records for this date could not be loaded.</span>
+                                    <button type='button' className='journal-link' onClick={() => setRetryDay(n => n + 1)}>Retry this date</button>
+                                </div>}
+                                <DayReport key={day} day={day} trades={allForDay} deletedDays={deletedDays} />
+                            </>}
+                        </div>
+                    </article>;
+                })}
+                <div ref={historySentinel} aria-hidden='true' />
             </section>
-            {active && <DayReport key={active[0]} day={active[0]} trades={active[1]} />}
         </>}
-        {!managing && !requesting && !active && <p className='journal-notice'>No {mode === 'real' ? 'Real' : 'Demo'} activity is available in the loaded history.</p>}
+        {!managing && !requesting && !latestDay && <p className='journal-notice'>No {mode === 'real' ? 'Real' : 'Demo'} activity is available in the loaded history.</p>}
         {next && <div className='journal-notice'>
             <span>Totals reflect loaded history.</span>
             <button type='button' className='journal-link' disabled={requesting} onClick={() => { void load(next); }}>Load older records</button>
@@ -303,8 +402,8 @@ function Amounts({ values }: { values: Map<string, number> }) {
     </span>)}</> : <span>—</span>;
 }
 
-function DayReport({ day, trades }: { day: string; trades: JournalTrade[] }) {
-    const totals = journalTotals(trades, day);
+function DayReport({ day, trades, deletedDays }: { day: string; trades: JournalTrade[]; deletedDays: JournalDayDeletion[] }) {
+    const totals = journalTotals(trades, day, deletedDays);
     const sessions = new Map<string, JournalTrade[]>();
     for (const trade of [...trades].reverse()) {
         const k = `${trade.account}:${trade.session ?? tradeKey(trade)}`;
@@ -317,11 +416,11 @@ function DayReport({ day, trades }: { day: string; trades: JournalTrade[] }) {
             <div className='journal-card'><small>Outcomes</small><strong>{totals.wins} W / {totals.losses} L</strong><small>{totals.flat} breakeven</small></div>
         </div>
         <header className='journal-section-header'><h2>Session timeline</h2><span>{timezone()}</span></header>
-        {[...sessions].reverse().map(([key, rows], index) => {
+        {[...sessions].reverse().map(([key, rows]) => {
             const first = rows[0];
             const single = rows.length === 1 && !first.session;
-            const summary = journalTotals(rows, day);
-            return <details className='journal-card journal-session' key={key} open={index === 0 || undefined}>
+            const summary = journalTotals(rows, day, deletedDays);
+            return <details className='journal-card journal-session' key={key} open>
                 <summary>
                     <NotebookTabs size={19} aria-hidden='true' />
                     <span><strong>{family(first)}{first.symbol ? ` · ${first.symbol}` : ''}</strong>
@@ -329,15 +428,15 @@ function DayReport({ day, trades }: { day: string; trades: JournalTrade[] }) {
                             {' · '}{first.workspace || first.source}{' · Account ending '}{first.account.slice(-4)}</small></span>
                     <span className='journal-session-pl'><Amounts values={summary.currencies} /></span>
                 </summary>
-                {rows.map(t => <TradeEvent key={tradeKey(t)} trade={t} day={day} />)}
+                {rows.map(t => <TradeEvent key={tradeKey(t)} trade={t} day={day} deletedDays={deletedDays} />)}
             </details>;
         })}
     </section>;
 }
 
-function TradeEvent({ trade: t, day }: { trade: JournalTrade; day: string }) {
-    const isDaySettled = t.settledAt && dateKey(t.settledAt) === day;
-    const isDayPurchased = dateKey(t.purchasedAt) === day;
+function TradeEvent({ trade: t, day, deletedDays }: { trade: JournalTrade; day: string; deletedDays: JournalDayDeletion[] }) {
+    const isDaySettled = t.settledAt && dateKey(t.settledAt) === day && occurrenceVisible(t, t.settledAt, deletedDays);
+    const isDayPurchased = dateKey(t.purchasedAt) === day && occurrenceVisible(t, t.purchasedAt, deletedDays);
     const result = finite(t.profit);
     const outcome = !isDaySettled ? 'Purchased' : result == null ? 'Settled' : result > 0 ? 'Win' : result < 0 ? 'Loss' : 'Breakeven';
     return <article className='journal-event'>

@@ -11,7 +11,13 @@
     display: grid;
     align-content: start;
     gap: 1.6rem;
-    min-height: 65vh;
+    // The trading shell deliberately clips its tab pane; give this workspace
+    // its own full-height vertical scroller instead of clipping long reports.
+    block-size: 100%;
+    min-block-size: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior-block: contain;
     width: min(100%, 92rem);
     margin-inline: auto;
     padding: clamp(1.5rem, 4vw, 3.2rem);
@@ -74,11 +80,23 @@
     .journal-family-pl, .journal-session-pl, .journal-kpis strong { display: grid; justify-items: end; gap: .2rem; }
     .journal-family-pl, .journal-session-pl { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
     .journal-days, .journal-report { display: grid; gap: .85rem; }
+    .journal-date-card { padding: 0; }
     .journal-day {
         display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: .65rem;
-        align-items: center; min-height: 4.5rem;
-        &[aria-pressed='true'] { border-color: var(--journal-action); }
+        align-items: center; min-height: 4.5rem; width: 100%;
+        border: 0; background: transparent; padding: .9rem 1.4rem; border-radius: 1.2rem;
+        &[aria-expanded='true'] {
+            background: var(--journal-tint);
+            .journal-date-chevron { transform: rotate(90deg); }
+        }
     }
+    .journal-date-content {
+        padding: .8rem 1.4rem 1.4rem;
+        border-block-start: .1rem solid var(--journal-line);
+    }
+    .journal-date-content[hidden] { display: none; }
+    .journal-date-actions { display: flex; justify-content: flex-end; margin-block-end: .5rem; }
+    .journal-delete-day { color: var(--text-loss-danger, #a32c3c); }
     .journal-kpis {
         display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem;
         strong { justify-items: start; font-size: 1.45rem; margin-block: .45rem; }

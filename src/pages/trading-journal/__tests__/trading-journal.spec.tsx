@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { premiumRequest } from '@/utils/premium/api';
 import { daysWithActivity, journalTotals, mergeJournalTrades, type JournalTrade } from '@/utils/premium/trading-journal-data';
 import TradingJournal from '..';
@@ -34,11 +34,20 @@ test('isolates Real and Demo and only lists types the member traded', async () =
     await screen.findByRole('button', { name: /rise \/ fall/i });
     expect(screen.queryByRole('button', { name: /over \/ under/i })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /open journal|general journal/i }));
+    const days = screen.getByRole('region', { name: 'Days with activity' });
+    const rows = within(days).getAllByRole('button', { name: /2026/ });
+    expect(screen.queryByRole('region', { name: /Daily report/ })).toBeNull();
+    fireEvent.click(rows[0]);
     const day = await screen.findByRole('region', { name: /Daily report/ });
+    expect(within(rows[0].closest('article')!).getByRole('region', { name: /Daily report/ })).toBe(day);
     expect(within(day).getByText('Stop-loss reached', { exact: false })).toBeVisible();
     expect(within(day).getByText('Entry price: 12.30')).toBeVisible();
     expect(within(day).getByText('Recovery #1')).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Days with activity' }).querySelectorAll('button')).toHaveLength(2);
+    fireEvent.click(rows[1]);
+    expect(rows[0]).toHaveAttribute('aria-expanded', 'false');
+    expect(rows[1]).toHaveAttribute('aria-expanded', 'true');
+    expect(within(rows[1].closest('article')!).getByRole('region', { name: /Daily report/ })).toBeVisible();
+    expect(screen.getAllByRole('region', { name: /Daily report/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Demo journal' }));
     expect(screen.getByRole('button', { name: /over \/ under/i })).toBeVisible();
     expect(screen.queryByRole('button', { name: /rise \/ fall/i })).not.toBeInTheDocument();
@@ -69,4 +78,52 @@ test('can hide and restore a single or a selected journal record without touchin
     await screen.findByText('1 record restored.');
     expect(request.mock.calls.filter(([, options]) => options?.method === 'POST').map(([p, options]) => [p, options.body.action]))
         .toEqual([['/trading-journal', 'hide'], ['/trading-journal', 'restore']]);
+});
+
+test('requires confirmation before removing one date; other dates and account modes remain', async () => {
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    request.mockImplementation(async (_path, options) => options?.method === 'POST'
+        ? { ok: true, data: { deletedDay: options.body.rule } }
+        : { ok: true, data: { trades, next: null, hidden: [], deletedDays: [] } });
+    try {
+        render(<TradingJournal />);
+        await screen.findByRole('button', { name: /rise \/ fall/i });
+        fireEvent.click(screen.getByRole('button', { name: /general journal/i }));
+        const days = screen.getByRole('region', { name: 'Days with activity' });
+        const first = within(days).getAllByRole('button', { name: /2026/ })[0];
+        fireEvent.click(first);
+        fireEvent.click(screen.getByRole('button', { name: 'Delete day' }));
+        expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Delete day' }));
+        await waitFor(() => expect(within(days).getAllByRole('button', { name: /2026/ })).toHaveLength(1));
+        expect(first).not.toBeInTheDocument();
+        expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')[0][1].body)
+            .toMatchObject({ action: 'delete_day', rule: { mode: 'real', account: '', family: '' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Demo journal' }));
+        expect(screen.getByRole('button', { name: /over \/ under/i })).toBeVisible();
+    } finally { confirm.mockRestore(); }
+});
+
+test('keeps loading older dates as the scrolling sentinel comes into view', async () => {
+    const earlier = { ...trades[0], id: 'older', contractId: '999',
+        purchasedAt: new Date(2026, 10, 17, 9).toISOString(), settledAt: new Date(2026, 10, 17, 10).toISOString() };
+    const observers: IntersectionObserverCallback[] = [];
+    const original = window.IntersectionObserver;
+    window.IntersectionObserver = jest.fn(function (callback) {
+        observers.push(callback);
+        return { observe: jest.fn(), disconnect: jest.fn() };
+    }) as unknown as typeof IntersectionObserver;
+    try {
+        request.mockImplementation(async (_path, options) => options?.query?.before_id
+            ? { ok: true, data: { trades: [earlier], next: null } }
+            : { ok: true, data: { trades, next: { at: '2026-12-09T08:00:00Z', id: 'previous-page' }, hidden: [], deletedDays: [] } });
+        render(<TradingJournal />);
+        await screen.findByRole('button', { name: /rise \/ fall/i });
+        fireEvent.click(screen.getByRole('button', { name: /general journal/i }));
+        await waitFor(() => expect(observers.length).toBeGreaterThan(0));
+        const before = within(screen.getByRole('region', { name: 'Days with activity' })).getAllByRole('button').length;
+        act(() => { observers.at(-1)!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver); });
+        await waitFor(() => expect(within(screen.getByRole('region', { name: 'Days with activity' })).getAllByRole('button')).toHaveLength(before + 1));
+        expect(request).toHaveBeenCalledWith('/trading-journal', { query: { before: '2026-12-09T08:00:00Z', before_id: 'previous-page' } });
+    } finally { window.IntersectionObserver = original; }
 });

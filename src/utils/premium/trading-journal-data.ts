@@ -27,6 +27,24 @@ const families: [string, string[]][] = [
 ];
 const familyMap = new Map(families.flatMap(([name, values]) => values.map(value => [value, name] as const)));
 export const contractFamily = (code: string) => familyMap.get(code.toUpperCase()) ?? code.replace(/_/g, ' ');
+export type JournalDayDeletion = {
+    from: string; until: string; mode: JournalMode; account: string; family: string;
+};
+export const journalFamily = (t: JournalTrade) =>
+    /^(BOOM|CRASH)/i.test(t.symbol) && contractFamily(t.contractType) === 'Rise / Fall' ? 'Rise / Fall Boom & Crash'
+        : t.symbol === 'frxXAUUSD' && contractFamily(t.contractType) === 'Rise / Fall' ? 'Rise / Fall Gold' : contractFamily(t.contractType);
+export const dayBounds = (day: string) => {
+    const [year, month, date] = day.split('-').map(Number);
+    return { from: new Date(year, month - 1, date).toISOString(), until: new Date(year, month - 1, date + 1).toISOString() };
+};
+export function occurrenceVisible(t: JournalTrade, stamp: string, deleted: JournalDayDeletion[]) {
+    const at = Date.parse(stamp);
+    return !deleted.some(rule => t.mode === rule.mode &&
+        (!rule.account || t.account.toUpperCase() === rule.account) &&
+        (!rule.family || journalFamily(t) === rule.family) &&
+        at >= Date.parse(rule.from) && at < Date.parse(rule.until));
+}
+
 export const tradeKey = (t: JournalTrade) => `${t.account}:${t.contractId || t.id}`;
 export const finite = (value: unknown) =>
     (typeof value === 'number' || (typeof value === 'string' && value.trim() !== '')) && Number.isFinite(Number(value)) ? Number(value) : null;
@@ -49,10 +67,11 @@ export function mergeJournalTrades(server: JournalTrade[], browser: JournalTrade
     return [...records.values()].sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt) || tradeKey(a).localeCompare(tradeKey(b)));
 }
 
-export function daysWithActivity(trades: JournalTrade[]) {
+export function daysWithActivity(trades: JournalTrade[], deleted: JournalDayDeletion[] = []) {
     const groups = new Map<string, JournalTrade[]>();
     for (const t of trades) {
-        const days = new Set([dateKey(t.purchasedAt), t.settledAt ? dateKey(t.settledAt) : '']);
+        const days = new Set([t.purchasedAt, t.settledAt].flatMap(stamp =>
+            stamp && occurrenceVisible(t, stamp, deleted) ? [dateKey(stamp)] : []));
         for (const day of days) {
             if (!day) continue;
             const list = groups.get(day);
@@ -63,10 +82,10 @@ export function daysWithActivity(trades: JournalTrade[]) {
     return [...groups].sort(([a], [b]) => b.localeCompare(a));
 }
 
-export function journalTotals(trades: JournalTrade[], day?: string) {
+export function journalTotals(trades: JournalTrade[], day?: string, deleted: JournalDayDeletion[] = []) {
     const result = { settled: 0, wins: 0, losses: 0, flat: 0, currencies: new Map<string, number>() };
     for (const t of trades) {
-        if (!t.settledAt || (day && dateKey(t.settledAt) !== day)) continue;
+        if (!t.settledAt || (day && dateKey(t.settledAt) !== day) || !occurrenceVisible(t, t.settledAt, deleted)) continue;
         result.settled++;
         const profit = finite(t.profit);
         if (profit == null) continue;
