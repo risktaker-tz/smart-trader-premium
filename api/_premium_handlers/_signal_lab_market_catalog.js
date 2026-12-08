@@ -9,9 +9,9 @@ const CACHE_ORIGIN = 'https://dsmarttraders.com/premium/_cache/signal-lab-market
 const MARKETS_FRESH = 15 * 60_000;
 const CONTRACTS_FRESH = 5 * 60_000;
 // Only a successful Deriv contracts_for response for this exact symbol may
-// bridge a short provider outage while publishing a catalog entry. Starting
-// a member run intentionally keeps the stricter five-minute rule.
-const PUBLISH_CONTRACTS_MAX_AGE = 60 * 60_000;
+// bridge a short provider outage for publishing and member Start. The
+// worker still requires a live Deriv quote before any purchase.
+const VERIFIED_CONTRACTS_MAX_AGE = 60 * 60_000;
 const RETENTION = 24 * 60 * 60_000;
 const SNAPSHOT_LIFE = 14 * RETENTION;
 const FALLBACK = readSignalMarkets(snapshot);
@@ -124,9 +124,9 @@ const getSignalLabContracts = async (symbol, { allowRecentVerifiedFallback = fal
     } catch (error) {
         if (!isTemporaryBrokerFailure(error)) throw error;
         // Never use the static picker snapshot, a different symbol, or
-        // metadata past the publish limit. The caller still checks every
-        // contract family and the exact duration for both directions.
-        if (entry && Date.now() - entry.fetchedAt < PUBLISH_CONTRACTS_MAX_AGE) return entry.value;
+        // metadata past the verified fallback limit. The caller still checks the relevant
+        // contract family and the exact duration.
+        if (entry && Date.now() - entry.fetchedAt < VERIFIED_CONTRACTS_MAX_AGE) return entry.value;
         if (error.brokerRateLimited) throw error;
         throw temporarilyUnavailable(Date.now() + 15_000);
     }

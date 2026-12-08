@@ -614,7 +614,7 @@ test('an authorized member can recover exactly the saved layer after closing wit
         closes_at: new Date(closes).toISOString(),
     });
     const rpc = env.db.rpc.bind(env.db);
-    let enrollments = 0, armCalls = 0, member = 'tester';
+    let enrollments = 0, armCalls = 0, member = 'tester', catalogOffline = true;
     env.db.rpc = (name, args) => {
         if (name !== 'fn_enroll_premium_signal_lab') return rpc(name, args);
         enrollments++;
@@ -631,8 +631,12 @@ test('an authorized member can recover exactly the saved layer after closing wit
             };
             if (path.endsWith('_signal_lab_schedule.js')) return require('../_premium_handlers/_signal_lab_schedule');
             if (path.endsWith('_signal_lab_market_catalog.js')) return {
-                getSignalLabContracts: async () => ({ families: [{ contract_type: 'CALL',
-                    duration_ranges: [{ duration_unit: 's', min: 300, max: 3600 }] }] }),
+                getSignalLabContracts: async (symbol, policy) => {
+                    expect([symbol, policy]).toEqual(['TEST', { allowRecentVerifiedFallback: true }]);
+                    if (catalogOffline) throw new Error('Temporary provider outage');
+                    return { families: [{ contract_type: 'CALL',
+                        duration_ranges: [{ duration_unit: 's', min: 300, max: 3600 }] }] };
+                },
             };
             return { normalizeSignalLabSettings: () => ({}) };
         },
@@ -659,6 +663,11 @@ test('an authorized member can recover exactly the saved layer after closing wit
         account_loginid: 'VR123456', duration_value: 300, duration_unit: 's' };
     expect((await post({ ...envelope, account_loginid: 'CR123456' })).status).toBe(409);
     expect((await post({ ...envelope, duration_value: 299 })).status).toBe(400);
+    expect(await post(envelope)).toMatchObject({ status: 503, data: { code: 'duration_verification_unavailable' } });
+    expect([enrollments, armCalls, layer.alarm]).toEqual([0, 0, null]);
+    catalogOffline = false;
+    expect((await post({ ...envelope, duration_value: 4000 })).status).toBe(400);
+    expect([enrollments, armCalls]).toEqual([0, 0]);
     expect((await post(envelope)).status).toBe(503);
     expect(layer.alarm).toBeNull();
     expect(saved.armed_at).toBeNull();

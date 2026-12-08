@@ -50,6 +50,46 @@ test('never starts a trade while opening a card; lets user flip the direction an
     expect(writes[1][1].body).toEqual(writes[0][1].body);
 });
 
+test('returns Start after a definite pre-enrollment failure, then hands a confirmed run to Live Trades', async () => {
+    let starts = 0;
+    const other = { session_id: 'other', group_id: 'other-group', arm_confirmed: true, open_contract: null,
+        session: { symbol: 'R_100', contract_type: 'PUT', status: 'ready', scheduled_entry: '2099-01-01T02:00:00Z' } };
+    const fresh = { ...other, session_id: 'fresh', group_id: 'new-group',
+        session: { ...other.session, symbol: 'R_50', contract_type: 'CALL' } };
+    const group = { id: 'new-group', signal_id: signal.id, connection_id: connection.id, trade_limit: 4 };
+    request.mockImplementation(async (path, opts) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (opts?.method === 'POST') {
+            starts++;
+            return starts === 1
+                ? { ok: false, status: 503, data: { code: 'duration_verification_unavailable' }, error: 'No new run was scheduled.' }
+                : { ok: true, data: { id: fresh.session_id, armed: true } };
+        }
+        const groups = starts > 1 ? [group] : [];
+        const layers = starts > 1 ? [fresh] : [];
+        return { ok: true, data: { groups, has_more: false, layers: opts?.query?.signal_id ? layers : [...layers, other] } };
+    });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    const live = screen.getByRole('region', { name: 'Live Trades' });
+    await within(live).findByText(/R_100/);
+    fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start signal' }));
+    await screen.findByText('No new run was scheduled.');
+    expect(screen.queryByRole('button', { name: 'Retry unconfirmed start' })).toBeNull();
+    expect(sessionStorage.getItem('premium-signal-lab-start:' + signal.id)).toBeNull();
+    fireEvent.change(screen.getByLabelText('Purchase duration'), { target: { value: '20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Start signal' }));
+    await within(live).findByText(/R_50/);
+    expect(within(live).getByText(/R_100/)).toBeTruthy();
+    const next = await screen.findByRole('button', { name: 'Add layer' });
+    expect((next as HTMLButtonElement).disabled).toBe(false);
+    expect(document.activeElement).toBe(within(live).getByRole('heading'));
+    const bodies = request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body);
+    expect(bodies.map(body => body.duration_value)).toEqual([15, 20]);
+    expect(bodies[0].request_id).not.toBe(bodies[1].request_id);
+});
+
 test('offers recovery from Live Trades after reloading an expired signal without a stored Start', async () => {
     let armed = false;
     request.mockImplementation(async (path, options) => {

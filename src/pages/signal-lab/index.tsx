@@ -337,6 +337,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const [page, setPage] = useState(0);
     const [runs, setRuns] = useState<Runs>({ groups: [], layers: [], has_more: false });
     const liveLayers = runs.layers.filter(showLiveLayer);
+    const [selectedGroups, setSelectedGroups] = useState<Runs['groups']>([]);
     const [runsPage, setRunsPage] = useState(0);
     const [connections, setConnections] = useState<Connection[]>();
     const [selected, setSelected] = useState<Signal>();
@@ -351,15 +352,19 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const scrollPane = useRef<HTMLElement>(null);
     const heading = useRef<HTMLHeadingElement>(null);
     const setupHeading = useRef<HTMLHeadingElement>(null);
+    const liveHeading = useRef<HTMLHeadingElement>(null);
     const directionName = useId();
     const durationError = useId();
     const sending = useRef(false);
+    const runsRequest = useRef(0);
+    const groupRequest = useRef(0);
     const requestIds = useRef<Record<string, Pending>>({});
     const [pendingId, setPendingId] = useState<string>();
     const pendingKey = selected ? 'premium-signal-lab-start:' + selected.id : '';
     const pendingStart = selected && selected.id === pendingId
         ? requestIds.current[pendingKey] ?? readPending(pendingKey) : undefined;
-    const group = runs.groups.find(item => item.signal_id === selected?.id);
+    const group = selectedGroups.find(item => item.signal_id === selected?.id) ??
+        runs.groups.find(item => item.signal_id === selected?.id);
     // The global account switcher is the only account selector. Never infer
     // an account from a signal, an existing run, or the first saved link.
     const matching = headerAccountLoginId ? connections?.filter(conn => conn.loginid === headerAccountLoginId) : undefined;
@@ -396,12 +401,16 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     }, [message]);
 
     const loadRuns = useCallback(async (next = 0, signalId?: string) => {
+        const sequence = signalId ? groupRequest : runsRequest;
+        const generation = ++sequence.current;
         const result = await premiumRequest<Runs>('/signal-lab-runs', { query: signalId
             ? { page: String(next), signal_id: signalId } : { page: String(next) } });
-        if (!result.ok || !result.data) return message('runs', result.error ?? 'Could not load your live trades.');
-        setRuns(result.data);
-        setRunsPage(next);
-        message('runs', '');
+        if (generation !== sequence.current) return;
+        const errorKey = signalId ? 'signalGroup' : 'runs';
+        if (!result.ok || !result.data) return message(errorKey, result.error ?? 'Could not load your live trades.');
+        if (signalId) setSelectedGroups(result.data.groups);
+        else { setRuns(result.data); setRunsPage(next); }
+        message(errorKey, '');
     }, [message]);
 
     const loadConnections = useCallback(async () => {
@@ -440,7 +449,10 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         }));
         const delay = next <= Date.now() ? 15_000 : Math.min(2147483647, next - Date.now() + 1500);
         const timer = window.setTimeout(() => {
-            if (document.visibilityState === 'visible') void loadRuns(runsPage, selected?.id);
+            if (document.visibilityState === 'visible') {
+                void loadRuns(runsPage);
+                if (selected) void loadRuns(0, selected.id);
+            }
         }, delay);
         return () => window.clearTimeout(timer);
     }, [loadRuns, runs.layers, runsPage, selected?.id]);
@@ -448,7 +460,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         const onVisible = () => {
             if (document.visibilityState === 'visible') {
                 void loadFeed(page);
-                void loadRuns(runsPage, selected?.id);
+                void loadRuns(runsPage);
+                if (selected) void loadRuns(0, selected.id);
             }
         };
         document.addEventListener('visibilitychange', onVisible);
@@ -457,6 +470,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
 
     const open = (signal: Signal) => {
         setSelected(signal);
+        setSelectedGroups([]);
         const key = 'premium-signal-lab-start:' + signal.id;
         setPendingId((requestIds.current[key] ?? readPending(key)) ? signal.id : undefined);
         setDirection(signal.direction);
@@ -489,6 +503,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
 
     const goBack = () => {
         setSelected(undefined);
+        groupRequest.current += 1;
+        message('signalGroup', '');
         setNotice('');
         message('action', '');
         void loadRuns();
@@ -522,7 +538,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             requestIds.current[key] = stored;
             setPendingId(selected.id);
             try { sessionStorage.setItem(key, JSON.stringify(stored)); } catch { /* Memory-backed retry. */ }
-            const result = await premiumRequest<{ id: string }>('/signal-lab-runs', {
+            const result = await premiumRequest<{ id?: string; code?: string }>('/signal-lab-runs', {
                 method: 'POST', body: { ...stored.payload, request_id: stored.id },
             });
             const clearPending = () => {
@@ -531,14 +547,23 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 try { sessionStorage.removeItem(key); } catch { /* None stored. */ }
             };
             if (!result.ok) {
-                if ([400, 401, 403, 409].includes(result.status)) clearPending();
+                const preflightRejected = result.data?.code === 'duration_verification_unavailable';
+                // A fresh attempt explicitly rejected before enrollment can be edited
+                // and started again; retain an older uncertain attempt’s original key.
+                if ([400, 401, 403, 409].includes(result.status) || (preflightRejected && !old)) clearPending();
                 message('action', result.error ?? 'Start was not confirmed. Retry the same Start.');
-                if (result.status === 503) await loadRuns(0, selected.id);
+                if (result.status === 503 && !preflightRejected) await Promise.all([loadRuns(0, selected.id), loadRuns(0)]);
                 return;
             }
             clearPending();
             setNotice(stored.payload.add_layer ? 'Layer started. It will wait for its eligible entry.' : 'Run started. It will wait for its eligible entry.');
-            await loadRuns(0, selected.id);
+            await Promise.all([loadRuns(0, selected.id), loadRuns(0)]);
+            const target = liveHeading.current;
+            const pane = scrollPane.current;
+            if (target && pane) {
+                target.focus({ preventScroll: true });
+                pane.scrollTop += target.getBoundingClientRect().top - pane.getBoundingClientRect().top - 12;
+            }
         } finally { sending.current = false; setBusy(false); }
     };
 
@@ -554,7 +579,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             });
             if (!result.ok) {
                 message('action', result.error ?? 'The saved entry was not confirmed.');
-                if (result.status === 409) await loadRuns(runsPage, selected?.id);
+                if (result.status === 409) await loadRuns(runsPage);
                 return;
             }
             const signalId = runs.groups.find(item => item.id === layer.group_id)?.signal_id;
@@ -566,7 +591,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 try { sessionStorage.removeItem(key); } catch { /* None stored. */ }
             }
             setNotice('Confirmed the saved layer. Its original entry rules still apply.');
-            await loadRuns(runsPage, selected?.id);
+            await loadRuns(runsPage);
+            if (selected) await loadRuns(0, selected.id);
         } finally { sending.current = false; setBusy(false); }
     };
 
@@ -579,7 +605,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
             if (!result.ok) return message('action', result.error ?? 'Stop could not be confirmed.');
             message('action', '');
             setNotice('Stopped new entries for that layer. Open contracts can settle.');
-            await loadRuns(runsPage, selected?.id);
+            await loadRuns(runsPage);
+            if (selected) await loadRuns(0, selected.id);
         } finally { sending.current = false; setBusy(false); }
     };
 
@@ -606,7 +633,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 <div className='signal-lab__actions'>
                     {selected && <button type='button' className='premium-btn premium-btn--ghost' onClick={goBack} disabled={busy}>Back to signals</button>}
                     <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
-                        onClick={() => { void loadFeed(page); void loadRuns(runsPage, selected?.id); void loadConnections(); }}>Refresh</button>
+                        onClick={() => { void loadFeed(page); void loadRuns(runsPage); if (selected) void loadRuns(0, selected.id); void loadConnections(); }}>Refresh</button>
                 </div>
             </header>
             {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
@@ -782,7 +809,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 </section>
             )}
             <section className='premium-card signal-lab__live' aria-label='Live Trades'>
-                <h2>Live Trades</h2>
+                <h2 ref={liveHeading} tabIndex={-1}>Live Trades</h2>
                 {!liveLayers.length && !errors.runs && <p>No active Signal Lab runs{runsPage > 0 || runs.has_more ? ' on this page' : ''}.</p>}
                 {liveLayers.map(layer => (
                     <div key={layer.session_id} className='signal-lab__layer'>
@@ -808,8 +835,8 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         </div>}
                     </div>
                 ))}
-                {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1, selected?.id)}>Previous page</button>}
-                {runs.has_more && <button type='button' onClick={() => void loadRuns(runsPage + 1, selected?.id)}>Next page</button>}
+                {runsPage > 0 && <button type='button' onClick={() => void loadRuns(runsPage - 1)}>Previous page</button>}
+                {runs.has_more && <button type='button' onClick={() => void loadRuns(runsPage + 1)}>Next page</button>}
             </section>
         </section>
     );

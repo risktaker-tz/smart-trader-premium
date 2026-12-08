@@ -189,14 +189,19 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         try {
             if (durationSeconds(value, unit) < SIGNAL_LAB_MIN_SECONDS)
                 return fail('Signal Lab purchases require at least 5 minutes.', 400);
-            const { families } = await getSignalLabContracts(signal.data.market_symbol);
+            const { families } = await getSignalLabContracts(signal.data.market_symbol, { allowRecentVerifiedFallback: true });
             const ranges = families.find((family: { contract_type: string }) => family.contract_type === input.direction)?.duration_ranges ?? [];
             if (!ranges.some((range: { duration_unit: string; min: number; max: number }) =>
                 range.duration_unit === unit && range.min <= value && value <= range.max)) {
                 return fail('Deriv does not support this duration for the selected market and direction.', 400);
             }
         } catch {
-            return fail('Could not verify this duration with Deriv. Retry before starting.', 503);
+            // This request did not reach enrollment. Do not mislabel it as a
+            // saved or uncertain Start; a dropped response after enrollment is different.
+            return ok({
+                error: 'Deriv could not verify this duration right now. No new run was scheduled.',
+                code: 'duration_verification_unavailable',
+            }, 503);
         }
     }
     const { data, error } = await client.rpc('fn_enroll_premium_signal_lab', {
