@@ -35,6 +35,12 @@ test('cursor returns every active or scheduled layer, despite newer ended rows a
     `);
     await db.exec(fs.readFileSync(file,'utf8'));
     await db.exec(fs.readFileSync('supabase/migrations/premium/20261208195238_signal_lab_dismiss_outcomes.sql','utf8'));
+    await db.exec('GRANT SELECT ON ALL TABLES IN SCHEMA public TO service_role');
+    // Production grants column-specific writes, not blanket UPDATE.
+    await db.exec('GRANT UPDATE (armed_at) ON premium_signal_lab_layers TO service_role');
+    await db.exec(fs.readFileSync('supabase/migrations/premium/20261208200833_signal_lab_resale_position_id.sql','utf8'));
+    await db.exec('SET ROLE service_role');
+
     const one = async (s,p) => (await db.query(s,p)).rows[0];
     const select = cursor => one('SELECT public.fn_premium_signal_lab_live_page($1,$2,$3) AS result',
         [owner,cursor?.created_at??null,cursor?.session_id??null]).then(o => o.result);
@@ -53,7 +59,9 @@ test('cursor returns every active or scheduled layer, despite newer ended rows a
     }
     assert.equal(all.length,1204);
     assert.equal(new Set(all.map(x => x.session_id)).size,1204);
-    assert.ok(all.find(x => x.session.symbol === 'ACTIVE1204').open_contract);
+    const stillOpen = all.find(x => x.session.symbol === 'ACTIVE1204').open_contract;
+    assert.ok(stillOpen.id);
+    assert.equal(stillOpen.broker_contract_id, undefined);
     assert.equal(all.some(x => x.session.symbol === 'ENDED1356'),false);
     const acl = await one(`SELECT
         has_function_privilege('anon','fn_premium_signal_lab_live_page(uuid,timestamptz,uuid)','EXECUTE') anonymous,
@@ -74,5 +82,11 @@ test('cursor returns every active or scheduled layer, despite newer ended rows a
         has_function_privilege('authenticated','fn_premium_signal_lab_dismiss_outcome(uuid,uuid)','EXECUTE') member,
         has_function_privilege('service_role','fn_premium_signal_lab_dismiss_outcome(uuid,uuid)','EXECUTE') service`);
     assert.deepEqual(dismissalAcl,{anonymous:false,member:false,service:true});
+    await db.exec('RESET ROLE');
+    const grants = await one(`SELECT
+        has_column_privilege('service_role','premium_signal_lab_layers','outcome_dismissed_at','UPDATE') AS outcome,
+        has_column_privilege('service_role','premium_signal_lab_layers','request_id','UPDATE') AS receipt,
+        has_column_privilege('authenticated','premium_signal_lab_layers','outcome_dismissed_at','UPDATE') AS member`);
+    assert.deepEqual(grants,{outcome:true,receipt:false,member:false});
 
 });

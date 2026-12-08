@@ -193,6 +193,14 @@
         font-weight: 650;
     }
     &__layer-status[data-open='true'] { border-color: var(--signal-live-accent); }
+    &__resale {
+        align-items: start;
+        border-block-start: 1px solid var(--prem-line);
+        display: grid;
+        gap: .55rem;
+        padding-block-start: .85rem;
+    }
+    &__resale > button { justify-self: start; }
     &__recent {
         display: grid;
         gap: .8rem;

@@ -120,6 +120,54 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         if (result.error) return fail('Could not remove this outcome.', 503);
         return result.data === true ? ok({ dismissed: true }) : fail('Outcome not found or no longer ended.', 404);
     }
+    if (input.action === 'resale_quote' || input.action === 'resale_sell') {
+        const sell = input.action === 'resale_sell';
+        if (!uuid('id') || !uuid('contract_id') ||
+            typeof input.account_loginid !== 'string' || !LOGIN_ID.test(input.account_loginid) ||
+            (sell && (!uuid('offer_id') || typeof input.price !== 'number' || !Number.isFinite(input.price) ||
+                input.price <= 0 || input.price > 1e10))) {
+            return fail('Invalid resale request.', 400);
+        }
+        const owned = await client.from('premium_signal_lab_layers')
+            .select('session_id,bot_sessions!inner(loginid)').eq('session_id', input.id)
+            .eq('user_id', user.id).eq('bot_sessions.user_id', user.id)
+            .eq('bot_sessions.strategy_key', STRATEGY).maybeSingle();
+        if (owned.error) return fail('Could not verify the Signal Lab layer.', 503);
+        if (!owned.data) return fail('Signal Lab layer not found.', 404);
+        const session = owned.data.bot_sessions as unknown as { loginid: string };
+        if (session.loginid !== input.account_loginid) {
+            return fail('Select the Deriv account originally used for this layer.', 409);
+        }
+        const position = await client.from('broker_contracts').select('id').eq('id', input.contract_id)
+            .eq('session_id', owned.data.session_id).eq('user_id', user.id).eq('loginid', session.loginid)
+            .eq('status', 'open').maybeSingle();
+        if (position.error) return fail('Could not verify the open contract.', 503);
+        if (!position.data) return fail('This contract is no longer open.', 409);
+        try {
+            const stub = namespace.get(namespace.idFromName(owned.data.session_id));
+            const result = await stub.fetch('https://signal-lab.internal/command', {
+                method: 'POST',
+                body: JSON.stringify({ id: owned.data.session_id, action: sell ? 'sell' : 'quote',
+                    contract: position.data.id, ...(sell ? { offer: input.offer_id, price: input.price } : {}) }),
+            });
+            const data = await result.json() as {
+                quote?: { sell_price?: number } | null; offer_id?: string; sold?: boolean;
+            };
+            if (result.ok && !sell) {
+                if (data.quote === null) return ok({ quote: null });
+                const price = data.quote?.sell_price;
+                if (typeof price !== 'number' || !Number.isFinite(price) || price < 0) {
+                    return fail('Deriv resale offer is temporarily unavailable.', 502);
+                }
+                return ok({ quote: { sell_price: price },
+                    ...(data.offer_id && UUID.test(data.offer_id) ? { offer_id: data.offer_id } : {}) });
+            }
+            return ok(data, result.status);
+        } catch {
+            return fail(sell ? 'Sale could not be confirmed. Check its status before trying again.'
+                : 'Deriv resale offer is temporarily unavailable.', 502);
+        }
+    }
     if (input.action === 'stop') {
         if (!uuid('id')) return fail('Invalid layer.', 400);
         const { data: layer, error } = await client.from('premium_signal_lab_layers').select('session_id')

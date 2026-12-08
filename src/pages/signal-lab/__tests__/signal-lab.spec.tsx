@@ -843,3 +843,120 @@ test('removes only the selected ended outcome after server confirmation and keep
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled());
     expect(recent.queryByText('R_50 · Rise')).toBeNull();
 });
+
+const resalePositionId = 'a0000000-0000-0000-0000-000000000005';
+const resaleOfferId = 'b0000000-0000-0000-0000-000000000005';
+const resaleLayerId = 'c0000000-0000-0000-0000-000000000005';
+const resaleLayer = {
+    session_id: resaleLayerId, group_id: 'resale', arm_confirmed: true,
+    open_contract: { id: resalePositionId, expiry_time: '2099-01-01T03:00:00Z', stake: 7.5 },
+    session: { status: 'running', symbol: 'R_50', contract_type: 'CALL', loginid: connection.loginid, is_virtual: true, currency: 'USD' },
+};
+const resaleMock = (actions: (body: any) => object | Promise<object>, layers = [resaleLayer]) => {
+    request.mockImplementation(async (path, options) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (options?.method === 'POST') return actions(options.body);
+        return { ok: true, data: { groups: [], layers, recent: [], has_more: false } };
+    });
+};
+const resaleRequests = () => request.mock.calls.filter(([, options]) => options?.method === 'POST').map(([, options]) => options.body);
+
+test('requires review and explicit confirmation, and sends the actual resale offer gross, not profit/loss', async () => {
+    resaleMock(body => body.action === 'resale_quote' ? { ok: true, data: { quote: { sell_price: 5 }, offer_id: resaleOfferId } }
+        : { ok: true, data: { sold: true } });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check resale offer' }));
+    expect(await screen.findByText(/Deriv resale offer: USD\s5\.00/)).toBeVisible();
+    expect(screen.getByText(/Profit\/loss at this offer: -USD\s2\.50/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Confirm sale' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Review sale' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(resaleRequests()).toEqual([{ action: 'resale_quote', id: resaleLayerId, contract_id: resalePositionId,
+        account_loginid: connection.loginid }]);
+    fireEvent.click(screen.getByRole('button', { name: 'Review sale' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm sale' }));
+    expect(await screen.findByText(/Sale confirmed/)).toBeVisible();
+    expect(resaleRequests()[1]).toEqual({ action: 'resale_sell', id: resaleLayerId, contract_id: resalePositionId,
+        account_loginid: connection.loginid, offer_id: resaleOfferId, price: 5 });
+});
+
+test('withdraws the quote and confirmation when the selected account changes or the contract is not open', async () => {
+    resaleMock(() => ({ ok: true, data: { quote: { sell_price: 7.75 }, offer_id: resaleOfferId } }), [
+        resaleLayer,
+        { ...resaleLayer, session_id: 'expired', open_contract: { ...resaleLayer.open_contract, expiry_time: '2000-01-01T00:00:00Z' } },
+    ]);
+    const view = render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    const check = await screen.findByRole('button', { name: 'Check resale offer' });
+    expect(screen.getAllByRole('button', { name: 'Check resale offer' })).toHaveLength(1);
+    fireEvent.click(check);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review sale' }));
+    view.rerender(<SignalLab headerAccountLoginId='another-account' />);
+    expect(screen.queryByRole('button', { name: 'Confirm sale' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Check resale offer' })).toBeNull();
+    expect(resaleRequests()).toHaveLength(1);
+});
+
+test('distinguishes absent and unavailable quotes, refuses zero, and does not retry an ambiguous sale', async () => {
+    let lookup = 0;
+    resaleMock(body => {
+        if (body.action === 'resale_sell') return { ok: false, status: 502, data: { code: 'sale_outcome_unknown' } };
+        return [
+            { ok: false, status: 503 },
+            { ok: true, data: { quote: null } },
+            { ok: true, data: { quote: { sell_price: 0 }, offer_id: resaleOfferId } },
+            { ok: true, data: { quote: { sell_price: 6 }, offer_id: resaleOfferId } },
+        ][lookup++];
+    });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    const check = await screen.findByRole('button', { name: 'Check resale offer' });
+    fireEvent.click(check);
+    await screen.findByText('Deriv resale offer temporarily unavailable.');
+    fireEvent.click(check);
+    await screen.findByText('Deriv is not offering resale for this contract.');
+    fireEvent.click(check);
+    await screen.findByText('Deriv has no positive resale offer for this contract.');
+    expect(screen.queryByRole('button', { name: 'Review sale' })).toBeNull();
+    fireEvent.click(check);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review sale' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm sale' }));
+    await screen.findByText(/Sale could not be confirmed/);
+    expect(screen.queryByRole('button', { name: 'Check resale offer' })).toBeNull();
+    expect(resaleRequests().filter(body => body.action === 'resale_sell')).toHaveLength(1);
+});
+
+test('automatically checks a visible open contract once and does not fan out to an offscreen contract', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+    const observers: { emit: () => void }[] = [];
+    class OneShotObserver {
+        private target?: Element;
+        constructor(private readonly callback: IntersectionObserverCallback) {}
+        observe = (target: Element) => {
+            this.target = target;
+            observers.push(this);
+        };
+        disconnect = jest.fn();
+        emit = () => this.callback([{ target: this.target, isIntersecting: true } as IntersectionObserverEntry],
+            this as unknown as IntersectionObserver);
+    }
+    Object.defineProperty(globalThis, 'IntersectionObserver', { configurable: true, value: OneShotObserver });
+    try {
+        resaleMock(() => ({ ok: true, data: { quote: { sell_price: 5 }, offer_id: resaleOfferId } }), [
+            resaleLayer,
+            { ...resaleLayer, session_id: 'second', open_contract: { ...resaleLayer.open_contract, id: 'second-position' } },
+        ]);
+        render(<SignalLab headerAccountLoginId={connection.loginid} />);
+        await waitFor(() => expect(screen.getAllByRole('button', { name: 'Check resale offer' })).toHaveLength(2));
+        expect(resaleRequests()).toHaveLength(0);
+        expect(observers).toHaveLength(2);
+        act(() => observers[0].emit());
+        await screen.findByText(/Deriv resale offer/);
+        act(() => observers[0].emit());
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 475)); });
+        expect(resaleRequests()).toEqual([{ action: 'resale_quote', id: resaleLayerId, contract_id: resalePositionId,
+            account_loginid: connection.loginid }]);
+    } finally {
+        if (descriptor) Object.defineProperty(globalThis, 'IntersectionObserver', descriptor);
+        else Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+    }
+});

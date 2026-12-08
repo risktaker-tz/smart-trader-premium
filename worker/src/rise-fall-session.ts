@@ -93,7 +93,7 @@ export class RiseFallSession extends DurableObject {
     protected get signalLab() { return false; }
     private goldProviderCatalog?: { at: number; catalog: ReturnType<typeof goldCatalog> };
     private pending: Promise<unknown> = Promise.resolve();
-    private resaleOffer?: { id: string; expires: number; quote: Awaited<ReturnType<typeof deriv.quoteEarlySale>> };
+    private resaleOffer?: { id: string; expires: number; offerId?: string; quote: Awaited<ReturnType<typeof deriv.quoteEarlySale>> };
     private resaleRequest?: { id: string; work: Promise<Response> };
     private resaleRetryAt = 0;
     private get storage() { return this.ctx.storage; }
@@ -106,7 +106,7 @@ export class RiseFallSession extends DurableObject {
 
     async fetch(request: Request) {
         const input = await request.json() as {
-            id: string; action: 'arm' | 'reconcile' | 'quote' | 'sell'; contract?: string; price?: number;
+            id: string; action: 'arm' | 'reconcile' | 'quote' | 'sell'; contract?: string; price?: number; offer?: string;
         };
         // Read-only offer polling must never hold the lock used by the settlement alarm.
         if (input.action === 'quote') return this.resaleResponse(input.id, input.contract);
@@ -145,12 +145,29 @@ export class RiseFallSession extends DurableObject {
             if (!position || position.id !== input.contract) {
                 return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
             }
+            if (input.action !== 'sell') return Response.json({ error: 'Invalid contract action.' }, { status: 400 });
+            if (this.signalLab) {
+                if (Date.parse(position.expiry_time ?? '') <= Date.now()) {
+                    return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
+                }
+                if (await this.storage.get<string>('signalLabResalePending') === position.id) {
+                    return Response.json({ error: 'A resale was already submitted for this contract. Check its status.', code: 'sale_outcome_unknown' }, { status: 409 });
+                }
+                const offer = this.resaleOffer;
+                if (!offer || offer.id !== position.id || offer.expires <= Date.now() || !offer.offerId ||
+                    offer.offerId !== input.offer || offer.quote?.sell_price !== input.price ||
+                    !Number.isFinite(input.price) || Number(input.price) <= 0) {
+                    return Response.json({ error: 'Get a fresh Deriv offer before confirming resale.' }, { status: 409 });
+                }
+                this.resaleOffer = undefined;
+            }
             const creds = await this.credentials(session);
             const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id, { useOpenBid: true });
             if (!quote || !Number.isFinite(input.price) || quote.sell_price == null ||
                 quote.sell_price < Number(input.price)) {
                 return Response.json({ error: 'The sale quote changed or Deriv no longer offers resale.' }, { status: 409 });
             }
+            if (this.signalLab) await this.storage.put('signalLabResalePending', position.id);
             try {
                 const sale = await deriv.sellContract(creds, {
                     contract_id: position.broker_contract_id, price: Number(input.price),
@@ -160,9 +177,16 @@ export class RiseFallSession extends DurableObject {
                 await this.stop(session, 'manual_sale');
                 await this.storage.setAlarm(Date.now());
                 return Response.json({ sold: true });
-            } catch {
+            } catch (error) {
+                // Only an explicit Deriv rejection releases the sale fence.
+                // A timeout or missing acknowledgement might mean it executed.
+                if (this.signalLab && (error as { derivCode?: string })?.derivCode) {
+                    await this.storage.delete('signalLabResalePending');
+                    return Response.json({ error: 'Deriv did not accept this resale. Get a new offer before trying again.' }, { status: 409 });
+                }
                 await this.storage.setAlarm(Date.now());
-                return Response.json({ error: 'Sale could not be confirmed. Refresh before taking another action.' }, { status: 502 });
+                return Response.json({ error: 'Sale could not be confirmed. Refresh before taking another action.',
+                    ...(this.signalLab ? { code: 'sale_outcome_unknown' } : {}) }, { status: 502 });
             }
         });
     }
@@ -174,9 +198,12 @@ export class RiseFallSession extends DurableObject {
             Date.parse(position.expiry_time ?? '') <= Date.now()) {
             return Response.json({ error: 'This contract is no longer open.' }, { status: 409 });
         }
+        if (this.signalLab && await this.storage.get<string>('signalLabResalePending') === position.id) {
+            return Response.json({ error: 'Resale already submitted. Waiting for Deriv confirmation.', code: 'sale_outcome_unknown' }, { status: 409 });
+        }
         const cached = this.resaleOffer;
         if (cached?.id === position.id && cached.expires > Date.now()) {
-            return Response.json({ quote: cached.quote });
+            return Response.json({ quote: cached.quote, ...(cached.offerId ? { offer_id: cached.offerId } : {}) });
         }
         if (Date.now() < this.resaleRetryAt) {
             return Response.json({ error: 'Deriv resale offer is temporarily unavailable.' }, { status: 429 });
@@ -187,8 +214,10 @@ export class RiseFallSession extends DurableObject {
             try {
                 const creds = await this.credentials(session);
                 const quote = await deriv.quoteEarlySale(creds, position.broker_contract_id, { useOpenBid: true });
-                this.resaleOffer = { id: position.id, expires: Date.now() + 20_000, quote };
-                return Response.json({ quote });
+                const offerId = this.signalLab && Number.isFinite(quote?.sell_price) && Number(quote?.sell_price) > 0
+                    ? crypto.randomUUID() : undefined;
+                this.resaleOffer = { id: position.id, expires: Date.now() + 20_000, quote, offerId };
+                return Response.json({ quote, ...(offerId ? { offer_id: offerId } : {}) });
             } catch (error) {
                 const retryAt = Number((error as { retryAtMs?: number })?.retryAtMs) || 0;
                 this.resaleRetryAt = Math.max(Date.now() + 10_000, retryAt);

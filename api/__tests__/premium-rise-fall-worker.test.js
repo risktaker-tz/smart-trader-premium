@@ -123,7 +123,8 @@ function Model() {
 
 function setup() {
     const db = Model();
-    const buys = [];
+    const buys = [], sales = [];
+    let loseSaleAcknowledgement = false;
     const contractStatuses = new Map();
     const settledHistory = new Map();
     let lostAck = false;
@@ -181,7 +182,9 @@ function setup() {
             assert.equal(useOpenBid, true);
             return { sell_price: 2 };
         },
-        sellContract: async (_, { contract_id }) => {
+        sellContract: async (creds, { contract_id, price }) => {
+            sales.push({ contract_id, price, account: creds.loginid });
+            if (loseSaleAcknowledgement) throw new Error('Lost sale acknowledgement');
             contractStatuses.set(contract_id, { contract_id, status: 'sold', profit: -3 });
             return { contract_id, sold_for: 2 };
         },
@@ -193,6 +196,7 @@ function setup() {
         exports: {},
         Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400, clone() { return this; } }) },
         Date: TestDate,
+        crypto: require('node:crypto').webcrypto,
         require: path => {
             if (path === 'cloudflare:workers') return { DurableObject: class { constructor(ctx, bindings) { this.ctx = ctx; this.env = bindings; } } };
             if (path.endsWith('_deriv.js')) return deriv;
@@ -239,7 +243,8 @@ function setup() {
             command: (action, extra) => worker.fetch({ json: async () => ({ action, id, ...extra }) }),
         };
     }
-    return { db, session, buys, contractStatuses, settledHistory, proposals, goldRequests,
+    return { db, session, buys, sales, contractStatuses, settledHistory, proposals, goldRequests,
+        loseSaleAcknowledgement() { loseSaleAcknowledgement = true; },
         setGoldOpen(v) { goldOpen = v; }, setGoldMinimum(v) { goldMinimum = v; }, setGoldCatalog(v) { goldCatalog = v; },
         setAfterAuthorization(fn) { afterAuthorization = fn; }, matchFixedExpiry() { matchFixedExpiry = true; },
         setBalanceError(e) { balanceError = e; }, setQuoteError(e) { quoteError = e; }, setLostAck(value) { lostAck = value; } };
@@ -530,6 +535,99 @@ test('socket close resolves the pending read as a retryable transport error, not
         error.brokerStage === 'deriv_websocket' && !error.derivCode);
 });
 
+
+test('confirmed Signal Lab resale uses the displayed minimum and stops only its own layer', async () => {
+    const env = setup();
+    const layer = env.session('sale-demo', true, now);
+    const other = env.session('untouched-real', false, now);
+    await layer.command('arm');
+    await layer.tick();
+    const position = env.db.tables.broker_contracts[0];
+    const offer = (await layer.command('quote', { contract: position.id })).data;
+    expect(offer).toMatchObject({ quote: { sell_price: 2 }, offer_id: expect.any(String) });
+    expect(env.sales).toHaveLength(0);
+    expect((await layer.command('sell', { contract: position.id, price: 1, offer: offer.offer_id })).status).toBe(409);
+    expect((await layer.command('sell', { contract: position.id, price: 2, offer: 'forged' })).status).toBe(409);
+    expect(env.sales).toHaveLength(0);
+    const result = await layer.command('sell', { contract: position.id, price: 2, offer: offer.offer_id });
+    expect(result).toMatchObject({ status: 200, data: { sold: true } });
+    expect(layer.state.stop_reason).toBe('manual_sale');
+    expect(other.state.status).toBe('ready');
+    expect(env.sales).toEqual([{ contract_id: position.broker_contract_id, price: 2, account: 'VR123456' }]);
+    expect((await layer.command('sell', { contract: position.id, price: 2, offer: offer.offer_id })).status).toBe(409);
+    await layer.tick();
+    expect(env.buys).toHaveLength(1);
+    expect(env.db.tables.trade_settlements).toHaveLength(1);
+    expect(layer.alarm).toBeNull();
+});
+
+test('uncertain Signal Lab resale stays fenced, including after a worker restart', async () => {
+    const env = setup();
+    const layer = env.session('sale-real-pending', false, now);
+    await layer.command('arm');
+    await layer.tick();
+    env.loseSaleAcknowledgement();
+    const position = env.db.tables.broker_contracts[0];
+    const offer = (await layer.command('quote', { contract: position.id })).data;
+    const first = await layer.command('sell', { contract: position.id, price: 2, offer: offer.offer_id });
+    expect(first).toMatchObject({ status: 502, data: { code: 'sale_outcome_unknown' } });
+    layer.restart();
+    expect(await layer.command('quote', { contract: position.id })).toMatchObject({ status: 409, data: { code: 'sale_outcome_unknown' } });
+    expect(await layer.command('sell', { contract: position.id, price: 2, offer: offer.offer_id }))
+        .toMatchObject({ status: 409, data: { code: 'sale_outcome_unknown' } });
+    expect(env.sales).toEqual([{ contract_id: position.broker_contract_id, price: 2, account: 'CR123456' }]);
+    expect(env.buys).toHaveLength(1);
+});
+
+test('Signal Lab resale API binds the logged-in member, original account, and exact offer', async () => {
+    const db = Model();
+    const id = '00000000-0000-4000-8000-000000000011';
+    const contract = '00000000-0000-4000-8000-000000000012';
+    const offer = '00000000-0000-4000-8000-000000000013';
+    db.tables.premium_signal_lab_layers.push({ session_id: id, user_id: 'owner',
+        bot_sessions: { user_id: 'owner', strategy_key: 'signal_lab_rise_fall', loginid: 'VR123456' } });
+    db.tables.broker_contracts.push({ id: contract, session_id: id, user_id: 'owner', loginid: 'VR123456', status: 'open' });
+    let member = 'intruder';
+    const api = {
+        exports: {}, TextDecoder, URL,
+        Response: { json: (data, { status = 200 } = {}) => ({ data, status, ok: status < 400 }) },
+        require: path => path.endsWith('_prem.js')
+            ? { consumeRateLimit: () => ({ allowed: true }), getUserFromRequest: async () => ({ id: member }), serviceClient: () => db } : {},
+    };
+    vm.runInNewContext(compile('worker/src/signal-lab-runs-api.ts'), api);
+    const dispatched = [];
+    const namespace = { idFromName: value => value, get: key => ({ fetch: async (_, req) => {
+        expect(key).toBe(id);
+        const command = JSON.parse(req.body);
+        dispatched.push(command);
+        return { ok: true, status: 200, json: async () => command.action === 'quote'
+            ? { quote: { sell_price: 2, contract_id: 'broker-private' }, offer_id: offer }
+            : { sold: true } };
+    } }) };
+    const post = body => api.exports.handleSignalLabRuns({
+        url: 'https://test.invalid/premium/api/premium/signal-lab-runs', method: 'POST', headers: { get: () => null },
+        body: { getReader: () => {
+            let sent = false;
+            return { read: async () => {
+                if (sent) return { done: true };
+                sent = true;
+                return { value: new TextEncoder().encode(JSON.stringify(body)), done: false };
+            }, releaseLock() {} };
+        } },
+    }, namespace);
+    const payload = { action: 'resale_sell', id, contract_id: contract, offer_id: offer, price: 2, account_loginid: 'VR123456' };
+    expect((await post(payload)).status).toBe(404);
+    member = 'owner';
+    expect((await post({ ...payload, account_loginid: 'CR123456' })).status).toBe(409);
+    expect((await post({ ...payload, contract_id: offer })).status).toBe(409);
+    expect((await post({ ...payload, price: 0 })).status).toBe(400);
+    expect((await post({ ...payload, offer_id: undefined })).status).toBe(400);
+    expect(dispatched).toHaveLength(0);
+    expect(await post(payload)).toMatchObject({ status: 200, data: { sold: true } });
+    expect(dispatched).toEqual([{ id, action: 'sell', contract, price: 2, offer }]);
+    const quote = await post({ action: 'resale_quote', id, contract_id: contract, account_loginid: 'VR123456' });
+    expect(quote.data).toEqual({ quote: { sell_price: 2 }, offer_id: offer });
+});
 
 test('Signal Lab sleeps until entry, then waits for settlement and the next boundary', async () => {
     const env = setup();
