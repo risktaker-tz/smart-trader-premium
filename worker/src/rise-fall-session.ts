@@ -120,7 +120,7 @@ export class RiseFallSession extends DurableObject {
                     const position = this.signalLab ? await this.openPosition(session) : null;
                     if (!this.signalLab || RUNNING.includes(session.status) || position) {
                         const expiry = Date.parse(position?.expiry_time ?? '');
-                        const at = position && Number.isFinite(expiry) ? expiry
+                        const at = position && Number.isFinite(expiry) ? this.signalForceSettlementWake(session, expiry)
                             : Number.isFinite(due) && RUNNING.includes(session.status) ? due : Date.now();
                         await this.storage.setAlarm(Math.max(Date.now(), at));
                     }
@@ -215,7 +215,7 @@ export class RiseFallSession extends DurableObject {
                 // Alarms are scoped to one active or unresolved session. Delay
                 // recovery during broker or database outages.
                 const failure = error as { retryAtMs?: number; settlement?: boolean; brokerStage?: string; derivCode?: string;
-                    entryStage?: EntryStage; statusCode?: number };
+                    entryStage?: EntryStage; statusCode?: number; brokerRateLimited?: boolean };
                 const session = failure.entryStage ? await this.load(id).catch(() => null) : null;
                 if (session && RUNNING.includes(session.status)) {
                     const relink = failure.statusCode === 401;
@@ -231,6 +231,14 @@ export class RiseFallSession extends DurableObject {
                     const retryAt = fallback && Date.now() < fallback.starts && time >= fallback.starts
                         ? Math.max(fallback.starts, Number(failure.retryAtMs) || 0) : time;
                     if (deadline !== null && retryAt >= deadline && (!fallback || retryAt >= fallback.ends)) {
+                        const forceExpiry = this.signalForceFirstExpiry(session);
+                        const temporaryConnection = failure.entryStage === 'rise_fall_connection' &&
+                            (failure.brokerRateLimited === true || failure.statusCode === 502 ||
+                                (!failure.derivCode && failure.statusCode == null));
+                        if (forceExpiry !== null && (failure.entryStage === 'rise_fall_quote' || temporaryConnection)) {
+                            await this.deferSignalForceLayer(session, forceExpiry, Number(failure.retryAtMs) || 0);
+                            return;
+                        }
                         await this.stop(session, this.entryExpiryReason(session));
                         return;
                     }
@@ -309,6 +317,13 @@ export class RiseFallSession extends DurableObject {
             await this.storage.deleteAlarm();
         } else if (unsent.reason === 'scheduled_fallback_requote') {
             await this.rearmScheduledFallback(session);
+        } else if (unsent.reason === 'signal_force_sync_requote') {
+            const firstExpiry = this.signalForceFirstExpiry(session);
+            if (firstExpiry !== null) await this.deferSignalForceLayer(session, firstExpiry);
+            else {
+                const due = Date.parse(session.scheduled_entry ?? '');
+                if (Number.isFinite(due)) await this.storage.setAlarm(Math.max(Date.now(), due));
+            }
         } else if (unsent.reason === 'requote') {
             // Requote the full term without an unresolved intent.
             await this.storage.setAlarm(Date.now() + 1000);
@@ -350,7 +365,8 @@ export class RiseFallSession extends DurableObject {
         await this.storage.delete('ack');
         // Schedule from broker data when available. A short wake handles
         // purchase replies that omit expiry without delaying registration.
-        await this.storage.setAlarm(Math.max(Date.now(), expiry ?? Date.now() + 1_000));
+        const wake = expiry != null ? this.signalForceSettlementWake(session, expiry) : Date.now() + 1_000;
+        await this.storage.setAlarm(Math.max(Date.now(), wake));
     }
 
     private async contractStatus(session: Session, open: Position): Promise<ContractStatus | null> {
@@ -399,6 +415,43 @@ export class RiseFallSession extends DurableObject {
             await this.stop(session, this.entryExpiryReason(session));
             await this.storage.deleteAlarm();
         }
+    }
+
+    private signalForceFirstExpiry(session: Session): number | null {
+        const cfg = session.strategy_config;
+        return this.signalLab && cfg.forceSync && cfg.signal_force_layer_v2 === true &&
+            session.trade_count === 0 && Number.isSafeInteger(cfg.signal_force_first_expiry)
+            ? Number(cfg.signal_force_first_expiry) * SECOND_MS : null;
+    }
+
+    private signalForceSettlementWake(session: Session, expiry: number): number {
+        const boundary = this.signalForceFirstExpiry(session);
+        // A broker-confirmed daily end-second represents the same candle.
+        // Wake at its closing boundary, not one second before the next candle.
+        return session.strategy_config.unit === 'd' && boundary !== null &&
+            expiry === boundary - SECOND_MS ? boundary : expiry;
+    }
+
+    private async deferSignalForceLayer(session: Session, previousExpiry: number, notBefore = 0) {
+        // Only before submitting a purchase. Consuming the stored shortened
+        // expiry makes this a single retry, not an open-ended background loop.
+        const period = session.duration_seconds * SECOND_MS;
+        const now = Date.now();
+        if (!Number.isSafeInteger(period) || period < SIGNAL_LAB_MIN_SECONDS * SECOND_MS) {
+            await this.stop(session, 'signal_force_sync_window_too_short');
+            await this.storage.deleteAlarm();
+            return;
+        }
+        const available = Math.max(now, notBefore);
+        const next = previousExpiry >= available ? previousExpiry : Math.ceil(available / period) * period;
+        const nextEntry = iso(next);
+        const changed = checked(await serviceClient().from('bot_sessions').update({
+            strategy_config: { ...session.strategy_config, signal_force_first_expiry: null },
+            scheduled_entry: nextEntry, next_check_at: nextEntry, last_error: 'signal_force_waiting_boundary',
+        }).eq('id', session.id).eq('user_id', session.user_id).eq('generation', session.generation)
+            .eq('trade_count', 0).in('status', RUNNING).select('id').maybeSingle());
+        if (changed) await this.storage.setAlarm(next);
+        else await this.storage.deleteAlarm();
     }
 
     private entryExpiryReason(session: Session): string {
@@ -520,10 +573,12 @@ export class RiseFallSession extends DurableObject {
         }
         const quoteStart = Date.now();
         const newForceLayer = this.signalLab && config.forceSync && config.signal_force_layer_v2 === true;
-        const firstForceExpiry = newForceLayer && session.trade_count === 0 && config.signal_force_first_expiry != null
-            ? config.signal_force_first_expiry * SECOND_MS : null;
+        const firstForceExpiry = this.signalForceFirstExpiry(session);
+        let requestedForceExpiry = firstForceExpiry;
+        let firstForceWireDeadline = firstForceExpiry === null ? null
+            : firstForceExpiry - SIGNAL_LAB_MIN_SECONDS * SECOND_MS - SIGNAL_QUOTE_GUARD_MS;
         if (firstForceExpiry !== null && !signalQuoteLongEnough(firstForceExpiry, quoteStart)) {
-            await this.stop(session, 'signal_force_sync_window_too_short');
+            await this.deferSignalForceLayer(session, firstForceExpiry);
             return;
         }
         const scheduledFirst = this.isScheduledFirstEntry(session);
@@ -533,7 +588,8 @@ export class RiseFallSession extends DurableObject {
         const canSwitchToFallback = () => !!fallback && !fallbackActive &&
             Date.now() >= fallback.starts && Date.now() < fallback.ends;
         const stopOrSwitchPhase = async () => {
-            if (canSwitchToFallback()) await this.rearmScheduledFallback(session);
+            if (firstForceExpiry !== null) await this.deferSignalForceLayer(session, firstForceExpiry);
+            else if (canSwitchToFallback()) await this.rearmScheduledFallback(session);
             else await this.stop(session, this.entryExpiryReason(session));
         };
         if (syncDeadline !== null && Date.now() >= syncDeadline) {
@@ -613,16 +669,28 @@ export class RiseFallSession extends DurableObject {
                         : alignExpiry ? alignedParams : fixedParams, socket);
                 } catch (error) {
                     const failure = error as { derivCode?: string; derivField?: string; syncWindowTooShort?: boolean; brokerRateLimited?: boolean };
-                    if (!(this.signalLab || gold) || !alignExpiry || failure.brokerRateLimited ||
-                        !(failure.derivCode === 'ForceSyncExpiryPassed' || failure.syncWindowTooShort ||
-                            (failure.derivCode === 'ContractBuyValidationError' && failure.derivField === 'duration'))) throw error;
-                    alignExpiry = false;
-                    quote = await deriv.getProposal(creds, fixedParams, socket);
+                    if (firstForceExpiry !== null && config.unit === 'd' && !failure.brokerRateLimited &&
+                        failure.derivCode === 'ContractBuyValidationError' &&
+                        ['date_expiry', 'expiry_time'].includes(failure.derivField ?? '') &&
+                        signalQuoteLongEnough(firstForceExpiry - SECOND_MS, Date.now()) &&
+                        (syncDeadline === null || Date.now() < syncDeadline)) {
+                        // Deriv can represent a daily expiry at 23:59:59 UTC
+                        // rather than the 00:00:00 UTC candle boundary.
+                        requestedForceExpiry = firstForceExpiry - SECOND_MS;
+                        firstForceWireDeadline = requestedForceExpiry - SIGNAL_LAB_MIN_SECONDS * SECOND_MS - SIGNAL_QUOTE_GUARD_MS;
+                        quote = await deriv.getProposal(creds, { ...baseParams, date_expiry: requestedForceExpiry / SECOND_MS }, socket);
+                    } else {
+                        if (!(this.signalLab || gold) || !alignExpiry || failure.brokerRateLimited ||
+                            !(failure.derivCode === 'ForceSyncExpiryPassed' || failure.syncWindowTooShort ||
+                                (failure.derivCode === 'ContractBuyValidationError' && failure.derivField === 'duration'))) throw error;
+                        alignExpiry = false;
+                        quote = await deriv.getProposal(creds, fixedParams, socket);
+                    }
                 }
                 const expiry = quote.expiry_time ?? quote.target_expiry_time;
                 if (firstForceExpiry !== null &&
-                    (quote.expiry_time !== firstForceExpiry || !signalQuoteLongEnough(quote.expiry_time, Date.now()))) {
-                    await this.stop(session, 'signal_force_sync_window_too_short');
+                    (quote.expiry_time !== requestedForceExpiry || !signalQuoteLongEnough(quote.expiry_time, Date.now()))) {
+                    await this.deferSignalForceLayer(session, firstForceExpiry);
                     return;
                 }
                 const alignmentTooShort = alignExpiry && (
@@ -634,6 +702,16 @@ export class RiseFallSession extends DurableObject {
                     quote = await deriv.getProposal(creds, fixedParams, socket);
                 }
             } catch (error) {
+                const failedQuote = error as { derivCode?: string; derivField?: string; brokerRateLimited?: boolean;
+                    proposalExpiryMismatch?: boolean; syncWindowTooShort?: boolean };
+                const expiryRejected = failedQuote?.proposalExpiryMismatch === true ||
+                    failedQuote?.syncWindowTooShort === true || failedQuote?.derivCode === 'ForceSyncExpiryPassed' ||
+                    (Boolean(failedQuote?.derivCode) &&
+                        ['duration','duration_unit','date_expiry','expiry_time'].includes(failedQuote?.derivField ?? ''));
+                if (firstForceExpiry !== null && expiryRejected && !failedQuote.brokerRateLimited) {
+                    await this.deferSignalForceLayer(session, firstForceExpiry);
+                    return;
+                }
                 if (error && typeof error === 'object' && 'derivCode' in error && error.derivCode &&
                     !('brokerRateLimited' in error)) {
                     const code = typeof error.derivCode === 'string' && /^[a-z0-9_]{1,80}$/i.test(error.derivCode)
@@ -656,6 +734,10 @@ export class RiseFallSession extends DurableObject {
             }
             if (fallbackWireDeadline !== null && Date.now() >= fallbackWireDeadline) {
                 await this.stop(session, this.entryExpiryReason(session));
+                return;
+            }
+            if (firstForceExpiry !== null && firstForceWireDeadline !== null && Date.now() >= firstForceWireDeadline) {
+                await this.deferSignalForceLayer(session, firstForceExpiry);
                 return;
             }
             if (!quote.id || quote.ask_price == null || quote.ask_price > stake) {
@@ -692,13 +774,13 @@ export class RiseFallSession extends DurableObject {
                         });
                         if (authorization.reason) return authorization;
                         if (syncDeadline !== null && Date.now() >= syncDeadline) {
-                            return { reason: canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired' };
+                            return { reason: firstForceExpiry !== null ? 'signal_force_sync_requote'
+                                : canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired' };
                         }
                         if (fallbackWireDeadline !== null && Date.now() >= fallbackWireDeadline) return { reason: 'start_expired' };
-                        if (firstForceExpiry !== null) {
-                            const expiresAt = firstForceExpiry - SIGNAL_LAB_MIN_SECONDS * SECOND_MS - SIGNAL_QUOTE_GUARD_MS;
-                            if (Date.now() >= expiresAt) return { reason: 'start_expired' };
-                            return { expiresAt: Math.min(authorization.expiresAt ?? Infinity, expiresAt, syncDeadline ?? Infinity) };
+                        if (firstForceWireDeadline !== null) {
+                            if (Date.now() >= firstForceWireDeadline) return { reason: 'signal_force_sync_requote' };
+                            return { expiresAt: Math.min(authorization.expiresAt ?? Infinity, firstForceWireDeadline, syncDeadline ?? Infinity) };
                         }
                         if (this.signalLab && alignExpiry &&
                             !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
@@ -713,10 +795,13 @@ export class RiseFallSession extends DurableObject {
             } catch (error) {
                 const authorization = (error as { purchaseAuthorization?: string })?.purchaseAuthorization;
                 if (authorization) {
-                    const reason = authorization === 'expired' && scheduledFirst &&
-                        syncDeadline !== null && Date.now() >= (fallbackWireDeadline ?? syncDeadline)
-                        ? canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired'
-                        : authorization;
+                    const forceWireExpired = authorization === 'expired' && firstForceWireDeadline !== null &&
+                        Date.now() >= Math.min(firstForceWireDeadline, syncDeadline ?? Infinity);
+                    const reason = forceWireExpired ? 'signal_force_sync_requote'
+                        : authorization === 'expired' && scheduledFirst &&
+                            syncDeadline !== null && Date.now() >= (fallbackWireDeadline ?? syncDeadline)
+                            ? canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired'
+                            : authorization;
                     const unsent = { intentId: intent.id, reason };
                     await this.storage.put('unsentPurchase', unsent);
                     await this.cancelUnsentPurchase(session, unsent);

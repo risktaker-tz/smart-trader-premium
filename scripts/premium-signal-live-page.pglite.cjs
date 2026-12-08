@@ -34,6 +34,7 @@ test('cursor returns every active or scheduled layer, despite newer ended rows a
         SELECT '${owner}',id,now(),now()+interval '1 hour',1,'open' FROM fixture WHERE i=1204;
     `);
     await db.exec(fs.readFileSync(file,'utf8'));
+    await db.exec(fs.readFileSync('supabase/migrations/premium/20261208195238_signal_lab_dismiss_outcomes.sql','utf8'));
     const one = async (s,p) => (await db.query(s,p)).rows[0];
     const select = cursor => one('SELECT public.fn_premium_signal_lab_live_page($1,$2,$3) AS result',
         [owner,cursor?.created_at??null,cursor?.session_id??null]).then(o => o.result);
@@ -59,4 +60,19 @@ test('cursor returns every active or scheduled layer, despite newer ended rows a
         has_function_privilege('authenticated','fn_premium_signal_lab_live_page(uuid,timestamptz,uuid)','EXECUTE') member,
         has_function_privilege('service_role','fn_premium_signal_lab_live_page(uuid,timestamptz,uuid)','EXECUTE') service`);
     assert.deepEqual(acl,{anonymous:false,member:false,service:true});
+    const dismiss = (user,id) => one('SELECT public.fn_premium_signal_lab_dismiss_outcome($1,$2) AS accepted',[user,id]).then(x=>x.accepted);
+    const ended = first.recent[0];
+    assert.equal(await dismiss(stranger,ended.session_id),false);
+    assert.equal(await dismiss(owner,first.layers[0].session_id),false);
+    assert.equal(await dismiss(owner,all.find(x=>x.session.symbol==='ACTIVE1204').session_id),false);
+    assert.equal(await dismiss(owner,ended.session_id),true);
+    assert.equal(await dismiss(owner,ended.session_id),true);
+    assert.equal((await select(null)).recent.some(x=>x.session_id===ended.session_id),false);
+    assert.equal((await one('SELECT count(*)::int AS n FROM bot_sessions WHERE id=$1',[ended.session_id])).n,1);
+    const dismissalAcl = await one(`SELECT
+        has_function_privilege('anon','fn_premium_signal_lab_dismiss_outcome(uuid,uuid)','EXECUTE') anonymous,
+        has_function_privilege('authenticated','fn_premium_signal_lab_dismiss_outcome(uuid,uuid)','EXECUTE') member,
+        has_function_privilege('service_role','fn_premium_signal_lab_dismiss_outcome(uuid,uuid)','EXECUTE') service`);
+    assert.deepEqual(dismissalAcl,{anonymous:false,member:false,service:true});
+
 });

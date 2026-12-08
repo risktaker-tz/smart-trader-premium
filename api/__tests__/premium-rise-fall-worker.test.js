@@ -552,12 +552,12 @@ test('Signal Lab sleeps until entry, then waits for settlement and the next boun
     expect(env.buys).toHaveLength(1);
 });
 
-test.each([[1, 'd', 86400], [15, 'm', 900]])('new Force Sync layer uses the selected %i%s boundary and full duration only after settlement', async (duration, unit, seconds) => {
+test.each([[1, 'd', 86400, true], [15, 'm', 900, false]])('new Force Sync layer uses the selected %i%s boundary and full duration only after settlement', async (duration, unit, seconds, isVirtual) => {
     now = 1796774400000 + 60_000; // fixed UTC boundary with sufficient room
     const env = setup();
     env.matchFixedExpiry();
     const boundary = (Math.floor(now / (seconds * 1000)) + 1) * seconds * 1000;
-    const layer = env.session('explicit-force-layer', true, now);
+    const layer = env.session('explicit-force-layer', isVirtual, now);
     layer.state.duration_seconds = seconds;
     layer.state.strategy_config = { ...config, duration, unit, forceSync: true, signal_force_layer_v2: true,
         signal_force_first_expiry: boundary / 1000, signal_duration_override: true };
@@ -585,17 +585,21 @@ test.each([[1, 'd', 86400], [15, 'm', 900]])('new Force Sync layer uses the sele
     expect(layer.state.stop_reason).toBe('trade_limit');
     expect(layer.alarm).toBeNull();
     expect(env.buys).toHaveLength(2);
+    expect(env.buys.map(buy => buy.account)).toEqual(Array(2).fill(isVirtual ? 'VR123456' : 'CR123456'));
 });
 
 test('new Force Sync layer does not buy an unexpected expiry or a window below the minimum', async () => {
     const env = setup();
     const wrong = env.session('wrong-expiry', true, now);
+    const wrongDue = Math.floor((now + 600_000) / 1000) * 1000;
     wrong.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
-        signal_force_first_expiry: Math.floor((now + 600_000) / 1000) };
+        signal_force_first_expiry: wrongDue / 1000 };
     await wrong.command('arm');
     await wrong.tick();
     expect(env.buys).toHaveLength(0);
-    expect(wrong.state.stop_reason).toBe('signal_force_sync_window_too_short');
+    expect(wrong.state.last_error).toBe('signal_force_waiting_boundary');
+    expect(wrong.alarm).toBe(wrongDue);
+    expect(wrong.state.strategy_config.signal_force_first_expiry).toBeNull();
     const short = env.session('short-expiry', true, now);
     short.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
         signal_force_first_expiry: Math.floor((now + 200_000) / 1000) };
@@ -603,7 +607,133 @@ test('new Force Sync layer does not buy an unexpected expiry or a window below t
     await short.tick();
     expect(env.buys).toHaveLength(0);
     expect(env.proposals).toHaveLength(1);
-    expect(short.state.stop_reason).toBe('signal_force_sync_window_too_short');
+    expect(short.state.last_error).toBe('signal_force_waiting_boundary');
+    expect(short.state.strategy_config.signal_force_first_expiry).toBeNull();
+});
+
+test.each([true,false])('an expiry rejection defers one first entry, preserving the original account (%s)', async isVirtual => {
+    now = 1796774400000 + 60_000;
+    const env = setup();
+    const due = now + 840_000;
+    const origin = env.session('force-original', isVirtual, now);
+    const other = env.session('different-account', !isVirtual, now);
+    await other.command('arm');
+    origin.state.duration_seconds = 900;
+    origin.state.strategy_config = { ...config, duration: 15, unit: 'm', forceSync: true,
+        signal_force_layer_v2: true, signal_force_first_expiry: due / 1000 };
+    env.setQuoteError(input => input.date_expiry ? Object.assign(new Error('Date expiry rejected'),
+        { derivCode: 'ContractBuyValidationError', derivField: 'date_expiry' }) : undefined);
+    await origin.command('arm');
+    await origin.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(env.db.tables.trade_intents).toHaveLength(0);
+    expect(origin.alarm).toBe(due);
+    expect(origin.state.strategy_config.signal_force_first_expiry).toBeNull();
+    await origin.tick(); // spare wake cannot enter early
+    expect(env.proposals).toHaveLength(1);
+    expect(origin.alarm).toBe(due);
+    now = due;
+    await origin.tick();
+    expect(env.proposals[1]).toMatchObject({ duration: 15, duration_unit: 'm' });
+    expect(env.proposals[1]).not.toHaveProperty('date_expiry');
+    expect(env.buys.map(x => x.account)).toEqual([isVirtual ? 'VR123456' : 'CR123456']);
+    expect(env.db.tables.trade_intents).toHaveLength(1);
+});
+
+test('a daily Force Sync quote accepts Deriv’s verified last second, then wakes at the candle boundary', async () => {
+    now = 1796774400000 - 4 * 3600_000;
+    const env = setup();
+    env.matchFixedExpiry();
+    const boundary = 1796774400000;
+    const layer = env.session('force-daily-end-second', true, now);
+    layer.state.duration_seconds = 86400;
+    layer.state.strategy_config = { ...config, duration: 1, unit: 'd', forceSync: true,
+        signal_force_layer_v2: true, signal_force_first_expiry: boundary / 1000 };
+    env.setQuoteError(input => input.date_expiry === boundary / 1000 ? Object.assign(new Error('Invalid expiry time.'),
+        { derivCode: 'ContractBuyValidationError', derivField: 'date_expiry' }) : undefined);
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.proposals.map(q => q.date_expiry)).toEqual([boundary / 1000, boundary / 1000 - 1]);
+    expect(env.buys.map(x => x.account)).toEqual(['VR123456']);
+    expect(layer.alarm).toBe(boundary);
+    expect(Date.parse(env.db.tables.broker_contracts[0].expiry_time)).toBe(boundary - 1000);
+    const id = env.buys[0].id;
+    env.contractStatuses.set(id, { contract_id: id, status: 'won', profit: 1, sell_time: boundary - 1000 });
+    now = boundary;
+    await layer.tick();
+    expect(env.proposals[2]).toMatchObject({ duration: 1, duration_unit: 'd' });
+    expect(env.buys.map(x => x.account)).toEqual(['VR123456','VR123456']);
+});
+
+test('temporary connection throttling defers to the first boundary allowed by Deriv without switching accounts', async () => {
+    now = 1796774400000 + 60_000;
+    const env = setup();
+    const layer = env.session('force-connection-throttle', true, now);
+    const original = now + 840_000;
+    const next = original + 900_000;
+    layer.state.duration_seconds = 900;
+    layer.state.strategy_config = { ...config, duration: 15, unit: 'm', forceSync: true,
+        signal_force_layer_v2: true, signal_force_first_expiry: original / 1000 };
+    env.setBalanceError(Object.assign(new Error('Temporary Deriv backoff'), {
+        statusCode: 502, brokerRateLimited: true, retryAtMs: original + 5000,
+    }));
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.proposals).toHaveLength(0);
+    expect(env.buys).toHaveLength(0);
+    expect(layer.alarm).toBe(next);
+    expect(layer.state.last_error).toBe('signal_force_waiting_boundary');
+    env.setBalanceError(undefined);
+    now = next;
+    await layer.tick();
+    expect(env.proposals[0]).toMatchObject({ duration: 15, duration_unit: 'm' });
+    expect(env.buys.map(b=>b.account)).toEqual(['VR123456']);
+});
+
+test('expired Deriv credentials are not treated as a temporary Force Sync connection problem', async () => {
+    now = 1796774400000 + 60_000;
+    const env = setup();
+    const layer = env.session('force-link-auth-failure', true, now);
+    layer.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
+        signal_force_first_expiry: (now + 840_000) / 1000 };
+    env.setBalanceError(Object.assign(new Error('Relink required'), { statusCode: 401 }));
+    await layer.command('arm');
+    await layer.tick();
+    expect(layer.state.stop_reason).toBe('rise_fall_relink');
+    expect(layer.alarm).toBeNull();
+    expect(env.buys).toHaveLength(0);
+});
+
+test('Force Sync never defers or buys again after a missing purchase acknowledgement', async () => {
+    now = 1796774400000 + 60_000;
+    const env = setup();
+    env.matchFixedExpiry();
+    env.setLostAck(true);
+    const layer = env.session('force-lost-acknowledgement', true, now);
+    layer.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
+        signal_force_first_expiry: (now + 840_000) / 1000 };
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.buys).toHaveLength(1);
+    expect(env.db.tables.trade_intents).toHaveLength(1);
+    now = layer.alarm;
+    await layer.tick();
+    expect(env.buys).toHaveLength(1);
+    expect(env.proposals).toHaveLength(1);
+    expect(layer.state.stop_reason).toBe('buy_outcome_unknown');
+});
+
+test('an unrelated quote rejection does not schedule another attempt', async () => {
+    const env = setup();
+    const layer = env.session('force-other-rejection', true, now);
+    layer.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
+        signal_force_first_expiry: Math.floor((now + 600_000) / 1000) };
+    env.setQuoteError(Object.assign(new Error('Market closed'), { derivCode: 'MarketIsClosed' }));
+    await layer.command('arm');
+    await layer.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(layer.alarm).toBeNull();
+    expect(layer.state.stop_reason).toBe('rise_fall_quote_rejected');
 });
 
 test('Signal Lab never submits after missing the configured entry or reaching a shared stop', async () => {

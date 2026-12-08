@@ -112,6 +112,14 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
     let input;
     try { input = await readBody(request); } catch { return fail('Invalid request.', 400); }
     const uuid = (name: string) => typeof input[name] === 'string' && UUID.test(input[name] as string);
+    if (input.action === 'dismiss_outcome') {
+        if (!uuid('id')) return fail('Invalid layer.', 400);
+        const result = await client.rpc('fn_premium_signal_lab_dismiss_outcome', {
+            p_user_id: user.id, p_session_id: input.id,
+        });
+        if (result.error) return fail('Could not remove this outcome.', 503);
+        return result.data === true ? ok({ dismissed: true }) : fail('Outcome not found or no longer ended.', 404);
+    }
     if (input.action === 'stop') {
         if (!uuid('id')) return fail('Invalid layer.', 400);
         const { data: layer, error } = await client.from('premium_signal_lab_layers').select('session_id')

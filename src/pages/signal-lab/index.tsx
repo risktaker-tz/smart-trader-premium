@@ -63,9 +63,11 @@ const readPending = (key: string): Pending | undefined => {
 const isTerminal = (state: string) => ['stopped', 'completed', 'suspended', 'error'].includes(state);
 const messageByReason: Record<string, string> = {
     rise_fall_start_expired: 'Entry window missed',
+    signal_force_waiting_boundary: 'Waiting for the next eligible entry boundary',
     signal_force_sync_window_too_short: 'Not enough time remained to place the synchronized entry',
     rise_fall_link: 'Linked account unavailable',
-    rise_fall_connection: 'Deriv connection unavailable',
+    rise_fall_connection: 'Waiting for Deriv to reconnect before entry',
+    rise_fall_relink: 'Reconnect the original Deriv account before starting again',
     rise_fall_sync_rejected: 'Deriv rejected the synchronized expiry',
     rise_fall_quote_rejected: 'Deriv rejected the quote',
     manual_stop: 'Stopped by you',
@@ -343,6 +345,11 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
     const [selectedGroups, setSelectedGroups] = useState<Runs['groups']>([]);
     const [runsPage, setRunsPage] = useState(0);
     const [recentRuns, setRecentRuns] = useState<Layer[]>([]);
+    const [removingOutcome, setRemovingOutcome] = useState<string>();
+    const [refreshing, setRefreshing] = useState(false);
+    const dismissedOutcomes = useRef(new Set<string>());
+    const dismissing = useRef(false);
+    const refreshingRef = useRef(false);
     const runsCursors = useRef<Record<number, RunsCursor>>({});
     const [connections, setConnections] = useState<Connection[]>();
     const [selected, setSelected] = useState<Signal>();
@@ -420,7 +427,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         else {
             setRuns(result.data);
             setRunsPage(next);
-            if (next === 0) setRecentRuns(result.data.recent ?? []);
+            if (next === 0) setRecentRuns((result.data.recent ?? []).filter(layer => !dismissedOutcomes.current.has(layer.session_id)));
             if (result.data.next_cursor) runsCursors.current[next + 1] = result.data.next_cursor;
             else delete runsCursors.current[next + 1];
         }
@@ -630,6 +637,39 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         } finally { sending.current = false; setBusy(false); }
     };
 
+    const refresh = async () => {
+        if (refreshingRef.current) return;
+        refreshingRef.current = true;
+        setRefreshing(true);
+        try {
+            await Promise.all([loadFeed(page), loadRuns(), loadConnections(), ...(selected ? [loadRuns(0, selected.id)] : [])]);
+        } finally {
+            refreshingRef.current = false;
+            setRefreshing(false);
+        }
+    };
+
+    const dismissOutcome = async (id: string) => {
+        if (dismissing.current) return;
+        dismissing.current = true;
+        setRemovingOutcome(id);
+        message('outcome', '');
+        try {
+            const result = await premiumRequest<{ dismissed: boolean }>('/signal-lab-runs', {
+                method: 'POST', body: { action: 'dismiss_outcome', id },
+            });
+            if (!result.ok || !result.data?.dismissed) {
+                message('outcome', result.error ?? 'This outcome could not be removed. Please try again.');
+                return;
+            }
+            dismissedOutcomes.current.add(id);
+            setRecentRuns(current => current.filter(layer => layer.session_id !== id));
+        } finally {
+            dismissing.current = false;
+            setRemovingOutcome(undefined);
+        }
+    };
+
     const update = (key: string, value: string | number | boolean | null) => setSettings(current => ({ ...current, [key]: value }));
     const num = (key: string, name: string, step = '0.01') => (
         <label key={key} className='premium-field'>{name}
@@ -652,9 +692,9 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 <div><h1 ref={heading} tabIndex={-1}>Signal Lab</h1><p className='premium-page__hint'>Review an admin signal and decide whether to start your own run.</p></div>
                 <div className='signal-lab__actions'>
                     <button type='button' className='premium-btn premium-btn--ghost' onClick={focusLiveTrades}>Go to Live Trades</button>
+                    <button type='button' className='premium-btn premium-btn--ghost' disabled={busy || refreshing}
+                        aria-busy={refreshing} onClick={() => void refresh()}>{refreshing ? 'Refreshing…' : 'Refresh'}</button>
                     {selected && <button type='button' className='premium-btn premium-btn--ghost' onClick={goBack} disabled={busy}>Back to signals</button>}
-                    <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
-                        onClick={() => { void loadFeed(page); void loadRuns(runsPage); if (selected) void loadRuns(0, selected.id); void loadConnections(); }}>Refresh</button>
                 </div>
             </header>
             {Object.entries(errors).map(([key, error]) => error && <p className='premium-alert premium-alert--error' key={key} role='alert'>{error}</p>)}
@@ -836,8 +876,6 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         <h2 ref={liveHeading} tabIndex={-1}>Live Trades</h2>
                         <p>Manage your scheduled entries and open positions here.</p>
                     </div>
-                    <button type='button' className='premium-btn premium-btn--ghost' disabled={busy}
-                        onClick={() => void loadRuns(0)}>Refresh trades</button>
                 </header>
                 {!liveLayers.length && !errors.runs && <p>No active Signal Lab runs{runsPage > 0 || runs.has_more ? ' on this page' : ''}.</p>}
                 {liveLayers.map(layer => (
@@ -845,7 +883,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         <div><strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
                             <div className='signal-lab__layer-badges'>
                                 <span className='signal-lab__layer-status' data-open={Boolean(layer.open_contract)}>{layerState(layer)}</span>
-                                {layer.session.force_sync && <span className='signal-lab__layer-status'>Force Sync</span>}
+                                {layer.session.force_sync && layerState(layer) === 'Open' && <span className='signal-lab__layer-status'>Force Sync</span>}
                             </div>
                             {layer.open_contract?.expiry_time && <p>Contract expiry: {time(layer.open_contract.expiry_time)}</p>}
                             {!layer.open_contract && !isTerminal(layer.session.status) && layer.session.scheduled_entry && <p>Entry: {time(layer.session.scheduled_entry)}</p>}
@@ -880,9 +918,16 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                             <strong>{layer.session.symbol} · {side(layer.session.contract_type)}</strong>
                             <div className='signal-lab__layer-badges'>
                                 <span className='signal-lab__layer-status'>{layer.session.status === 'completed' ? 'Completed' : 'Ended'}</span>
-                                {layer.session.force_sync && <span className='signal-lab__layer-status'>Force Sync</span>}
                             </div>
                             {layer.session.stop_reason && <p>{messageByReason[layer.session.stop_reason] ?? 'Layer stopped.'}</p>}
+                            <div className='signal-lab__layer-actions'>
+                                <button type='button' className='premium-btn premium-btn--ghost' disabled={Boolean(removingOutcome)}
+                                    aria-label={`Remove outcome: ${layer.session.symbol} · ${side(layer.session.contract_type)}`}
+                                    aria-busy={removingOutcome === layer.session_id}
+                                    onClick={() => void dismissOutcome(layer.session_id)}>
+                                    {removingOutcome === layer.session_id ? 'Removing…' : 'Remove'}
+                                </button>
+                            </div>
                         </div>
                     ))}
                 </section>}

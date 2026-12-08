@@ -172,7 +172,8 @@ const sendDeriv = (socket, payload, timeoutMs = 12000) =>
             if (response.error) {
                 const error = new Error(response.error.message || 'Deriv request failed');
                 error.derivCode = response.error.code;
-                if (response.error.details?.field === 'duration') error.derivField = 'duration';
+                const field = response.error.details?.field;
+                if (['duration', 'duration_unit', 'date_expiry', 'expiry_time'].includes(field)) error.derivField = field;
                 if (/^(RateLimit(?:Exceeded)?|TooManyRequests)$/i.test(error.derivCode || '')) {
                     const seconds = Number(response.error.details?.retry_after);
                     Object.assign(error, brokerThrottle(Number.isSafeInteger(seconds) && seconds >= 1 ? seconds : null));
@@ -306,7 +307,7 @@ const getProposal = async (creds, input, socketPromise) =>
         const p = response.proposal || {};
         const expiryTime = p.date_expiry == null ? null : Number(p.date_expiry) * 1000;
         if (hasFixedExpiry && expiryTime !== null && expiryTime !== expiry * 1000) {
-            throw new Error('Deriv returned a proposal with a different expiry.');
+            throw Object.assign(new Error('Deriv returned a proposal with a different expiry.'), { proposalExpiryMismatch: true });
         }
         return {
             id: p.id,

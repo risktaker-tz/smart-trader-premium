@@ -743,7 +743,7 @@ test('shows a failed Force Sync attempt and pages scheduled and open layers with
     const id = '00000000-0000-4000-8000-000000000042';
     const cursor = { created_at: '2026-12-08T19:29:54.162957+00:00', session_id: id };
     const scheduled = { session_id: 'scheduled', group_id: 'a', arm_confirmed: true, open_contract: null,
-        session: { status: 'ready', symbol: 'R_50', contract_type: 'CALL', scheduled_entry: '2099-01-01T02:00:00Z' } };
+        session: { status: 'ready', force_sync: true, last_error: 'signal_force_waiting_boundary', symbol: 'R_50', contract_type: 'CALL', scheduled_entry: '2099-01-01T02:00:00Z' } };
     const open = { ...scheduled, session_id: 'open', group_id: 'b', open_contract: { expiry_time: '2099-01-01T03:00:00Z' },
         session: { ...scheduled.session, symbol: 'R_75', status: 'running', force_sync: true } };
     const failed = { ...scheduled, session_id: 'failed', group_id: 'c',
@@ -759,13 +759,87 @@ test('shows a failed Force Sync attempt and pages scheduled and open layers with
     const feed = screen.getByRole('region', { name: 'Published signals' });
     expect(feed.contains(live)).toBe(false);
     await within(live).findByText('Waiting for entry');
+    expect(within(live).getByText('Waiting for the next eligible entry boundary')).toBeTruthy();
+    expect(within(live).queryByText('Force Sync')).toBeNull();
     const recent = within(live).getByRole('region', { name: 'Recent outcomes' });
     expect(within(recent).getByText('Deriv rejected the quote')).toBeTruthy();
     expect(within(recent).queryByRole('button', { name: 'Stop layer' })).toBeNull();
     fireEvent.click(within(live).getByRole('button', { name: 'More layers' }));
     await within(live).findByText('Open');
+    expect(within(live).getByText('Force Sync')).toBeVisible();
     expect(within(live).getByText('Page 2')).toBeTruthy();
     expect(request.mock.calls.some(([p, o]) => p==='/signal-lab-runs' && o.query.before_time===cursor.created_at && o.query.before_id===id)).toBe(true);
     fireEvent.click(within(live).getByRole('button', { name: 'Previous layers' }));
     await within(live).findByText('Waiting for entry');
+});
+
+test('uses one responsive top refresh for feed, connections, live trades and the selected signal', async () => {
+    let pending = false;
+    const resolvers: (() => void)[] = [];
+    request.mockImplementation(async path => {
+        if (pending) await new Promise<void>(resolve => { resolvers.push(resolve); });
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        return { ok: true, data: { groups: [], layers: [], recent: [], has_more: false } };
+    });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start signal' })).toBeEnabled());
+    expect(within(screen.getByRole('region', { name: 'Live Trades' })).queryByRole('button', { name: /refresh/i })).toBeNull();
+    const button = screen.getByRole('button', { name: 'Refresh' });
+    expect(button.previousElementSibling).toBe(screen.getByRole('button', { name: 'Go to Live Trades' }));
+    request.mockClear();
+    pending = true;
+    fireEvent.click(button);
+    expect(screen.getByRole('button', { name: 'Refreshing…' })).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(button);
+    expect(request.mock.calls.map(([path, options]) => [path, options?.query])).toEqual([
+        ['/signal-lab', { page: '0' }],
+        ['/signal-lab-runs', { view: 'live' }],
+        ['/connections', undefined],
+        ['/signal-lab-runs', { page: '0', signal_id: signal.id }],
+    ]);
+    pending = false;
+    await act(async () => { resolvers.forEach(resolve => resolve()); });
+    expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled();
+});
+
+test('removes only the selected ended outcome after server confirmation and keeps an unsuccessful removal visible', async () => {
+    const past = {
+        session_id: 'ended', open_contract: null,
+        session: { status: 'stopped', symbol: 'R_50', contract_type: 'CALL', force_sync: true, stop_reason: 'rise_fall_quote_rejected' },
+    };
+    const other = { ...past, session_id: 'other', session: { ...past.session, symbol: 'R_75' } };
+    const liveLayer = { ...other, session_id: 'active', open_contract: { expiry_time: '2099-01-01T03:00:00Z' },
+        session: { ...other.session, symbol: 'R_100', status: 'running', stop_reason: null } };
+    let fail = true;
+    let resolveRemove: () => void = () => {};
+    request.mockImplementation(async (path, options) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (options?.method === 'POST') {
+            if (fail) return { ok: false, error: 'Removal not confirmed.' };
+            return new Promise(resolve => { resolveRemove = () => resolve({ ok: true, data: { dismissed: true } }); });
+        }
+        return { ok: true, data: { groups: [], layers: [liveLayer], recent: [past, other], has_more: false } };
+    });
+    render(<SignalLab />);
+    const recent = within(await screen.findByRole('region', { name: 'Recent outcomes' }));
+    fireEvent.click(recent.getByRole('button', { name: /Remove outcome: R_50/ }));
+    await screen.findByText('Removal not confirmed.');
+    const remove = recent.getByRole('button', { name: /Remove outcome: R_50/ });
+    expect(remove).toBeEnabled();
+    fail = false;
+    fireEvent.click(remove);
+    expect(remove).toBeDisabled();
+    expect(remove).toHaveTextContent('Removing…');
+    await act(async () => { resolveRemove(); });
+    expect(recent.queryByText('R_50 · Rise')).toBeNull();
+    expect(recent.getByText('R_75 · Rise')).toBeVisible();
+    expect(within(screen.getByRole('region', { name: 'Live Trades' })).getByText('R_100 · Rise')).toBeVisible();
+    expect(request).toHaveBeenLastCalledWith('/signal-lab-runs', { method: 'POST', body: { action: 'dismiss_outcome', id: 'ended' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled());
+    expect(recent.queryByText('R_50 · Rise')).toBeNull();
 });
