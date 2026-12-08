@@ -698,36 +698,71 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                         </fieldset>
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__settings' disabled={busy || closed}>
                             <legend>Trade Settings</legend>
-                            <div className='premium-grid-2'>
-                                {selectSetting('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
-                                {settings.stakeMode === 'percentage' ? num('percentageStake', 'Balance percentage') : num('baseStake', 'Basic stake')}
-                                {!group ? <>{num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}</>
-                                    : <p>Shared limits: {group.trade_limit || 'No trade cap'} · TP {group.take_profit ?? 'Off'} · SL {group.stop_loss ?? 'Off'}</p>}
-                                {selectSetting('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
-                                    ['percentage', 'Account %'], ['stake_list', 'Stake list'], ['compound_win', 'Compound Win + Stake'],
-                                    ['compound_loss', 'Compound Loss + Stake'], ['cwr', 'Compound with Recovery']])}
-                                {num('mmParam', 'Multiplier / amount')}
-                                {selectSetting('activationTrigger', 'Apply on', [['', 'Always'], ['loss', 'Loss'], ['win', 'Win'],
-                                    ['recovery_win', 'Recovery win'], ['drawdown', 'Drawdown'], ['total_trades', 'Total trades'], ['profit_target', 'Profit target']])}
-                                {num('activationCount', 'Apply after', '1')}
-                                <label className='premium-field'>Reset to base stake
-                                    <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => update('resetStakeEnabled', e.target.checked)} />
-                                </label>
-                                {selectSetting('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
-                                {num('resetStakeCount', 'Reset after', '1')}
-                                {settings.mmType === 'stake_list' && <label className='premium-field'>Stake list
-                                    <input value={String(settings.stakeList ?? '')} onChange={e => update('stakeList', e.target.value)} />
-                                </label>}
-                                {settings.mmType === 'cwr' && <>
-                                    {selectSetting('cwrRecoveryMode', 'Recovery method', [['none', 'None'], ['martingale', 'Martingale'],
-                                        ['add_fixed', 'Add Fixed'], ['percentage_balance', 'Account %']])}
-                                    {num('cwrRecoveryMultiplier', 'Recovery amount')}
-                                </>}
-                                {settings.resetStakeTrigger === 'profit_gte' && <>
-                                    {selectSetting('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
-                                    {settings.resetStakeProfitMode === 'custom' && num('resetStakeProfitThreshold', 'Reset threshold')}
-                                </>}
-                            </div>
+                            <section className='signal-lab__settings-group' aria-label='Stake & limits'>
+                                <h3>Stake &amp; limits</h3>
+                                <div className='premium-grid-2'>
+                                    {selectSetting('stakeMode', 'Stake mode', [['fixed', 'Fixed'], ['percentage', 'Balance percentage']])}
+                                    {settings.stakeMode === 'percentage' ? num('percentageStake', 'Balance percentage') : num('baseStake', 'Basic stake')}
+                                    {!group ? <>{num('takeProfit', 'Take profit')}{num('stopLoss', 'Stop loss')}{num('tradeLimit', 'Trade limit', '1')}</>
+                                        : <p className='signal-lab__shared-limits'>Shared limits: {group.trade_limit || 'No trade cap'} · TP {group.take_profit ?? 'Off'} · SL {group.stop_loss ?? 'Off'}</p>}
+                                </div>
+                            </section>
+                            <section className='signal-lab__settings-group' aria-label='Money management'>
+                                <h3>Money management</h3>
+                                <div className='premium-grid-2'>
+                                    {selectSetting('mmType', 'Money management', [['none', 'None'], ['martingale', 'Martingale'], ['add', 'Add Fixed'],
+                                        ['percentage', 'Account %'], ['stake_list', 'Stake list'], ['compound_win', 'Compound Win + Stake'],
+                                        ['compound_loss', 'Compound Loss + Stake'], ['cwr', 'Compound with Recovery']])}
+                                    {settings.mmType === 'stake_list' ? <label className='premium-field'>Stake list
+                                        <input value={String(settings.stakeList ?? '')} onChange={e => update('stakeList', e.target.value)} />
+                                    </label> : (
+                                        settings.mmType === 'martingale' ? num('mmParam', 'Multiplier') :
+                                        settings.mmType === 'add' ? num('mmParam', 'Fixed amount') :
+                                        settings.mmType === 'percentage' ? num('mmParam', 'Account percentage') : null
+                                    )}
+                                    {settings.mmType === 'cwr' && <>
+                                        {selectSetting('cwrRecoveryMode', 'Recovery method', [['none', 'None'], ['martingale', 'Martingale'],
+                                            ['add_fixed', 'Add Fixed'], ['percentage_balance', 'Account %']])}
+                                        {num('cwrRecoveryMultiplier', 'Recovery amount')}
+                                    </>}
+                                </div>
+                                <div className='signal-lab__settings-subgroup'>
+                                    <h4>When to apply</h4>
+                                    <div className='premium-grid-2'>
+                                        {selectSetting('activationTrigger', 'Apply on', [['', 'Always'], ['loss', 'Loss'], ['win', 'Win'],
+                                            ['recovery_win', 'Recovery win'], ['drawdown', 'Drawdown'], ['total_trades', 'Total trades'], ['profit_target', 'Profit target']])}
+                                        {num('activationCount', 'Apply after', '1')}
+                                    </div>
+                                </div>
+                            </section>
+                            <section className='signal-lab__settings-group' aria-label='Stake reset'>
+                                <h3>Stake reset</h3>
+                                <div className='premium-grid-2'>
+                                    {num('resetStakeCount', 'Reset to base stake after', '1')}
+                                    <label className='premium-field'>Reset trigger
+                                        <select
+                                            value={settings.resetStakeEnabled === true ? String(settings.resetStakeTrigger ?? 'win') : 'off'}
+                                            onChange={e => {
+                                                const trigger = e.target.value;
+                                                setSettings(current => ({
+                                                    ...current,
+                                                    resetStakeEnabled: trigger !== 'off',
+                                                    ...(trigger === 'off' ? {} : { resetStakeTrigger: trigger }),
+                                                }));
+                                            }}
+                                        >
+                                            <option value='win'>Win</option>
+                                            <option value='loss'>Loss</option>
+                                            <option value='profit_gte'>Profit threshold</option>
+                                            <option value='off'>Off</option>
+                                        </select>
+                                    </label>
+                                    {settings.resetStakeEnabled === true && settings.resetStakeTrigger === 'profit_gte' && <>
+                                        {selectSetting('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
+                                        {settings.resetStakeProfitMode === 'custom' && num('resetStakeProfitThreshold', 'Reset threshold')}
+                                    </>}
+                                </div>
+                            </section>
                             <p>Tick speed: Normal</p>
                         </fieldset>
                         <fieldset className='premium-card signal-lab__setup-card signal-lab__start' disabled={busy || closed}>

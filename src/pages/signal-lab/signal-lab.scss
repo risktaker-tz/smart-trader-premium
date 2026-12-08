@@ -109,6 +109,29 @@
     &__setup-card .premium-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     &__setup-card .premium-grid-2 + p { margin-block-start: 1.2rem; }
     &__settings { grid-column: 1 / -1; }
+    &__settings-group {
+        min-inline-size: 0;
+        padding: clamp(1rem, 2vw, 1.8rem);
+        border: 1px solid var(--premium-ui-line, var(--border-normal));
+        border-radius: 1rem;
+        background: var(--premium-ui-surface, var(--prem-surface-2));
+    }
+    &__settings-group + &__settings-group { margin-block-start: 1.2rem; }
+    &__settings-group h3, &__settings-subgroup h4 {
+        margin: 0 0 .8rem;
+        font-size: 1.6rem;
+        font-weight: 700;
+        line-height: 1.35;
+    }
+    &__settings-subgroup {
+        margin-block-start: 1.2rem;
+        padding-block-start: 1rem;
+        border-block-start: 1px solid var(--premium-ui-line, var(--border-normal));
+    }
+    &__settings-group .premium-grid-2 { align-items: end; gap: .9rem 1.4rem; }
+    &__shared-limits { grid-column: 1 / -1; }
+    &__settings > p:last-child { margin-block-start: 1.2rem; }
+
 
     &__card, &__no-signals, &__layer {
         display: flex;

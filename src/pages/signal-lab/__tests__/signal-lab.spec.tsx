@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { premiumRequest } from '@/utils/premium/api';
 import SignalLab from '..';
 
@@ -589,4 +589,58 @@ test('renders the approved full transparent logo directly and retains the fallba
     } finally {
         restore();
     }
+});
+
+test('groups member trade settings like Trading Lab without changing the submitted reset settings', async () => {
+    const memberSignal = { ...signal, suggested_settings: {
+        ...signal.suggested_settings, mmType: 'martingale', mmParam: 2, activationTrigger: 'loss', activationCount: 2,
+        resetStakeEnabled: true, resetStakeTrigger: 'win', resetStakeCount: 1, resetStakeProfitMode: 'base_stake',
+    } };
+    request.mockImplementation(async (path, options) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [memberSignal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (options?.method === 'POST') return { ok: true, data: { id: 'local-fake-layer' } };
+        return { ok: true, data: { groups: [], layers: [], has_more: false } };
+    });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
+    const stake = within(screen.getByRole('region', { name: 'Stake & limits' }));
+    const mm = within(screen.getByRole('region', { name: 'Money management' }));
+    const reset = within(screen.getByRole('region', { name: 'Stake reset' }));
+    expect(stake.getByRole('spinbutton', { name: 'Trade limit' })).toBeVisible();
+    expect(stake.getByRole('spinbutton', { name: 'Basic stake' })).toHaveValue(1);
+    fireEvent.change(stake.getByRole('combobox', { name: 'Stake mode' }), { target: { value: 'percentage' } });
+    fireEvent.change(stake.getByRole('spinbutton', { name: 'Balance percentage' }), { target: { value: '4' } });
+    expect(mm.getByRole('spinbutton', { name: 'Multiplier' })).toHaveValue(2);
+    expect(mm.getByRole('combobox', { name: 'Apply on' })).toHaveValue('loss');
+    expect(mm.getByRole('spinbutton', { name: 'Apply after' })).toHaveValue(2);
+    const strategy = mm.getByRole('combobox', { name: 'Money management' });
+    fireEvent.change(strategy, { target: { value: 'stake_list' } });
+    expect(mm.getByRole('textbox', { name: 'Stake list' })).toBeVisible();
+    expect(mm.queryByRole('spinbutton', { name: 'Multiplier' })).toBeNull();
+    fireEvent.change(strategy, { target: { value: 'add' } });
+    expect(mm.getByRole('spinbutton', { name: 'Fixed amount' })).toHaveValue(2);
+    const trigger = reset.getByRole('combobox', { name: 'Reset trigger' });
+    expect(trigger).toHaveValue('win');
+    expect(reset.queryByRole('checkbox')).toBeNull();
+    expect(reset.getByRole('spinbutton', { name: 'Reset to base stake after' })).toHaveValue(1);
+    fireEvent.change(trigger, { target: { value: 'profit_gte' } });
+    expect(reset.getByRole('combobox', { name: 'Threshold basis' })).toBeVisible();
+    fireEvent.change(trigger, { target: { value: 'off' } });
+    expect(reset.queryByRole('combobox', { name: 'Threshold basis' })).toBeNull();
+    expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+    const start = screen.getByRole('button', { name: 'Start signal' });
+    await waitFor(() => expect(start).not.toBeDisabled());
+    fireEvent.click(start);
+    await waitFor(() => expect(request).toHaveBeenCalledWith('/signal-lab-runs', expect.objectContaining({
+        method: 'POST',
+        body: expect.objectContaining({
+            action: 'start',
+            settings: expect.objectContaining({
+                stakeMode: 'percentage', percentageStake: 4, mmType: 'add', mmParam: 2,
+                activationTrigger: 'loss', activationCount: 2, resetStakeEnabled: false,
+                resetStakeTrigger: 'profit_gte', resetStakeCount: 1,
+            }),
+        }),
+    })));
 });
