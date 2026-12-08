@@ -38,9 +38,10 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-const notifyClients = async (payload) => {
-  const clients = await self.clients.matchAll({ type: 'window' });
-  clients.forEach((client) => client.postMessage(payload));
+const notifyRequestingClient = async (clientId, payload) => {
+  if (!clientId) return;
+  const client = await self.clients.get(clientId);
+  if (client?.type === 'window') client.postMessage(payload);
 };
 
 // Fetch event - Network First for navigation, Cache First for stable assets
@@ -70,8 +71,14 @@ self.addEventListener('fetch', (event) => {
     // JS/CSS - network only. Serving stale hashed chunks is worse than failing fast.
     event.respondWith(
       fetch(event.request, { cache: 'reload' }).then((response) => {
-        if (!response.ok) {
-          notifyClients({ type: 'DS_CHUNK_LOAD_FAILED', url: event.request.url });
+        // A missing deployed chunk is a shell/version problem. Do not
+        // notify unrelated tabs or treat temporary server failures as reloads.
+        if ((response.status === 404 || response.status === 410) &&
+            /^static\/(?:js|css)\/.+\.(?:js|mjs|css)$/i.test(path)) {
+          // Keep the fetch event alive with respondWith; a notification
+          // failure must never replace the original asset response.
+          return notifyRequestingClient(event.clientId, { type: 'DS_CHUNK_LOAD_FAILED', url: event.request.url })
+            .catch(() => undefined).then(() => response);
         }
         return response;
       })

@@ -13,7 +13,6 @@ const jsonOut = (res, status, payload) => {
 };
 
 let HANDLERS = null;
-let loadError = null;
 try {
     HANDLERS = {
         admin: require('../_premium_handlers/admin'),
@@ -28,8 +27,8 @@ try {
         redeem: require('../_premium_handlers/redeem'),
         sessions: require('../_premium_handlers/sessions'),
     };
-} catch (error) {
-    loadError = String((error && error.message) || error);
+} catch {
+    // Keep initialization details server-side. The public boundary reports only the failure.
 }
 
 module.exports = async (req, res) => {
@@ -45,14 +44,14 @@ module.exports = async (req, res) => {
         res.end = () => {};
     }
     if (!HANDLERS) {
-        return jsonOut(res, 500, { error: 'Premium API failed to initialize', detail: loadError });
+        return jsonOut(res, 500, { error: 'Premium API failed to initialize' });
     }
     const action = String((req && req.query && req.query.action) || '').replace(/[^a-zA-Z]/g, '');
-    const handler = HANDLERS[action];
+    const handler = Object.hasOwn(HANDLERS, action) ? HANDLERS[action] : null;
     if (!handler) return jsonOut(res, 404, { error: 'Unknown premium API action' });
     try {
         return await handler(req, res);
-    } catch (error) {
-        return jsonOut(res, 500, { error: String((error && error.message) || error) });
+    } catch {
+        return jsonOut(res, 500, { error: 'The Premium request could not be completed.' });
     }
 };
