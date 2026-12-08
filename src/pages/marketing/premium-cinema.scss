@@ -13,7 +13,7 @@
         inset: 1px;
         z-index: 1;
         border-radius: inherit;
-        background: linear-gradient(112deg, transparent 37%, var(--mkt-tint) 49%, var(--mkt-tint) 51%, transparent 61%);
+        background: linear-gradient(112deg, transparent 37%, #ffe1a325 49%, #ffecbc38 51%, transparent 61%);
         content: '';
         pointer-events: none;
         opacity: 0;
@@ -26,13 +26,13 @@
         gap: 0.55rem;
         padding: 0.5rem 0.85rem;
         overflow: hidden;
-        border: 1px solid var(--mkt-line-strong);
+        border: 1px solid #f0cb87;
         border-radius: 0.36rem;
-        background: linear-gradient(105deg, var(--mkt-line-strong), var(--mkt-surface-2) 41%, var(--mkt-line-strong)) !important;
-        color: var(--mkt-ink) !important;
+        background: linear-gradient(105deg, #b4844e, #f9dc9e 41%, #d2ab69) !important;
+        color: #362216 !important;
         box-shadow:
-            inset 0 0 0 1px var(--mkt-tint),
-            0 0.12rem 0.4rem rgba(0,0,0,.18);
+            inset 0 0 0 1px #fff1bc65,
+            0 0.12rem 0.4rem #1a0e0d;
         line-height: 1.3;
 
         svg {
@@ -77,15 +77,15 @@
             gap: 0.28rem;
             width: fit-content;
             padding: 0.28rem 0.52rem;
-            border: 1px solid var(--mkt-line-strong);
+            border: 1px solid #f1d18f;
             border-radius: 999px;
-            background: linear-gradient(130deg, var(--mkt-surface-2), var(--mkt-line-strong)) !important;
-            color: var(--mkt-ink) !important;
+            background: linear-gradient(130deg, #ffe8b5, #c9944f) !important;
+            color: #372512 !important;
             font-weight: 800;
             white-space: nowrap;
             box-shadow:
-                inset 0 0 0 1px var(--mkt-tint),
-                0 0.14rem 0.35rem rgba(0,0,0,.18);
+                inset 0 0 0 1px #ffedbf6e,
+                0 0.14rem 0.35rem #0e0b0855;
 
             svg {
                 flex: none;
@@ -115,9 +115,9 @@
             &:last-child {
                 margin-top: 0.4rem;
                 padding-inline: 0.55rem;
-                border: 1px solid var(--mkt-tint);
+                border: 1px solid #dbb88058;
                 border-radius: 0.75rem;
-                background: var(--mkt-tint);
+                background: #d5a76113;
             }
         }
 
@@ -126,10 +126,10 @@
             place-items: center;
             width: clamp(1.8rem, 6.1vw, 2.35rem);
             aspect-ratio: 1;
-            border: 1px solid var(--mkt-tint);
+            border: 1px solid #dfb57477;
             border-radius: 0.65rem;
-            background: linear-gradient(145deg, var(--mkt-surface-2), var(--mkt-surface-2));
-            color: var(--mkt-ink);
+            background: linear-gradient(145deg, #493627, #23222a);
+            color: #f0d09a;
 
             svg {
                 width: 55%;
@@ -196,18 +196,18 @@
     }
 
     .mkt .mkt-statsband__card[data-stats-pointer='true'] {
-        border-color: var(--mkt-line-strong);
+        border-color: #f3cf8d;
         box-shadow:
-            inset 0 0 0 1px var(--mkt-tint),
-            0 0 1.1rem var(--mkt-tint);
+            inset 0 0 0 1px #f2cc844d,
+            0 0 1.1rem #e3ad3922;
     }
 
     @media (hover: hover) and (pointer: fine) {
         .mkt :is(.mkt-statsband__card, .mkt-hero__art, .mkt-layer, .mkt-step, .mkt-form-card):hover {
-            border-color: var(--mkt-line-strong);
+            border-color: #f3cf8d;
             box-shadow:
-                inset 0 0 0 1px var(--mkt-tint),
-                0 0 1.1rem var(--mkt-tint);
+                inset 0 0 0 1px #f2cc844d,
+                0 0 1.1rem #e3ad3922;
         }
     }
 }
@@ -252,7 +252,7 @@
     }
     71%,
     75% {
-        filter: drop-shadow(0 0 0.5rem var(--mkt-tint));
+        filter: drop-shadow(0 0 0.5rem #f0c77f53);
     }
 }
 
@@ -273,11 +273,11 @@
     }
     70% {
         box-shadow:
-            inset 3px 0 var(--mkt-line-strong),
-            inset 0 0 1rem var(--mkt-tint);
+            inset 3px 0 #f4cc85,
+            inset 0 0 1rem #d6a75429;
     }
     74% {
-        box-shadow: inset 1px 0 var(--mkt-tint);
+        box-shadow: inset 1px 0 #f4cc8550;
     }
 }
 

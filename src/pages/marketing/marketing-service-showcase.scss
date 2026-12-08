@@ -27,7 +27,7 @@
         user-select: none;
 
         &:focus-visible {
-            outline: 2px solid var(--mkt-line-strong);
+            outline: 2px solid #d8b67f;
             outline-offset: 2px;
         }
     }
@@ -49,11 +49,11 @@
         min-height: clamp(11.4rem, 26vw, 16rem);
         min-width: 0;
         padding: 0.45rem 1.15rem;
-        border: 1px solid var(--mkt-line-strong);
+        border: 1px solid #d8b67f;
         border-radius: 0.95rem;
-        color: var(--mkt-ink);
-        background: linear-gradient(135deg, var(--mkt-surface), var(--mkt-surface-2));
-        box-shadow: inset 0 0 0 1px var(--mkt-tint);
+        color: #f9efdf;
+        background: radial-gradient(ellipse at 8% 4%, #302c2d, #19191e 54%, #101015);
+        box-shadow: inset 0 0 0 1px #ecc98c2a;
         animation: mkt-service-motion-in 0.58s cubic-bezier(0.22, 0.77, 0.24, 1) both;
 
         strong {
@@ -75,7 +75,7 @@
         place-items: center;
         width: 100%;
         aspect-ratio: 1;
-        color: var(--mkt-accent);
+        color: #f4d596;
 
         img {
             width: min(100%, 9rem);
@@ -135,10 +135,10 @@
     }
 
     .mkt-service-motion__stage--interactive[data-cursor='true'] .mkt-service-motion__slide:not([data-leaving]) {
-        border-color: var(--mkt-line-strong);
+        border-color: #ffe4b6;
         box-shadow:
-            inset 0 0 0 1px var(--mkt-tint),
-            inset 0 0 1.25rem var(--mkt-tint);
+            inset 0 0 0 1px #ffe4b64a,
+            inset 0 0 1.25rem #ffe4b614;
 
         .mkt-service-motion__art {
             transform: translate(var(--mkt-icon-x, 0), var(--mkt-icon-y, -2px)) scale(1.025);
