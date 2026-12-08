@@ -1,3 +1,20 @@
+// The member shell scrolls its main-body, not the document. Keep that
+// scrollport usable without drawing a scrollbar on the Materials route.
+.main-body:has(> .learning-materials) {
+    min-block-size: 0;
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
+}
+
+// The desktop footer is fixed and overlays the scrollport. Reserve its
+// height in addition to the page's own spacing so the last card clears it.
+.layout:has(> .app-footer) {
+    > .main-body:has(> .learning-materials) { scroll-padding-block-end: 3.6rem; }
+    > .main-body > .learning-materials {
+        padding-block-end: calc(clamp(1.4rem, 4vw, 3.2rem) + 3.6rem);
+    }
+}
+
 .learning-materials {
     --materials-surface: var(--premium-ui-surface, #fcf8ec);
     --materials-ink: var(--premium-ui-text, #272013);

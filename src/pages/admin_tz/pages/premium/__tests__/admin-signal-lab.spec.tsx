@@ -12,7 +12,7 @@ beforeEach(() => {
     call.mockImplementation(async action => {
         if (action === 'catalog') return { ok: true, data: { markets: [
             { symbol: 'frxEURUSD', label: 'EUR/USD' }, { symbol: 'frxGBPUSD', label: 'GBP/USD' },
-        ], draft_defaults: { baseStake: 1, tradeLimit: 4 } } };
+        ], draft_defaults: { baseStake: 1, tradeLimit: 4, resetStakeEnabled: true, resetStakeTrigger: 'win', resetStakeCount: 1 } } };
         if (action === 'list_sections') return { ok: true, data: {
             published: { signals: [], has_more: false }, expired: { signals: [], has_more: false }, server_time: '2090-12-04T09:00:00Z',
         } };
@@ -150,4 +150,39 @@ test('shows an archived signal and permanently deletes it only after confirmatio
     } finally {
         confirm.mockRestore();
     }
+});
+
+test('shows one reset count field and preserves Win, Loss, Profit threshold and Off', async () => {
+    render(<AdminSignalLabPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'New Signal' }));
+    await screen.findByRole('button', { name: 'Choose market' });
+    const count = screen.getByRole('spinbutton', { name: 'Reset to base stake after' });
+    const trigger = screen.getByRole('combobox', { name: 'Reset trigger' });
+    expect(count).toHaveValue(1);
+    expect(trigger).toHaveValue('win');
+    expect(screen.queryByRole('checkbox', { name: 'Reset to base stake' })).toBeNull();
+    expect(within(trigger).getAllByRole('option').map(option => option.textContent)).toEqual([
+        'Win', 'Loss', 'Profit threshold', 'Off',
+    ]);
+    fireEvent.change(trigger, { target: { value: 'profit_gte' } });
+    expect(screen.getByRole('combobox', { name: 'Threshold basis' })).toBeVisible();
+    fireEvent.change(count, { target: { value: '3' } });
+    fireEvent.change(trigger, { target: { value: 'off' } });
+    expect(screen.queryByRole('combobox', { name: 'Threshold basis' })).toBeNull();
+    expect(count).toHaveValue(3);
+    fireEvent.change(trigger, { target: { value: 'loss' } });
+    expect(trigger).toHaveValue('loss');
+    expect(count).toHaveValue(3);
+    fireEvent.change(trigger, { target: { value: 'off' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Choose market' }));
+    fireEvent.click(screen.getByRole('button', { name: /EUR\/USD/ }));
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Purchase duration' }), { target: { value: '30' } });
+    const publish = await screen.findByRole('button', { name: 'Publish this signal' });
+    await waitFor(() => expect(publish).not.toBeDisabled());
+    fireEvent.click(publish);
+    await waitFor(() => expect(call).toHaveBeenCalledWith('publish', expect.objectContaining({
+        suggested_settings: expect.objectContaining({
+            resetStakeEnabled: false, resetStakeTrigger: 'loss', resetStakeCount: 3,
+        }),
+    }), 'signal-lab'));
 });

@@ -393,12 +393,27 @@ export default function AdminSignalLabPage() {
                         <div className='signal-admin__setting-group'>
                         <h4>Stake reset</h4>
                         <div className='premium-grid-2'>
-                            <label className='premium-field'>Reset to base stake
-                                <input type='checkbox' checked={settings.resetStakeEnabled === true} onChange={e => updateSetting('resetStakeEnabled', e.target.checked)} />
+                            {numberField('resetStakeCount', 'Reset to base stake after')}
+                            <label className='premium-field'>Reset trigger
+                                <select
+                                    value={settings.resetStakeEnabled === false ? 'off' : String(settings.resetStakeTrigger ?? 'win')}
+                                    onChange={e => {
+                                        const trigger = e.target.value;
+                                        setSettings(current => ({
+                                            ...current,
+                                            resetStakeEnabled: trigger !== 'off',
+                                            ...(trigger === 'off' ? {} : { resetStakeTrigger: trigger }),
+                                        }));
+                                        renewDrafts();
+                                    }}
+                                >
+                                    <option value='win'>Win</option>
+                                    <option value='loss'>Loss</option>
+                                    <option value='profit_gte'>Profit threshold</option>
+                                    <option value='off'>Off</option>
+                                </select>
                             </label>
-                            {selectField('resetStakeTrigger', 'Reset trigger', [['win', 'Win'], ['loss', 'Loss'], ['profit_gte', 'Profit threshold']])}
-                            {numberField('resetStakeCount', 'Reset after')}
-                            {settings.resetStakeTrigger === 'profit_gte' && <>
+                            {settings.resetStakeEnabled !== false && settings.resetStakeTrigger === 'profit_gte' && <>
                                 {selectField('resetStakeProfitMode', 'Threshold basis', [['base_stake', 'Base stake'], ['custom', 'Custom']])}
                                 {settings.resetStakeProfitMode === 'custom' && numberField('resetStakeProfitThreshold', 'Reset threshold', '0.01')}
                             </>}

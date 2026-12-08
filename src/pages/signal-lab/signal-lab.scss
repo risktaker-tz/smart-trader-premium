@@ -19,6 +19,9 @@
     min-block-size: 0;
     overflow-y: auto;
     overscroll-behavior-y: contain;
+    // Hide the inner scrollbar without removing the page's scroll viewport.
+    scrollbar-width: none;
+    &::-webkit-scrollbar { display: none; }
     max-width: 112rem;
     margin: 0 auto;
     padding: clamp(1.2rem, 3vw, 3rem);
