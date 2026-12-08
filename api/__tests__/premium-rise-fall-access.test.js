@@ -13,11 +13,16 @@ const api = ts.transpileModule(fs.readFileSync('worker/src/rise-fall-api.ts', 'u
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
 }).outputText;
 
-function setup(membership, accounts, scheduledEntry = null) {
+function setup(membership, accounts, scheduledEntry = null, scheduledMinimum = '900') {
     const requests = [];
     const armed = [];
     const supabase = {
         from(table) {
+            if (table === 'app_settings') {
+                const q = { select: () => q, eq: () => q,
+                    maybeSingle: async () => ({ data: { value: scheduledMinimum } }) };
+                return q;
+            }
             assert.equal(table, 'deriv_connections');
             const filters = new Map();
             const query = {
@@ -42,6 +47,7 @@ function setup(membership, accounts, scheduledEntry = null) {
         exports: {}, URL,
         Response: { json: (body, { status }) => ({ body, status }) },
         require(path) {
+            if (path.endsWith('_autonomous_duration.js')) return require('../_premium_handlers/_autonomous_duration');
             if (!path.endsWith('_prem.js')) return { readRiseFallPurchaseControl() {} };
             return {
                 getUserFromRequest: async auth => auth.headers.authorization === 'Bearer member'
@@ -122,4 +128,17 @@ test('Force Sync off arms only a persisted schedule and returns its entry time',
     assert.equal(rejected.status, 503);
     assert.deepEqual(noSchedule.armed, []);
     assert.equal((await scheduled.start({ ...start, duration: 5, unit: 'm' })).status, 400);
+});
+
+test('scheduled manual Rise/Fall follows the admin minimum without lowering the existing Force Sync minimum', async () => {
+    const owned = connection('CR123456', false);
+    const due = '2026-12-08T00:00:00.000Z';
+    const fixture = setup('active', [owned], due, '300');
+    const order = (n, duration, force_sync = false) => ({ ...input(n, owned, 0), duration, force_sync });
+    assert.equal((await fixture.start(order(20, 4))).status, 400);
+    assert.equal((await fixture.start(order(21, 5))).status, 202);
+    assert.equal((await fixture.start(order(22, 15))).status, 202);
+    assert.equal((await fixture.start(order(23, 15, true))).status, 400);
+    assert.deepEqual(fixture.requests.map(order => order.p_duration_seconds), [300, 900]);
+    assert.equal((await setup('active', [owned], due, '600').start(order(24, 5))).status, 400);
 });

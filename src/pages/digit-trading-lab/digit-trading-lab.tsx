@@ -13258,6 +13258,22 @@ const DigitTradingLabInner = () => {
             const runConfig = options?.runConfig;
             const config = runConfig?.config ?? configsRef.current[ct];
             if (!hasExecutionPrediction(ct, config) || runningLoopRef.current[ct]) return;
+            const ordinaryServerCandidate = ct === 'rise_fall' && premiumRiseFall && !options?.origin &&
+                config.executionMode === 'continuous' && !config.riseFallHedging && !config.stepIndexHedging.enabled &&
+                !config.autoMarketMonitorEnabled && config.tickSpeed !== 'fast' &&
+                (config.prediction === 'rise' || config.prediction === 'fall') && Boolean(client.loginid);
+            const ordinaryDuration = config.purchaseDuration * { t: 0, s: 1, m: 60, h: 3600, d: 86400 }[config.durationUnit];
+            const scheduledMinimum = riseFallAvailability.scheduledMinimum;
+            if (ordinaryServerCandidate && !riseFallForceSync && ordinaryDuration > 0) {
+                if (scheduledMinimum === undefined) {
+                    emitError('Wait for the scheduled trade settings to load before pressing Start.');
+                    return;
+                }
+                if (ordinaryDuration >= scheduledMinimum && !riseFallServerEnabled) {
+                    emitError('Server-side scheduled Rise/Fall is unavailable. No trade was started.');
+                    return;
+                }
+            }
             if (ct === RISE_FALL_GOLD) {
                 if (!premiumRiseFall || options?.origin || !client.loginid) return;
                 if (goldForceSync && !canRunGoldServer(config)) {
@@ -13324,12 +13340,9 @@ const DigitTradingLabInner = () => {
                     : null;
             }
             if (ct === 'rise_fall') {
-                const secondsPerUnit = { t: 0, s: 1, m: 60, h: 3600, d: 86400 };
-                const duration = config.purchaseDuration * secondsPerUnit[config.durationUnit];
-                riseFallArmRefFor(ct).current = premiumRiseFall && riseFallServerEnabled && !options?.origin &&
-                    config.executionMode === 'continuous' && !config.riseFallHedging && !config.stepIndexHedging.enabled &&
-                    !config.autoMarketMonitorEnabled && config.tickSpeed !== 'fast' && duration >= 1800 &&
-                    (config.prediction === 'rise' || config.prediction === 'fall') && client.loginid
+                const minimum = riseFallForceSync ? 1800 : scheduledMinimum ?? Infinity;
+                riseFallArmRefFor(ct).current = ordinaryServerCandidate && riseFallServerEnabled &&
+                    ordinaryDuration >= minimum && client.loginid
                     ? { generation, loginid: client.loginid, isVirtual: Boolean(client.is_virtual), forceSync: riseFallForceSync }
                     : null;
             }
@@ -13606,7 +13619,7 @@ const DigitTradingLabInner = () => {
             scheduleFastTrade(ct, generation);
         },
         [canRunGoldServer, client.balance, client.loginid, client.is_virtual, goldForceSync, premiumRiseFall, riseFallArmRefFor,
-            riseFallServerEnabled, riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
+            riseFallServerEnabled, riseFallAvailability.scheduledMinimum, riseFallForceSync, run_panel, scheduleFastTrade, summary_card, transactions]
     );
 
     startTradingRef.current = startTrading;

@@ -1,4 +1,5 @@
 import { getUserFromRequest, serviceClient, consumeRateLimit, getAppSettings } from '../../api/_premium_handlers/_prem.js';
+import { resolveMinAutonomousSeconds } from '../../api/_premium_handlers/_autonomous_duration.js';
 import { readRiseFallPurchaseControl } from '../../api/_premium_handlers/_rise_fall_control.js';
 import { GOLD_MIN_SETTING, GOLD_MIN_SECONDS, GOLD_SYMBOL, goldMinimum } from '../../src/lib/range-trader/gold-rise-fall.js';
 import type { TradingLabStakeConfig } from '../../src/pages/digit-trading-lab/trading-lab-money-management';
@@ -10,6 +11,12 @@ const SESSION_FIELDS = 'id,loginid,is_virtual,symbol,contract_type,currency,stat
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UNITS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+
+async function readScheduledMinimum(client: ReturnType<typeof serviceClient>) {
+    const { data, error } = await client.from('app_settings').select('value')
+        .eq('key', 'premium_min_autonomous_seconds').maybeSingle();
+    return error ? null : resolveMinAutonomousSeconds(data?.value);
+}
 
 export async function handleRiseFall(request: Request, namespace: DurableObjectNamespace) {
     const url = new URL(request.url);
@@ -29,7 +36,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         const receiptId = url.searchParams.get('session_id');
         if (receiptId !== null && !UUID.test(receiptId)) return response({ error: 'Invalid session ID.' }, 400);
         const loginid = url.searchParams.get('loginid');
-        const [control, membership, sessionsResult, positionsResult, unresolvedResult] = await Promise.all([
+        const [control, membership, sessionsResult, positionsResult, unresolvedResult, scheduledMinimum] = await Promise.all([
             readRiseFallPurchaseControl(supabase),
             supabase.rpc('fn_is_trading_enabled', { p_user_id: user.id }),
             supabase.from('bot_sessions').select(SESSION_FIELDS)
@@ -39,6 +46,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).eq('status', 'open'),
             supabase.from('trade_intents').select('session_id,status,bot_sessions!inner(strategy_key)')
                 .eq('user_id', user.id).eq('bot_sessions.strategy_key', STRATEGY).in('status', ['in_flight', 'unknown']),
+            readScheduledMinimum(supabase),
         ]);
         if (membership.error || sessionsResult.error || positionsResult.error || unresolvedResult.error) {
             return response({ error: 'Live Trades could not be loaded.' }, 503);
@@ -93,6 +101,7 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
         }
         return response({
             enabled: control.enabled && membership.data === true && !['removed', 'banned'].includes(user.premiumMembershipStatus),
+            scheduled_min_autonomous_seconds: scheduledMinimum,
             sessions: active.map(withPosition),
             ...(receiptId ? { receipt: receipt ? { ...withPosition(receipt), last_settlement: receiptSettlement?.data ?? null } : null } : {}),
         });
@@ -116,6 +125,13 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             }
         }
         if (!config) return response({ error: 'Invalid Rise/Fall settings.' }, 400);
+        if (!config.forceSync && !config.goldRiseFall) {
+            const minimum = await readScheduledMinimum(supabase);
+            if (minimum === null) return response({ error: 'The scheduled trade minimum could not be verified.' }, 503);
+            if (config.duration * UNITS[config.unit] < minimum) {
+                return response({ error: `Scheduled Rise/Fall trades require at least ${minimum} seconds.` }, 400);
+            }
+        }
         const { data: connection, error: connectionError } = await supabase.from('deriv_connections').select('id')
             .eq('user_id', user.id).eq('loginid', input.loginid).eq('is_virtual', input.is_virtual)
             .eq('status', 'active').is('revoked_at', null).maybeSingle();
@@ -129,8 +145,11 @@ export async function handleRiseFall(request: Request, namespace: DurableObjectN
             p_max_trades: config.tradeLimit, p_session_end: null,
         });
         if (error?.code === '42501') return response({ error: 'Active Premium membership is required.' }, 403);
-        if (config.goldRiseFall && error?.code === '22023') {
+        if (error?.code === '22023' && config.goldRiseFall) {
             return response({ error: 'The Gold duration or Start settings are no longer eligible. Refresh and try again.' }, 400);
+        }
+        if (error?.code === '22023' && !config.forceSync) {
+            return response({ error: 'The scheduled duration or Start settings are no longer eligible. Refresh and try again.' }, 400);
         }
         if (error?.code === '55000') return response({ error: 'Server-side Rise/Fall purchases are paused.' }, 409);
         if (error || !session?.id) return response({ error: 'Could not confirm the Rise/Fall session. Retry the same Start.' }, 503);
@@ -174,7 +193,7 @@ function validStart(input: Record<string, any>): (TradingLabStakeConfig & {
         !['CALL', 'PUT'].includes(input.contract_type) || !Object.prototype.hasOwnProperty.call(UNITS, unit) ||
         !Number.isSafeInteger(input.duration) || input.duration <= 0 ||
         (gold && input.symbol !== GOLD_SYMBOL) ||
-        input.duration * UNITS[unit] < (gold ? GOLD_MIN_SECONDS : 1800) || input.duration * UNITS[unit] > 31_536_000 || !c) return null;
+        input.duration * UNITS[unit] < (gold ? GOLD_MIN_SECONDS : input.force_sync === true ? 1800 : 1) || input.duration * UNITS[unit] > 31_536_000 || !c) return null;
     const numeric = (value: unknown, min = 0, max = 1e10) =>
         typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
     if (!numeric(c.baseStake, 0.01) || !numeric(c.percentageStake, 0.01, 100) ||

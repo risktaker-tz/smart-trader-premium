@@ -16,6 +16,7 @@ const STRATEGY = 'rise_fall_settlement';
 const RUNNING = ['ready', 'running', 'waiting_contract'];
 const RECOVERY_DELAY = 30_000;
 const INITIAL_SYNC_DEADLINE = 60_000;
+const SCHEDULED_FALLBACK_MIN_SECONDS = 900;
 const ENTRY_RETRY_DELAY = 3_000;
 const SETTLEMENT_RETRY_DELAY = 2_000;
 const MAX_SETTLEMENT_RETRY_DELAY = 15_000;
@@ -224,18 +225,21 @@ export class RiseFallSession extends DurableObject {
                     const entryDelay = deadline !== null ? ENTRY_RETRY_DELAY
                         : Math.min(900_000, RECOVERY_DELAY * 2 ** Math.min(attempts, 5));
                     const time = Math.max(Date.now() + entryDelay, Number(failure.retryAtMs) || 0);
-                    if (deadline !== null && time >= deadline) {
+                    const fallback = this.scheduledFallback(session);
+                    const retryAt = fallback && Date.now() < fallback.starts && time >= fallback.starts
+                        ? Math.max(fallback.starts, Number(failure.retryAtMs) || 0) : time;
+                    if (deadline !== null && retryAt >= deadline && (!fallback || retryAt >= fallback.ends)) {
                         await this.stop(session, this.entryExpiryReason(session));
                         return;
                     }
-                    await serviceClient().from('bot_sessions').update({ last_error: failure.entryStage, next_check_at: iso(time) })
+                    await serviceClient().from('bot_sessions').update({ last_error: failure.entryStage, next_check_at: iso(retryAt) })
                         .eq('id', session.id).eq('generation', session.generation).in('status', RUNNING);
                     console.warn('Rise/Fall failed before purchase; retry scheduled', {
                         stage: failure.entryStage,
                         brokerStage: failure.brokerStage,
                         code: /^[a-z0-9_]+$/i.test(failure.derivCode ?? '') ? failure.derivCode : undefined,
                     });
-                    await this.storage.setAlarm(time);
+                    await this.storage.setAlarm(retryAt);
                     return;
                 }
                 const delay = failure?.settlement
@@ -301,6 +305,8 @@ export class RiseFallSession extends DurableObject {
             .eq('id', unsent.intentId).eq('session_id', session.id).eq('status', 'in_flight'));
         if (!RUNNING.includes(session.status)) {
             await this.storage.deleteAlarm();
+        } else if (unsent.reason === 'scheduled_fallback_requote') {
+            await this.rearmScheduledFallback(session);
         } else if (unsent.reason === 'requote') {
             // Requote the full term without an unresolved intent.
             await this.storage.setAlarm(Date.now() + 1000);
@@ -376,13 +382,32 @@ export class RiseFallSession extends DurableObject {
             session.strategy_config.scheduledEntryV1 === true;
     }
 
+    private scheduledFallback(session: Session) {
+        const due = Date.parse(session.scheduled_entry ?? '');
+        if (!this.isScheduledFirstEntry(session) || !Number.isFinite(due) ||
+            session.duration_seconds < SCHEDULED_FALLBACK_MIN_SECONDS) return null;
+        return { starts: due + INITIAL_SYNC_DEADLINE, ends: due + session.duration_seconds * SECOND_MS };
+    }
+
+    private async rearmScheduledFallback(session: Session) {
+        const fallback = this.scheduledFallback(session);
+        if (fallback && Date.now() < fallback.ends) {
+            await this.storage.setAlarm(Math.max(Date.now(), fallback.starts));
+        } else {
+            await this.stop(session, this.entryExpiryReason(session));
+            await this.storage.deleteAlarm();
+        }
+    }
+
     private entryExpiryReason(session: Session): string {
         return this.isScheduledFirstEntry(session) ? 'rise_fall_scheduled_entry_expired' : 'rise_fall_start_expired';
     }
 
-    private initialSyncDeadline(session: Session): number | null {
+    private initialSyncDeadline(session: Session, now = Date.now()): number | null {
         if (this.isScheduledFirstEntry(session)) {
             const due = Date.parse(session.scheduled_entry ?? '');
+            const fallback = this.scheduledFallback(session);
+            if (fallback && now >= fallback.starts) return fallback.ends;
             return Number.isFinite(due) ? due + INITIAL_SYNC_DEADLINE : Date.now();
         }
         if (this.signalLab) {
@@ -491,8 +516,26 @@ export class RiseFallSession extends DurableObject {
             await this.stop(session, 'gold_duration_not_eligible');
             return;
         }
-        const syncDeadline = this.initialSyncDeadline(session);
+        const quoteStart = Date.now();
+        const scheduledFirst = this.isScheduledFirstEntry(session);
+        const fallback = this.scheduledFallback(session);
+        const fallbackActive = fallback !== null && quoteStart >= fallback.starts;
+        const syncDeadline = this.initialSyncDeadline(session, quoteStart);
+        const canSwitchToFallback = () => !!fallback && !fallbackActive &&
+            Date.now() >= fallback.starts && Date.now() < fallback.ends;
+        const stopOrSwitchPhase = async () => {
+            if (canSwitchToFallback()) await this.rearmScheduledFallback(session);
+            else await this.stop(session, this.entryExpiryReason(session));
+        };
         if (syncDeadline !== null && Date.now() >= syncDeadline) {
+            await stopOrSwitchPhase();
+            return;
+        }
+        // A late first entry uses the end of its original candle, never a later
+        // candle or a full-duration substitute. Gold retains its minimum term.
+        const fallbackExpiry = fallbackActive ? fallback.ends : null;
+        const fallbackWireDeadline = fallbackExpiry === null ? null : fallbackExpiry - (goldMin ?? 0) * SECOND_MS;
+        if (fallbackWireDeadline !== null && Date.now() >= fallbackWireDeadline) {
             await this.stop(session, this.entryExpiryReason(session));
             return;
         }
@@ -555,7 +598,9 @@ export class RiseFallSession extends DurableObject {
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;
             try {
                 try {
-                    quote = await deriv.getProposal(creds, alignExpiry ? alignedParams : fixedParams, socket);
+                    quote = await deriv.getProposal(creds, fallbackExpiry !== null
+                        ? { ...baseParams, date_expiry: fallbackExpiry / SECOND_MS }
+                        : alignExpiry ? alignedParams : fixedParams, socket);
                 } catch (error) {
                     const failure = error as { derivCode?: string; derivField?: string; syncWindowTooShort?: boolean; brokerRateLimited?: boolean };
                     if (!(this.signalLab || gold) || !alignExpiry || failure.brokerRateLimited ||
@@ -583,13 +628,18 @@ export class RiseFallSession extends DurableObject {
                     console.warn('Rise/Fall proposal rejected before purchase', {
                         code, reason: windowMissed ? 'sync_window' : 'quote_rejected',
                     });
-                    await this.stop(session, windowMissed ? 'rise_fall_start_expired'
+                    await this.stop(session, fallbackActive ? 'rise_fall_sync_rejected'
+                        : windowMissed ? 'rise_fall_start_expired'
                         : alignExpiry ? 'rise_fall_sync_rejected' : 'rise_fall_quote_rejected');
                     return;
                 }
                 throw entryFailure(error, 'rise_fall_quote');
             }
             if (syncDeadline !== null && Date.now() >= syncDeadline) {
+                await stopOrSwitchPhase();
+                return;
+            }
+            if (fallbackWireDeadline !== null && Date.now() >= fallbackWireDeadline) {
                 await this.stop(session, this.entryExpiryReason(session));
                 return;
             }
@@ -602,11 +652,15 @@ export class RiseFallSession extends DurableObject {
             const intent = checked(await client.rpc(this.signalLab ? 'fn_claim_premium_signal_lab_purchase' : 'fn_claim_premium_rise_fall_purchase', {
                 p_session_id: session.id, p_expected_generation: session.generation,
                 p_expected_trade_count: session.trade_count, p_stake: stake, p_proposal_id: quote.id,
+                ...(scheduledFirst ? { p_scheduled_fallback: fallbackActive } : {}),
             }));
             if (!intent?.id) {
-                await this.stop(session, this.isScheduledFirstEntry(session) && syncDeadline !== null && Date.now() >= syncDeadline
-                    ? this.entryExpiryReason(session) : 'purchase_control_or_limit');
-                await this.storage.deleteAlarm();
+                if (canSwitchToFallback()) await this.rearmScheduledFallback(session);
+                else {
+                    await this.stop(session, scheduledFirst && syncDeadline !== null && Date.now() >= syncDeadline
+                        ? this.entryExpiryReason(session) : 'purchase_control_or_limit');
+                    await this.storage.deleteAlarm();
+                }
                 return;
             }
             checked(await client.from('bot_sessions').update({ current_stake: stake, last_error: null })
@@ -622,13 +676,16 @@ export class RiseFallSession extends DurableObject {
                             sessionId: session.id, generation: session.generation,
                         });
                         if (authorization.reason) return authorization;
-                        if (syncDeadline !== null && Date.now() >= syncDeadline) return { reason: 'start_expired' };
+                        if (syncDeadline !== null && Date.now() >= syncDeadline) {
+                            return { reason: canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired' };
+                        }
+                        if (fallbackWireDeadline !== null && Date.now() >= fallbackWireDeadline) return { reason: 'start_expired' };
                         if (this.signalLab && alignExpiry &&
                             !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
                             return { reason: 'requote' };
                         }
-                        if (this.isScheduledFirstEntry(session) && syncDeadline !== null && authorization.expiresAt != null) {
-                            return { expiresAt: Math.min(authorization.expiresAt, syncDeadline) };
+                        if (scheduledFirst && syncDeadline !== null && authorization.expiresAt != null) {
+                            return { expiresAt: Math.min(authorization.expiresAt, fallbackWireDeadline ?? syncDeadline) };
                         }
                         return authorization;
                     },
@@ -636,8 +693,10 @@ export class RiseFallSession extends DurableObject {
             } catch (error) {
                 const authorization = (error as { purchaseAuthorization?: string })?.purchaseAuthorization;
                 if (authorization) {
-                    const reason = authorization === 'expired' && this.isScheduledFirstEntry(session) &&
-                        syncDeadline !== null && Date.now() >= syncDeadline ? 'start_expired' : authorization;
+                    const reason = authorization === 'expired' && scheduledFirst &&
+                        syncDeadline !== null && Date.now() >= (fallbackWireDeadline ?? syncDeadline)
+                        ? canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired'
+                        : authorization;
                     const unsent = { intentId: intent.id, reason };
                     await this.storage.put('unsentPurchase', unsent);
                     await this.cancelUnsentPurchase(session, unsent);
@@ -652,7 +711,7 @@ export class RiseFallSession extends DurableObject {
                 throw error;
             }
             if (purchase.contract_id == null) throw new Error('Purchase outcome unconfirmed.');
-            const acknowledgement = { intentId: intent.id, purchase, quotedExpiry: quote.expiry_time ?? quote.target_expiry_time ?? null };
+            const acknowledgement = { intentId: intent.id, purchase, quotedExpiry: quote.expiry_time ?? quote.target_expiry_time ?? fallbackExpiry };
             await this.storage.put('ack', acknowledgement);
             await this.persistAcknowledgement(session, acknowledgement);
         } finally {

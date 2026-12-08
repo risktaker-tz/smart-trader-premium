@@ -29,6 +29,10 @@ DECLARE
     v_switch_revision TIMESTAMPTZ;
     v_permission_epoch BIGINT;
     v_scheduled_entry TIMESTAMPTZ;
+    v_min_setting TEXT;
+    v_min_seconds BIGINT := 1800;
+    v_is_scheduled BOOLEAN := COALESCE(p_strategy_config->'scheduledEntryV1' = 'true'::jsonb
+        AND p_strategy_config->'forceSync' = 'false'::jsonb, FALSE);
     v_gold BOOLEAN := COALESCE(p_strategy_config->'goldRiseFall' = 'true'::jsonb, FALSE);
 BEGIN
     IF p_user_id IS NULL OR p_request_id IS NULL OR p_connection_id IS NULL
@@ -41,11 +45,23 @@ BEGIN
     WHERE user_id = p_user_id AND rise_fall_start_request_id = p_request_id;
 
     IF NOT FOUND THEN
+        IF v_gold THEN
+            v_min_seconds := public.fn_premium_gold_min_autonomous_seconds();
+        ELSIF v_is_scheduled THEN
+            v_min_seconds := 900;
+            SELECT ltrim(btrim(value, E' \t\n\r'), '0') INTO v_min_setting
+            FROM public.app_settings WHERE key = 'premium_min_autonomous_seconds';
+            IF v_min_setting ~ '^[0-9]{1,16}$' THEN
+                IF v_min_setting::NUMERIC BETWEEN 1 AND 9007199254740991 THEN
+                    v_min_seconds := v_min_setting::BIGINT;
+                END IF;
+            END IF;
+        END IF;
+
         IF p_symbol IS NULL OR p_symbol !~ '^[A-Za-z0-9_]+$'
            OR p_contract_type IS NULL OR p_contract_type NOT IN ('CALL', 'PUT')
            OR (v_gold AND p_symbol IS DISTINCT FROM 'frxXAUUSD')
-           OR p_duration_seconds IS NULL OR p_duration_seconds < (CASE
-               WHEN v_gold THEN public.fn_premium_gold_min_autonomous_seconds() ELSE 1800 END)
+           OR p_duration_seconds IS NULL OR p_duration_seconds < v_min_seconds
            OR p_base_stake IS NULL OR p_base_stake <= 0
            OR p_base_stake::TEXT IN ('NaN', 'Infinity', '-Infinity')
            OR jsonb_typeof(p_strategy_config) IS DISTINCT FROM 'object'
@@ -88,8 +104,7 @@ BEGIN
 
         -- Compatibility fence: the new worker explicitly opts in. Old
         -- workers and already-created sessions are not rescheduled.
-        IF p_strategy_config->'scheduledEntryV1' = 'true'::jsonb
-           AND p_strategy_config->'forceSync' = 'false'::jsonb THEN
+        IF v_is_scheduled THEN
             v_scheduled_entry := to_timestamp(
                 (floor(extract(epoch FROM clock_timestamp()) / p_duration_seconds) + 1) * p_duration_seconds
             );
@@ -149,7 +164,8 @@ CREATE OR REPLACE FUNCTION public.fn_claim_premium_rise_fall_purchase(
     p_expected_generation BIGINT,
     p_expected_trade_count INTEGER,
     p_stake NUMERIC,
-    p_proposal_id TEXT
+    p_proposal_id TEXT,
+    p_scheduled_fallback BOOLEAN
 )
 RETURNS public.trade_intents
 LANGUAGE plpgsql
@@ -159,6 +175,8 @@ AS $$
 DECLARE
     v_session public.bot_sessions%ROWTYPE;
     v_intent public.trade_intents%ROWTYPE;
+    v_now TIMESTAMPTZ;
+    v_scheduled_first BOOLEAN;
 BEGIN
     IF p_session_id IS NULL OR p_expected_generation IS NULL
        OR p_expected_trade_count IS NULL OR p_expected_trade_count < 0
@@ -175,15 +193,27 @@ BEGIN
       AND contract_type IN ('CALL', 'PUT')
     FOR UPDATE;
 
-    IF NOT FOUND OR v_session.status NOT IN ('ready', 'running', 'waiting_contract')
+    IF NOT FOUND THEN
+        RETURN NULL;
+    END IF;
+    v_now := clock_timestamp();
+    v_scheduled_first := v_session.trade_count = 0
+        AND v_session.strategy_config->'scheduledEntryV1' = 'true'::jsonb
+        AND v_session.strategy_config->'forceSync' = 'false'::jsonb;
+
+    IF v_session.status NOT IN ('ready', 'running', 'waiting_contract')
        OR v_session.generation <> p_expected_generation
        OR v_session.trade_count <> p_expected_trade_count
-       OR (v_session.trade_count = 0
-           AND v_session.strategy_config->'scheduledEntryV1' = 'true'::jsonb
-           AND v_session.strategy_config->'forceSync' = 'false'::jsonb
-           AND (v_session.scheduled_entry IS NULL
-                OR clock_timestamp() < v_session.scheduled_entry
-                OR clock_timestamp() >= v_session.scheduled_entry + interval '60 seconds'))
+       OR (p_scheduled_fallback IS TRUE AND v_scheduled_first IS NOT TRUE)
+       OR (v_scheduled_first AND (v_session.scheduled_entry IS NULL OR
+           CASE WHEN p_scheduled_fallback IS TRUE THEN
+               v_session.duration_seconds < 900
+               OR v_now < v_session.scheduled_entry + interval '60 seconds'
+               OR v_now >= v_session.scheduled_entry + make_interval(secs => v_session.duration_seconds)
+           ELSE
+               v_now < v_session.scheduled_entry
+               OR v_now >= v_session.scheduled_entry + interval '60 seconds'
+           END))
        OR (v_session.strategy_config->'goldRiseFall' = 'true'::jsonb AND
            (v_session.symbol IS DISTINCT FROM 'frxXAUUSD' OR v_session.duration_seconds < public.fn_premium_gold_min_autonomous_seconds()))
        OR (v_session.session_end IS NOT NULL AND v_session.session_end <= now())
@@ -235,6 +265,7 @@ BEGIN
         v_session.id, v_session.user_id, v_session.loginid, v_session.generation,
         'in_flight', v_session.symbol, v_session.contract_type, p_stake, v_session.duration_seconds,
         jsonb_build_object('proposal_id', p_proposal_id, 'settlement_count', p_expected_trade_count)
+            || CASE WHEN p_scheduled_fallback IS TRUE THEN '{"scheduled_fallback":true}'::jsonb ELSE '{}'::jsonb END
     )
     RETURNING * INTO v_intent;
 
@@ -245,6 +276,26 @@ BEGIN
 
     RETURN v_intent;
 END;
+$$;
+
+REVOKE ALL ON FUNCTION public.fn_claim_premium_rise_fall_purchase(
+    UUID, BIGINT, INTEGER, NUMERIC, TEXT, BOOLEAN
+) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.fn_claim_premium_rise_fall_purchase(
+    UUID, BIGINT, INTEGER, NUMERIC, TEXT, BOOLEAN
+) TO service_role;
+
+-- Existing deployed workers and settlement calls retain the original signature.
+CREATE OR REPLACE FUNCTION public.fn_claim_premium_rise_fall_purchase(
+    p_session_id UUID, p_expected_generation BIGINT, p_expected_trade_count INTEGER,
+    p_stake NUMERIC, p_proposal_id TEXT
+)
+RETURNS public.trade_intents
+LANGUAGE sql SECURITY INVOKER SET search_path = ''
+AS $$
+    SELECT public.fn_claim_premium_rise_fall_purchase(
+        p_session_id, p_expected_generation, p_expected_trade_count, p_stake, p_proposal_id, false
+    );
 $$;
 
 REVOKE ALL ON FUNCTION public.fn_claim_premium_rise_fall_purchase(

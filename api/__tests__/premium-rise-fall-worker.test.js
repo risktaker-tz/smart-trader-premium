@@ -858,15 +858,16 @@ test('scheduled daily Start persists its exact alarm, buys only once at the boun
     }
 });
 
-test('scheduled Start safely expires at the cutoff, including a late dispatch after authorization', async () => {
+test('scheduled Start safely expires at the cutoff, for a five-minute trade, including a late dispatch after authorization', async () => {
     const previous = now;
     try {
         const due = Date.parse('2026-12-08T00:00:00Z');
         const make = () => {
             const env = setup();
-            const layer = env.session('daily-deadline', true);
+            const layer = env.session('five-minute-deadline', true);
             layer.state.scheduled_entry = new Date(due).toISOString();
-            layer.state.strategy_config = { ...config, forceSync: false, scheduledEntryV1: true };
+            layer.state.duration_seconds = 300;
+            layer.state.strategy_config = { ...config, duration: 5, forceSync: false, scheduledEntryV1: true };
             return { env, layer };
         };
 
@@ -885,6 +886,95 @@ test('scheduled Start safely expires at the cutoff, including a late dispatch af
         assert.equal(late.env.buys.length, 0);
         assert.equal(late.env.db.tables.trade_intents[0].status, 'cancelled');
         assert.equal(late.layer.state.stop_reason, 'rise_fall_scheduled_entry_expired');
+    } finally {
+        now = previous;
+    }
+});
+
+test('a missed 15-minute scheduled entry aligns to the same candle close after 60 seconds', async () => {
+    const previous = now;
+    try {
+        const due = Date.parse('2026-12-08T00:00:00Z');
+        now = due + 59000;
+        const env = setup();
+        const layer = env.session('scheduled-fallback', true);
+        layer.state.duration_seconds = 900;
+        layer.state.scheduled_entry = new Date(due).toISOString();
+        layer.state.strategy_config = { ...config, duration: 15, forceSync: false, scheduledEntryV1: true };
+        env.setAfterAuthorization(() => { now = due + 60000; });
+        await layer.command('arm');
+        await layer.tick(); // Window closed before the first proposal could go on the wire.
+        assert.equal(env.buys.length, 0);
+        assert.equal(env.db.tables.trade_intents[0].status, 'cancelled');
+        assert.equal(layer.alarm, due + 60000);
+        env.setAfterAuthorization(undefined);
+        layer.restart();
+        await layer.tick();
+        assert.equal(env.buys.length, 1);
+        assert.equal(env.proposals[1].date_expiry, (due + 900000) / 1000);
+        assert.equal(env.proposals[1].duration, undefined);
+        assert.equal(layer.state.strategy_config.forceSync, false);
+        await layer.tick();
+        assert.equal(env.buys.length, 1);
+    } finally {
+        now = previous;
+    }
+});
+
+test('scheduled fallback never resubmits an unknown purchase or enters a stale candle', async () => {
+    const previous = now;
+    try {
+        const due = Date.parse('2026-12-08T00:00:00Z');
+        const make = id => {
+            const env = setup();
+            const layer = env.session(id, true);
+            layer.state.duration_seconds = 900;
+            layer.state.scheduled_entry = new Date(due).toISOString();
+            layer.state.strategy_config = { ...config, duration: 15, forceSync: false, scheduledEntryV1: true };
+            return { env, layer };
+        };
+        now = due + 59000;
+        const { env, layer } = make('unknown-scheduled');
+        env.setLostAck(true);
+        await layer.command('arm');
+        await layer.tick();
+        assert.equal(env.buys.length, 1);
+        now = due + 90000;
+        layer.restart();
+        await layer.tick();
+        assert.equal(env.buys.length, 1);
+        assert.equal(layer.state.stop_reason, 'buy_outcome_unknown');
+
+        now = due + 900000;
+        const stale = make('stale-scheduled');
+        await stale.layer.command('arm');
+        await stale.layer.tick();
+        assert.equal(stale.env.proposals.length, 0);
+        assert.equal(stale.layer.state.stop_reason, 'rise_fall_scheduled_entry_expired');
+    } finally {
+        now = previous;
+    }
+});
+
+test('transient failure near the cutoff re-arms at exactly 60 seconds for an eligible scheduled layer', async () => {
+    const previous = now;
+    try {
+        const due = Date.parse('2026-12-08T00:00:00Z');
+        now = due + 59000;
+        const env = setup();
+        const layer = env.session('retry-scheduled-fallback', true);
+        layer.state.scheduled_entry = new Date(due).toISOString();
+        layer.state.strategy_config = { ...config, forceSync: false, scheduledEntryV1: true };
+        env.setBalanceError(new Error('temporary connection failure'));
+        await layer.command('arm');
+        await layer.tick();
+        assert.equal(layer.alarm, due + 60000);
+        assert.equal(env.buys.length, 0);
+        now = layer.alarm;
+        env.setBalanceError(undefined);
+        await layer.tick();
+        assert.equal(env.proposals[0].date_expiry, (due + 1800000) / 1000);
+        assert.equal(env.buys.length, 1);
     } finally {
         now = previous;
     }

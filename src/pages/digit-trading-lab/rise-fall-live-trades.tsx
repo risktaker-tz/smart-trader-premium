@@ -36,9 +36,9 @@ type Receipt = Pick<RiseFallStart, 'loginid' | 'symbol' | 'contract_type' | 'gol
     error?: string;
 };
 type Snapshot = { sessions: Session[]; receipt?: Session | null };
-type LiveTradesResponse = Snapshot & { enabled: boolean };
+type LiveTradesResponse = Snapshot & { enabled: boolean; scheduled_min_autonomous_seconds?: number | null };
 
-export type RiseFallAvailability = { enabled: boolean };
+export type RiseFallAvailability = { enabled: boolean; scheduledMinimum?: number };
 
 function readPendingStarts(): RiseFallStart[] {
     try {
@@ -150,7 +150,9 @@ export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
             return;
         }
         setLoadError('');
-        setAvailability({ enabled: result.data.enabled });
+        const minimum = result.data.scheduled_min_autonomous_seconds;
+        setAvailability({ enabled: result.data.enabled,
+            scheduledMinimum: typeof minimum === 'number' && Number.isSafeInteger(minimum) && minimum > 0 ? minimum : undefined });
         setSnapshot(result.data);
         setReady(true);
     }, [enabled, loginid]);
