@@ -12,6 +12,7 @@ import {
     LogOut,
     Menu,
     Palette,
+    RadioTower,
     ShieldCheck,
     Users,
     X,
@@ -58,7 +59,7 @@ const getAdminRoute = (pathname: string) => {
     return adminIndex >= 0 ? `/${segments.slice(0, adminIndex + 1).join('/')}` : '/admin_tz';
 };
 
-const ADMIN_GROUP_IDS = ['overview', 'members', 'trading', 'content', 'system'] as const;
+const ADMIN_GROUP_IDS = ['overview', 'members', 'trading', 'signals', 'content', 'system'] as const;
 type AdminGroupId = (typeof ADMIN_GROUP_IDS)[number];
 const getAdminGroup = (hash: string) => ADMIN_GROUP_IDS.find(id => hash === `#category-${id}`);
 const getAdminTab = (hash: string) => {
@@ -229,11 +230,6 @@ const AdminLayout: React.FC = () => {
                     label: localize('Trading Desk'),
                 },
                 {
-                    id: ADMIN_TABS.SIGNAL_LAB,
-                    icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
-                    label: localize('Signal Lab'),
-                },
-                {
                     id: ADMIN_TABS.BOTS_MANAGEMENT,
                     icon: (
                         <LabelPairedBriefcaseCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />
@@ -249,6 +245,19 @@ const AdminLayout: React.FC = () => {
                     id: ADMIN_TABS.STRATEGIES,
                     icon: <Lightbulb size={20} color='var(--text-general)' />,
                     label: localize('Strategies'),
+                },
+            ],
+        },
+        {
+            id: 'signals',
+            label: localize('Signals'),
+            summary: localize('Manage signal tools and publish signals'),
+            icon: <RadioTower size={22} />,
+            items: [
+                {
+                    id: ADMIN_TABS.SIGNAL_LAB,
+                    icon: <LabelPairedBarsCaptionRegularIcon height='20px' width='20px' fill='var(--text-general)' />,
+                    label: localize('Signal Lab'),
                 },
             ],
         },

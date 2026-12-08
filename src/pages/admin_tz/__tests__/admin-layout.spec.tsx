@@ -128,11 +128,14 @@ const SHORTCUTS = [
         group: 'Trading Tools',
         tabs: [
             ['Trading Desk', 'premium_trading'],
-            ['Signal Lab', 'signal_lab'],
             ['Bots Management', 'bots_management'],
             ['Trading Lab Histogram Configuration', 'trading_lab'],
             ['Strategies', 'strategies'],
         ],
+    },
+    {
+        group: 'Signals',
+        tabs: [['Signal Lab', 'signal_lab']],
     },
     {
         group: 'Content & Contacts',
@@ -212,7 +215,7 @@ describe('Admin Home and grouped menu', () => {
         }
     );
 
-    it('shows only the selected category and returns to all five cards from Home', () => {
+    it('shows only the selected category and returns to all six cards from Home', () => {
         renderLayout();
         for (const { group, tabs } of SHORTCUTS) {
             const category = chooseGroup(group);
@@ -245,6 +248,27 @@ describe('Admin Home and grouped menu', () => {
         }
     );
 
+    it('puts Signals fourth and Signal Lab first in the category', () => {
+        renderLayout('/premium/adminTZ', '/premium');
+        expect(within(getHome()).getAllByRole('button').map(button => button.textContent)).toEqual([
+            'Overview',
+            'Members & Payments',
+            'Trading Tools',
+            'Signals',
+            'Content & Contacts',
+            'System & Security',
+        ]);
+        const category = chooseGroup('Signals');
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/adminTZ#category-signals$/);
+        const links = within(category).getAllByRole('button');
+        expect(links[0]).toHaveTextContent('Signal Lab');
+        fireEvent.click(links[0]);
+        expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/adminTZ#signal_lab$/);
+        expect(within(getContent()).getByRole('heading', { name: 'Signal Lab' })).toBeVisible();
+        expect(within(getContent()).getByText(/Prepare, preview and publish individual signals/)).toBeVisible();
+        expect(getContent()).toHaveFocus();
+    });
+
     it('keeps the Premium router basename and returns from a panel to Home without reloading', () => {
         renderLayout('/premium/adminTZ#statics', '/premium');
         expect(screen.getByText('statistics-stub')).toBeInTheDocument();
@@ -260,7 +284,8 @@ describe('Admin Home and grouped menu', () => {
         fireEvent.click(within(getShortcuts()).getByRole('button', { name: 'Trading Tools' }));
         const category = within(getContent()).getByRole('region', { name: 'Trading Tools' });
         expect(getContent()).toHaveFocus();
-        expect(within(category).getByRole('button', { name: 'Signal Lab' })).toBeVisible();
+        expect(within(category).getByRole('button', { name: 'Trading Desk' })).toBeVisible();
+        expect(within(category).queryByRole('button', { name: 'Signal Lab' })).not.toBeInTheDocument();
         expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/premium\/adminTZ#category-trading$/);
     });
 
