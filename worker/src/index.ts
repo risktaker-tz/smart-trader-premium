@@ -46,6 +46,17 @@ const adminNoStore = (response: Response) => {
     return copy;
 };
 
+const securePremiumDocument = (response: Response, authCallback = false) => {
+    const isHtml = response.headers.get('Content-Type')?.toLowerCase().includes('text/html');
+    if (!isHtml) return response;
+    const secured = new Response(response.body, response);
+    secured.headers.set('X-Content-Type-Options', 'nosniff');
+    secured.headers.set('X-Frame-Options', 'SAMEORIGIN');
+    secured.headers.set('Referrer-Policy', authCallback ? 'no-referrer' : 'strict-origin-when-cross-origin');
+    if (authCallback) secured.headers.set('Cache-Control', 'no-store');
+    return secured;
+};
+
 const jsonResponse = (payload: unknown, status = 200): Response =>
     new Response(JSON.stringify(payload), {
         status,
@@ -134,8 +145,8 @@ export default {
                 const endpoint = path === '/premium/api/admin' ? 'admin-login' : action;
                 return await handlePremiumApi(request, endpoint, url, { enabled: false, arm: async () => false },
                     env.LEGACY_MONITOR_ENABLED === 'true', endpoint === 'signal-lab' && context ? work => context.waitUntil(work) : undefined);
-            } catch (error) {
-                return jsonResponse({ error: String((error as Error)?.message || error) }, 500);
+            } catch {
+                return jsonResponse({ error: 'The Premium request could not be completed.' }, 500);
             }
         }
 
@@ -156,7 +167,7 @@ export default {
             url.pathname = '/admin-install.html';
             url.search = '';
             const installer = await env.ASSETS.fetch(new Request(url, request));
-            return adminNoStore(installer);
+            return securePremiumDocument(adminNoStore(installer));
         }
 
         // The bundle is stored at the asset binding root; its public URLs
@@ -175,8 +186,8 @@ export default {
                 .on('link[rel="manifest"]', { element: el => { el.setAttribute('href', ADMIN_MANIFEST_PATH); } })
                 .on('link[rel="icon"]', { element: el => { el.setAttribute('href', ADMIN_ICON_PATH); } })
                 .on('link[rel="apple-touch-icon"]', { element: el => { el.setAttribute('href', ADMIN_ICON_PATH); } });
-            return adminNoStore(manifest.transform(response));
+            return securePremiumDocument(adminNoStore(manifest.transform(response)));
         }
-        return response;
+        return securePremiumDocument(response, /^\/premium\/callback$/i.test(path));
     },
 };
