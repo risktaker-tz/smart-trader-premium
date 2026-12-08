@@ -1,6 +1,6 @@
 import React, { lazy, Suspense, useEffect, useState } from 'react';
 import classNames from 'classnames';
-import { FlaskConical, Radio } from 'lucide-react';
+import { FlaskConical, NotebookTabs, Radio } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -53,6 +53,7 @@ import './main.scss';
 
 const TradingView = lazy(() => import('../trading-view'));
 const SignalLab = lazy(() => import('../signal-lab'));
+const TradingJournal = lazy(() => import('../trading-journal'));
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
 
@@ -68,7 +69,6 @@ const EXCLUDED_DBOT_TABS = [
     DBOT_TABS.COMPETITIONS,
     DBOT_TABS.PAYMENTS,
     DBOT_TABS.RANGE_TRADER,
-    DBOT_TABS.TRADING_JOURNAL,
     DBOT_TABS.ACTIVE_TRADES,
     DBOT_TABS.LIVE_SIGNALS,
 ];
@@ -120,6 +120,7 @@ const AppWrapper = observer(() => {
         'payments',
         'digit_trading_lab',
         'auto_pattern_detector',
+        'trading_journal',
     ];
     const { isDesktop } = useDevice();
     const { flags, isLoaded: areFeatureFlagsLoaded } = usePublicFeatureFlags();
@@ -488,9 +489,9 @@ const AppWrapper = observer(() => {
         [handleTabChange]
     );
 
-    // Signal Lab uses its own per-run controls. Hide the shared drawer only here,
+    // Signal Lab and the journal have their own views. Hide the shared drawer there,
     // without unmounting it or losing an existing Trading Lab/Bot Builder session.
-    const hideSharedRunPanel = active_tab === DBOT_TABS.SIGNAL_LAB;
+    const hideSharedRunPanel = active_tab === DBOT_TABS.SIGNAL_LAB || active_tab === DBOT_TABS.TRADING_JOURNAL;
     const handleLoginGeneration = async () => {
         const oauthUrl = await generateDerivOAuthUrl();
         window.location.replace(oauthUrl);
@@ -641,6 +642,19 @@ const AppWrapper = observer(() => {
                                     }
                                 >
                                     <TradingView />
+                                </Suspense>
+                            </div>
+                            <div
+                                label={
+                                    <>
+                                        <NotebookTabs size={24} color='var(--text-general)' aria-hidden='true' />
+                                        <Localize i18n_default_text='Trading Journal' />
+                                    </>
+                                }
+                                id='id-trading-journal'
+                            >
+                                <Suspense fallback={<ChunkLoader message={localize('Loading Trading Journal…')} />}>
+                                    <TradingJournal initialMode={client.is_virtual ? 'demo' : 'real'} />
                                 </Suspense>
                             </div>
                         </Tabs>

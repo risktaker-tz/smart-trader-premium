@@ -51,9 +51,13 @@ describe('<Home /> shortcuts', () => {
         // Auto Pattern Detector was removed by the approved exclusions pass.
         expect(cardLabels).not.toContain('Auto Pattern Detector');
         expect(cardLabels).not.toContain('Extra Learning Materials');
-        for (const label of ['Premium Range Trader', 'Trading Journal', 'Active Trades', 'Live Signals']) {
+        for (const label of ['Premium Range Trader', 'Active Trades', 'Live Signals']) {
             expect(cardLabels).not.toContain(label);
         }
+
+        expect(cardLabels).toContain('Trading Journal');
+        await userEvent.click(screen.getByRole('button', { name: /Trading Journal/i }));
+        expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.TRADING_JOURNAL);
 
         await userEvent.click(screen.getByRole('button', { name: /Trading Lab/i }));
         expect(handleMoreTabClick).toHaveBeenCalledWith(DBOT_TABS.DIGIT_TRADING_LAB);
@@ -76,6 +80,7 @@ describe('<Home /> shortcuts', () => {
             const cards = screen.getAllByRole('button').filter(button => button.closest('.smart-home__cards'));
             const cardLabels = cards.map(button => button.querySelector('strong')?.textContent);
             expect(cardLabels.indexOf('Extra Learning Materials')).toBe(cardLabels.indexOf('Guides') + 1);
+            expect(cardLabels.indexOf('Trading Journal')).toBe(cardLabels.indexOf('Extra Learning Materials') + 1);
             await userEvent.click(screen.getByRole('button', { name: /Extra Learning Materials/i }));
             expect(screen.getByText('/materials')).toBeInTheDocument();
         } finally {

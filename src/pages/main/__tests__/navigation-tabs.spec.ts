@@ -13,6 +13,7 @@ describe('premium navigation tabs', () => {
             DBOT_TABS.DIGIT_TRADING_LAB,
             DBOT_TABS.SIGNAL_LAB,
             DBOT_TABS.TRADING_VIEW,
+            DBOT_TABS.TRADING_JOURNAL,
         ]);
         expect(RENDERED_TAB_ORDER).toEqual([...PREMIUM_ALLOWED_TABS]);
         expect(new Set(PREMIUM_ALLOWED_TABS).size).toBe(PREMIUM_ALLOWED_TABS.length);
@@ -30,7 +31,6 @@ describe('premium navigation tabs', () => {
             DBOT_TABS.PAYMENTS,
             DBOT_TABS.MORE,
             DBOT_TABS.RANGE_TRADER,
-            DBOT_TABS.TRADING_JOURNAL,
             DBOT_TABS.ACTIVE_TRADES,
             DBOT_TABS.LIVE_SIGNALS,
         ];

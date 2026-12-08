@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import classNames from 'classnames';
-import { BookOpen, Bot, FlaskConical, Layers, LayoutGrid, Radio } from 'lucide-react';
+import { BookOpen, Bot, FlaskConical, Layers, LayoutGrid, NotebookTabs, Radio } from 'lucide-react';
 import { observer } from 'mobx-react-lite';
 import { Link, useNavigate } from 'react-router-dom';
 import { DBOT_TABS } from '@/constants/bot-contents';
@@ -158,6 +158,12 @@ const Home = observer(({ handleTabChange, handleMoreTabClick }: THomeProps) => {
             caption: localize('Explore illustrated lessons'),
             action: () => navigate('/materials'),
         }] : []),
+        {
+            title: localize('Trading Journal'),
+            Icon: NotebookTabs,
+            caption: localize('Review your trading activity'),
+            action: () => openMoreTab(DBOT_TABS.TRADING_JOURNAL),
+        },
     ];
 
     return (

@@ -8,6 +8,7 @@ import { TContractInfo } from '../components/summary/summary-card.types';
 import { transaction_elements } from '../constants/transactions';
 import { getStoredItemsByKey, getStoredItemsByUser, setStoredItemsByKey } from '../utils/session-storage';
 import RootStore from './root-store';
+import { recordBrowserJournalTrade } from '@/utils/premium/trading-journal-browser';
 import { getTransactionIdentity } from './transaction-identity';
 
 type TTransaction = {
@@ -240,6 +241,15 @@ export default class TransactionsStore {
         }
 
         this.elements = { ...this.elements }; // force update
+        // Archive a verified transaction snapshot independently of the drawer.
+        // Never attach a record from a different active Deriv account.
+        const client = this.core?.client;
+        if (client?.loginid === current_account && typeof client.is_virtual === 'boolean') {
+            try {
+                recordBrowserJournalTrade(data as Record<string, unknown>, current_account,
+                    client.is_virtual ? 'demo' : 'real', is_completed, contract.run_id);
+            } catch { /* A journal storage issue must never affect trading. */ }
+        }
     }
 
     clear() {

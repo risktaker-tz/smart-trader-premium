@@ -13,6 +13,7 @@
 import { handleRiseFall } from './rise-fall-api';
 import { handleSignalLabRuns } from './signal-lab-runs-api';
 import { handleSettlementActivity } from './settlement-activity-api';
+import { handleTradingJournal } from './trading-journal-api';
 
 export { RiseFallSession, SignalLabSession } from './rise-fall-session';
 
@@ -113,6 +114,14 @@ export default {
                 return await handleSettlementActivity(request);
             } catch {
                 return jsonResponse({ error: 'Recent settlements could not be loaded.' }, 503);
+            }
+        }
+
+        if (path === '/premium/api/premium/trading-journal') {
+            try {
+                return await handleTradingJournal(request);
+            } catch {
+                return jsonResponse({ error: 'Could not load your journal history.' }, 503);
             }
         }
 

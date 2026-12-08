@@ -1,0 +1,117 @@
+.premium-trading-journal {
+    --journal-canvas: var(--premium-ui-canvas, #f2f5f8);
+    --journal-panel: var(--premium-ui-surface, #fff);
+    --journal-line: var(--premium-ui-line, #d4dde8);
+    --journal-text: var(--premium-ui-text, #202630);
+    --journal-muted: var(--premium-ui-muted, #4b5869);
+    --journal-action: var(--premium-ui-action, #37475c);
+    --journal-on-action: var(--premium-ui-action-text, #fff);
+    --journal-tint: var(--premium-ui-raised, #edf1f6);
+    box-sizing: border-box;
+    display: grid;
+    align-content: start;
+    gap: 1.6rem;
+    min-height: 65vh;
+    width: min(100%, 92rem);
+    margin-inline: auto;
+    padding: clamp(1.5rem, 4vw, 3.2rem);
+    background: var(--journal-canvas);
+    color: var(--journal-text);
+    font-size: 1.4rem;
+    h1, h2, p { margin: 0; }
+    h1 { font-size: clamp(2.5rem, 4vw, 3.4rem); line-height: 1.25; }
+    h2 { font-size: 1.8rem; line-height: 1.4; }
+    p, small { color: var(--journal-muted); }
+    small { display: block; font-size: 1.2rem; }
+    svg { flex-shrink: 0; }
+    button { font: inherit; text-align: start; color: inherit; cursor: pointer; }
+    :is(button, summary, select):focus-visible { outline: .2rem solid var(--journal-action); outline-offset: .2rem; }
+    button:disabled { opacity: .55; cursor: default; }
+    .journal-header, .journal-section-header {
+        display: flex; align-items: start; justify-content: space-between; gap: .8rem 1.6rem; flex-wrap: wrap;
+        p { margin-block-start: .5rem; }
+    }
+    .journal-section-header { align-items: center; span { color: var(--journal-muted); font-size: 1.2rem; } }
+    .journal-link {
+        display: inline-flex; gap: .55rem; align-items: center; justify-self: start;
+        min-height: 3.6rem; padding: .4rem .7rem;
+        background: transparent; border: 0; color: var(--journal-muted); font-weight: 600;
+        &:hover { text-decoration: underline; }
+    }
+    .journal-modes {
+        display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem;
+        padding: .45rem; border: .1rem solid var(--journal-line); border-radius: 1rem; background: var(--journal-panel);
+        button {
+            border: 0; background: transparent; text-align: center; border-radius: .65rem;
+            padding: .9rem .65rem; color: var(--journal-muted); font-weight: 600; min-height: 3.8rem;
+            &[aria-pressed='true'] { background: var(--journal-action); color: var(--journal-on-action); }
+        }
+    }
+    .journal-card {
+        border: .1rem solid var(--journal-line); background: var(--journal-panel); border-radius: 1.25rem;
+        padding: 1.4rem; min-width: 0; overflow-wrap: anywhere;
+    }
+    .journal-general, .journal-family {
+        display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 1.1rem;
+        > span:nth-child(2) { display: grid; gap: .4rem; }
+        strong { font-size: 1.6rem; }
+        &:hover { border-color: var(--journal-action); }
+    }
+    .journal-general { padding: 1.65rem; strong { font-size: 2rem; } span:nth-child(2) > span:not(.journal-tag) {
+        color: var(--journal-muted); font-size: 1.3rem;
+    } }
+    .journal-icon {
+        width: 3.6rem; height: 3.6rem; display: grid; place-content: center;
+        background: var(--journal-tint); color: var(--journal-text); border-radius: .85rem;
+    }
+    .journal-tag {
+        display: inline-block; justify-self: start; padding: .3rem .65rem; border-radius: .55rem;
+        background: var(--journal-tint); font-size: 1.1rem; text-transform: uppercase; font-weight: 650;
+    }
+    .journal-family-section p { margin-block: .35rem 1rem; }
+    .journal-family-grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(min(30rem, 100%), 1fr)); }
+    .journal-family { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+    .journal-family-pl, .journal-session-pl, .journal-kpis strong { display: grid; justify-items: end; gap: .2rem; }
+    .journal-family-pl, .journal-session-pl { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+    .journal-days, .journal-report { display: grid; gap: .85rem; }
+    .journal-day {
+        display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: .65rem;
+        align-items: center; min-height: 4.5rem;
+        &[aria-pressed='true'] { border-color: var(--journal-action); }
+    }
+    .journal-kpis {
+        display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem;
+        strong { justify-items: start; font-size: 1.45rem; margin-block: .45rem; }
+        .journal-card { padding: .9rem; }
+    }
+    .journal-session summary {
+        display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .75rem;
+        cursor: pointer; align-items: center;
+        &::-webkit-details-marker { display: none; }
+        small { margin-block-start: .25rem; }
+    }
+    .journal-event {
+        border-block-start: .1rem solid var(--journal-line);
+        margin-block-start: 1rem; padding-block-start: 1rem;
+        header { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin-block-end: .6rem; }
+        header > strong:last-child:not(:nth-child(2)) { margin-inline-start: auto; }
+    }
+    .journal-event-meta, .journal-notice {
+        display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.15rem; margin-block-end: .4rem;
+        color: var(--journal-muted); font-size: 1.2rem;
+    }
+    .journal-notice { padding: .75rem 1rem; border-radius: .8rem; background: var(--journal-tint); }
+    .journal-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+    .journal-manage-row {
+        display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem;
+        label { display: inline-flex; align-items: center; gap: .8rem; cursor: pointer; }
+        input { inline-size: 1.65rem; block-size: 1.65rem; }
+    }
+    .journal-note { font-size: 1.2rem; }
+    .journal-account {
+        display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; color: var(--journal-muted);
+        select { border: .1rem solid var(--journal-line); border-radius: .7rem; background: var(--journal-panel); color: var(--journal-text); padding: .6rem; }
+    }
+    .journal-profit { color: var(--text-profit-success, #1b7550); }
+    .journal-loss { color: var(--text-loss-danger, #a32c3c); }
+}
