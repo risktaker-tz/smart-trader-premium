@@ -16,7 +16,7 @@ import './trading-journal.scss';
 
 type Cursor = { at: string; id: string };
 type History = { trades: JournalTrade[]; next: Cursor | null; hidden?: string[]; deletedDays?: JournalDayDeletion[] };
-type Props = { initialMode?: JournalMode };
+type Props = { activeMode?: JournalMode };
 
 const money = (value: number | null, currency: string, signed = false) => {
     const amount = finite(value);
@@ -30,16 +30,17 @@ const labelDate = (day: string) => new Date(`${day}T12:00:00`).toLocaleDateStrin
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 const timezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 const pl = (value: number | null) => value == null || Number(value) === 0 ? '' : Number(value) > 0 ? 'journal-profit' : 'journal-loss';
-export default function TradingJournal({ initialMode = 'real' }: Props) {
+export default function TradingJournal({ activeMode }: Props) {
     const { state, me } = usePremiumAccess();
     if (state !== 'approved' || !me?.profile.id) return <p className='premium-trading-journal'>Active Premium access is required.</p>;
-    return <MemberJournal key={me.profile.id} profile={me.profile.id} initialMode={initialMode} />;
+    return <MemberJournal key={me.profile.id} profile={me.profile.id} activeMode={activeMode} />;
 }
 
-function MemberJournal({ profile, initialMode }: { profile: string; initialMode: JournalMode }) {
+function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
     const { client, transactions } = useStore();
     const loginid = client.loginid;
-    const [mode, setMode] = useState<JournalMode>(initialMode);
+    const [mode, setMode] = useState<JournalMode>(activeMode ?? 'real');
+    const [lastActiveMode, setLastActiveMode] = useState(activeMode);
     const [server, setServer] = useState<JournalTrade[]>([]);
     const [hidden, setHidden] = useState(new Set<string>());
     const [deletedDays, setDeletedDays] = useState<JournalDayDeletion[]>([]);
@@ -64,6 +65,16 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
     const inFlight = useRef(false);
     const top = useRef<HTMLHeadingElement>(null);
     const historySentinel = useRef<HTMLDivElement>(null);
+    const changeMode = (value: JournalMode) => {
+        setMode(value); setAccount(''); setPickedDay(''); setView(null); setSelection(new Set()); setLastChange(null); setManageLimit(12);
+    };
+
+    // Ignore temporarily unknown account metadata and keep a manual view until the
+    // workspace's resolved account type actually changes. Reset scope before it renders.
+    if (activeMode && activeMode !== lastActiveMode) {
+        setLastActiveMode(activeMode);
+        if (mode !== activeMode) changeMode(activeMode);
+    }
     const load = useCallback(async (cursor?: Cursor) => {
         if (inFlight.current) return;
         const gen = ++request.current;
@@ -183,10 +194,6 @@ function MemberJournal({ profile, initialMode }: { profile: string; initialMode:
         setView(value); setPickedDay('');
         window.requestAnimationFrame(() => top.current?.focus());
     };
-    const changeMode = (value: JournalMode) => {
-        setMode(value); setAccount(''); setPickedDay(''); setView(null); setSelection(new Set()); setLastChange(null); setManageLimit(12);
-    };
-
     useEffect(() => {
         if (!view || managing || !next || error || requesting || !historySentinel.current || !('IntersectionObserver' in window)) return;
         const sentinel = historySentinel.current;

@@ -53,6 +53,31 @@ test('isolates Real and Demo and only lists types the member traded', async () =
     expect(screen.queryByRole('button', { name: /rise \/ fall/i })).not.toBeInTheDocument();
 });
 
+test('follows account type changes while allowing independent journal browsing', async () => {
+    request.mockResolvedValue({ ok: true, data: { trades, next: null } });
+    const { rerender } = render(<TradingJournal activeMode='demo' />);
+    const button = (mode: 'Real' | 'Demo') => screen.getByRole('button', { name: mode + ' journal' });
+
+    await screen.findByRole('button', { name: /over \/ under/i });
+    expect(button('Demo')).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(button('Real'));
+    rerender(<TradingJournal activeMode='demo' />);
+    expect(button('Real')).toHaveAttribute('aria-pressed', 'true');
+    rerender(<TradingJournal />);
+    rerender(<TradingJournal activeMode='demo' />);
+    expect(button('Real')).toHaveAttribute('aria-pressed', 'true');
+
+    rerender(<TradingJournal activeMode='real' />);
+    rerender(<TradingJournal activeMode='demo' />);
+    expect(button('Demo')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /rise \/ fall/i })).not.toBeInTheDocument();
+
+    rerender(<TradingJournal activeMode='real' />);
+    expect(button('Real')).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('button', { name: /over \/ under/i })).not.toBeInTheDocument();
+    expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+});
+
 test('counts cross-day contracts once at settlement, preserves currency separation and deduplicates broker records', () => {
     const browser = { ...trades[0], source: 'Browser' as const, profit: 400 };
     const eur = { ...trades[0], account: 'CR34567', currency: 'EUR', contractId: '102', profit: 2 };

@@ -654,7 +654,9 @@ const AppWrapper = observer(() => {
                                 id='id-trading-journal'
                             >
                                 <Suspense fallback={<ChunkLoader message={localize('Loading Trading Journal…')} />}>
-                                    <TradingJournal initialMode={client.is_virtual ? 'demo' : 'real'} />
+                                    <TradingJournal activeMode={typeof client.is_virtual === 'boolean'
+                                        ? (client.is_virtual ? 'demo' : 'real')
+                                        : undefined} />
                                 </Suspense>
                             </div>
                         </Tabs>
