@@ -2,6 +2,7 @@ import { Activity, Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Note
 import type { LucideIcon } from 'lucide-react';
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
+import { SettlementActivity } from '@/components/premium/settlement-activity';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { premiumRequest } from '@/utils/premium/api';
 import { supabase } from '@/utils/supabase/client';
@@ -1153,6 +1154,7 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                     <span>Page {runsPage + 1}</span>
                     {runs.has_more && runs.next_cursor && <button type='button' className='premium-btn premium-btn--ghost' onClick={() => void loadRuns(runsPage + 1)}>More layers</button>}
                 </nav>}
+                <SettlementActivity lab='signal' loginid={headerAccountLoginId} active={active} refreshVersion={resaleRefreshVersion} />
                 {!!recentRuns.length && <section className='signal-lab__recent' aria-label='Recent outcomes'>
                     <h3>Recent outcomes</h3>
                     <p>These layers are no longer active.</p>

@@ -12,6 +12,7 @@
 
 import { handleRiseFall } from './rise-fall-api';
 import { handleSignalLabRuns } from './signal-lab-runs-api';
+import { handleSettlementActivity } from './settlement-activity-api';
 
 export { RiseFallSession, SignalLabSession } from './rise-fall-session';
 
@@ -104,6 +105,14 @@ export default {
                 return await handleSignalLabRuns(request, env.SIGNAL_LAB_SESSIONS);
             } catch {
                 return jsonResponse({ error: 'Signal Lab request could not be verified.' }, 503);
+            }
+        }
+
+        if (path === '/premium/api/premium/settlement-activity') {
+            try {
+                return await handleSettlementActivity(request);
+            } catch {
+                return jsonResponse({ error: 'Recent settlements could not be loaded.' }, 503);
             }
         }
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { premiumRequest } from '@/utils/premium/api';
+import { SettlementActivity } from '@/components/premium/settlement-activity';
 import CollapsibleCard from './collapsible-card';
 import type { TradingLabStakeConfig } from './trading-lab-money-management';
 
@@ -235,7 +236,7 @@ export function useRiseFallLiveTrades(enabled: boolean, loginid?: string) {
         };
     }, [receipt?.status, receiptRow, rows, refresh]);
 
-    return { availability, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
+    return { accountLoginId: loginid, availability, loadError, pendingStarts, ready, receipt, receiptRow, refresh, rows, submit };
 }
 
 function LayerDetails({ row, now }: { row: Session; now: number }) {
@@ -300,14 +301,16 @@ export function RiseFallStartFeedback({ rows, receipt, receiptRow, loadError, on
     );
 }
 
-export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard,
+export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, submit, pendingStarts, wrapCard, accountLoginId,
     persistenceKey = 'digit_trading_lab_rise_fall_live_trades' }: LayerView & Pick<
     ReturnType<typeof useRiseFallLiveTrades>, 'ready' | 'loadError' | 'refresh' | 'submit' | 'pendingStarts'
 > & {
     wrapCard?: (node: React.ReactNode, slot: string) => React.ReactNode;
     persistenceKey?: string;
+    accountLoginId?: string;
 }) {
     const [error, setError] = useState('');
+    const [settlementRefresh, setSettlementRefresh] = useState(0);
     const [now, setNow] = useState(Date.now);
     const lastExpiry = rows.reduce((end, row) => Math.max(end, Date.parse(row.open_contract?.expiry_time ?? '') || 0), 0);
     useEffect(() => {
@@ -402,7 +405,7 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
     const card = (
         <CollapsibleCard title='Live Trades' ariaLabel='Live Trades' subtitle='Manage active layers and Deriv resale offers'
             persistenceKey={persistenceKey}>
-            <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); void refresh(true); }}>Refresh</button>
+            <button type='button' className='dtl__reset-btn' onClick={() => { setError(''); setSettlementRefresh(v => v + 1); void refresh(true); }}>Refresh</button>
             {pendingStarts.map(start => (
                 <button key={start.request_id} type='button' className='dtl__start-btn' onClick={() => void submit(start)}>
                     {pendingStarts.length === 1 ? 'Verify pending Start' : `Verify ${layerName(start)} Start`}
@@ -444,6 +447,7 @@ export function RiseFallLiveTrades({ rows, ready, receipt, loadError, refresh, s
                     </div>
                 );
             })}
+            <SettlementActivity lab='trading' loginid={accountLoginId} gold={persistenceKey === 'digit_trading_lab_gold_live_trades'} refreshVersion={settlementRefresh} />
         </CollapsibleCard>
     );
     return wrapCard ? <>{wrapCard(card, 'premium_live_trades')}</> : card;

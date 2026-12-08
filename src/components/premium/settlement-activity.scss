@@ -1,0 +1,32 @@
+.premium-settlement-activity {
+    display: grid;
+    gap: .8rem;
+    margin-top: 1.2rem;
+
+    h3, p { margin: 0; }
+    &__card {
+        display: grid;
+        gap: .6rem;
+        padding: 1rem;
+        border: 1px solid currentColor;
+        border-color: color-mix(in srgb, currentColor 24%, transparent);
+        border-radius: 1rem;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    header { display: flex; gap: .7rem; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+    dl { display: flex; flex-wrap: wrap; gap: .5rem 1.2rem; margin: 0; }
+    dt, &__meta { font-size: .9em; }
+    dd { margin: .12rem 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+    &__remove {
+        justify-self: start;
+        cursor: pointer;
+        color: inherit;
+        background: transparent;
+        border: 1px solid currentColor;
+        border-radius: .55rem;
+        padding: .38rem .68rem;
+        min-height: 2.4rem;
+    }
+    &__remove:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+}
