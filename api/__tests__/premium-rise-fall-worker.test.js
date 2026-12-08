@@ -106,7 +106,7 @@ function Model() {
             session.trade_count++;
             if (name === 'fn_settle_premium_signal_lab') {
                 const period = session.duration_seconds * 1000;
-                session.scheduled_entry = new Date((Math.floor(now / period) + 1) * period).toISOString();
+                session.scheduled_entry = new Date(session.strategy_config.signal_force_layer_v2 ? now : (Math.floor(now / period) + 1) * period).toISOString();
             }
             if (args.p_sold) session.status = 'stopped';
             return { data: true };
@@ -128,7 +128,7 @@ function setup() {
     const settledHistory = new Map();
     let lostAck = false;
     let balanceError;
-    let quoteError;
+    let quoteError, matchFixedExpiry = false;
     let afterAuthorization;
     const proposals = [];
     const goldRequests = [];
@@ -153,7 +153,7 @@ function setup() {
             proposals.push(input);
             const rejection = typeof quoteError === 'function' ? quoteError(input) : quoteError;
             if (rejection) throw rejection;
-            return { id: 'quote', ask_price: input.amount, expiry_time: now + 1800000 };
+            return { id: 'quote', ask_price: input.amount, expiry_time: matchFixedExpiry && input.date_expiry ? input.date_expiry * 1000 : now + 1800000 };
         },
         buyContract: async (creds, input) => {
             let authorization;
@@ -241,7 +241,7 @@ function setup() {
     }
     return { db, session, buys, contractStatuses, settledHistory, proposals, goldRequests,
         setGoldOpen(v) { goldOpen = v; }, setGoldMinimum(v) { goldMinimum = v; }, setGoldCatalog(v) { goldCatalog = v; },
-        setAfterAuthorization(fn) { afterAuthorization = fn; },
+        setAfterAuthorization(fn) { afterAuthorization = fn; }, matchFixedExpiry() { matchFixedExpiry = true; },
         setBalanceError(e) { balanceError = e; }, setQuoteError(e) { quoteError = e; }, setLostAck(value) { lostAck = value; } };
 }
 
@@ -552,6 +552,60 @@ test('Signal Lab sleeps until entry, then waits for settlement and the next boun
     expect(env.buys).toHaveLength(1);
 });
 
+test.each([[1, 'd', 86400], [15, 'm', 900]])('new Force Sync layer uses the selected %i%s boundary and full duration only after settlement', async (duration, unit, seconds) => {
+    now = 1796774400000 + 60_000; // fixed UTC boundary with sufficient room
+    const env = setup();
+    env.matchFixedExpiry();
+    const boundary = (Math.floor(now / (seconds * 1000)) + 1) * seconds * 1000;
+    const layer = env.session('explicit-force-layer', true, now);
+    layer.state.duration_seconds = seconds;
+    layer.state.strategy_config = { ...config, duration, unit, forceSync: true, signal_force_layer_v2: true,
+        signal_force_first_expiry: boundary / 1000, signal_duration_override: true };
+    await layer.command('arm');
+    expect(layer.alarm).toBe(now);
+    await layer.tick();
+    expect(env.buys).toHaveLength(1);
+    expect(env.proposals[0]).toMatchObject({ date_expiry: boundary / 1000 });
+    expect(env.proposals[0]).not.toHaveProperty('duration');
+    expect(layer.alarm).toBe(boundary);
+    const id = env.buys[0].id;
+    env.contractStatuses.set(id, { contract_id: id, status: 'won', profit: 1, sell_time: boundary });
+    now = boundary;
+    await layer.tick();
+    expect(env.buys).toHaveLength(2);
+    expect(env.proposals[1]).toMatchObject({ duration, duration_unit: unit });
+    expect(env.proposals[1]).not.toHaveProperty('date_expiry');
+    const nextExpiry = layer.alarm;
+    expect(nextExpiry).toBeGreaterThan(now);
+    const second = env.buys[1].id;
+    env.contractStatuses.set(second, { contract_id: second, status: 'won', profit: 1, sell_time: nextExpiry });
+    env.db.tables.premium_signal_lab_layers[0].premium_signal_lab_groups.stop_reason = 'trade_limit';
+    now = nextExpiry;
+    await layer.tick();
+    expect(layer.state.stop_reason).toBe('trade_limit');
+    expect(layer.alarm).toBeNull();
+    expect(env.buys).toHaveLength(2);
+});
+
+test('new Force Sync layer does not buy an unexpected expiry or a window below the minimum', async () => {
+    const env = setup();
+    const wrong = env.session('wrong-expiry', true, now);
+    wrong.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
+        signal_force_first_expiry: Math.floor((now + 600_000) / 1000) };
+    await wrong.command('arm');
+    await wrong.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(wrong.state.stop_reason).toBe('signal_force_sync_window_too_short');
+    const short = env.session('short-expiry', true, now);
+    short.state.strategy_config = { ...config, forceSync: true, signal_force_layer_v2: true,
+        signal_force_first_expiry: Math.floor((now + 200_000) / 1000) };
+    await short.command('arm');
+    await short.tick();
+    expect(env.buys).toHaveLength(0);
+    expect(env.proposals).toHaveLength(1);
+    expect(short.state.stop_reason).toBe('signal_force_sync_window_too_short');
+});
+
 test('Signal Lab never submits after missing the configured entry or reaching a shared stop', async () => {
     const env = setup();
     const due = now + 1000;
@@ -661,6 +715,8 @@ test('an authorized member can recover exactly the saved layer after closing wit
     const envelope = { action: 'start', signal_id: id2, connection_id: id2, request_id: id2,
         revision: 1, direction: 'CALL', mode: 'synchronized', add_layer: false,
         account_loginid: 'VR123456', duration_value: 300, duration_unit: 's' };
+    expect((await post({ ...envelope, force_sync_layer_timing: true, mode: 'force_sync' })).status).toBe(400);
+    expect((await post({ ...envelope, force_sync_layer_timing: true, add_layer: true })).status).toBe(400);
     expect((await post({ ...envelope, account_loginid: 'CR123456' })).status).toBe(409);
     expect((await post({ ...envelope, duration_value: 299 })).status).toBe(400);
     expect(await post(envelope)).toMatchObject({ status: 503, data: { code: 'duration_verification_unavailable' } });

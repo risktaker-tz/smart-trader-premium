@@ -375,6 +375,29 @@ test('uses only the exact header account and sends a valid, edited full purchase
     ]);
 });
 
+test('requests new timing only when the member enables Force Sync on Add layer', async () => {
+    const group = { id: 'existing-group', signal_id: signal.id, connection_id: connection.id, trade_limit: 4 };
+    request.mockImplementation(async (path, opts) => {
+        if (path === '/signal-lab') return { ok: true, data: { signals: [signal], has_more: false } };
+        if (path === '/connections') return { ok: true, data: { connections: [connection] } };
+        if (opts?.method === 'POST') return { ok: true, data: { id: 'new-layer', armed: true } };
+        return { ok: true, data: { groups: [group], layers: [], has_more: false } };
+    });
+    render(<SignalLab headerAccountLoginId={connection.loginid} />);
+    fireEvent.click(await screen.findByRole('button', { name: /R_50 · Rise/ }));
+    const add = await screen.findByRole('button', { name: 'Add layer' });
+    fireEvent.click(add);
+    await screen.findByText('Layer started. It will wait for its eligible entry.');
+    await waitFor(() => expect((add as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('switch', { name: 'Force Sync' }));
+    fireEvent.click(add);
+    await screen.findByText('Force Sync layer confirmed. Check Live Trades for entry status.');
+    const writes = request.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => opts.body);
+    expect(writes[0]).toMatchObject({ add_layer: true, mode: 'synchronized' });
+    expect(writes[0]).not.toHaveProperty('force_sync_layer_timing');
+    expect(writes[1]).toMatchObject({ add_layer: true, mode: 'force_sync', force_sync_layer_timing: true, duration_value: 15, duration_unit: 'm' });
+});
+
 test('a refreshed account cannot retarget an unconfirmed Start or its existing run', async () => {
     const real = { ...connection, id: 'real-connection', loginid: 'CR909', is_virtual: false };
     let writes = 0;

@@ -150,6 +150,12 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
         return fail('Invalid Start request.', 400);
     }
     if (['removed', 'banned'].includes(user.premiumMembershipStatus)) return fail('Active Premium membership required.', 403);
+    // Older persisted envelopes do not gain new timing on retry.
+    const forceLayerTiming = input.force_sync_layer_timing === true;
+    if (input.force_sync_layer_timing !== undefined &&
+        (!forceLayerTiming || input.mode !== 'force_sync' || input.add_layer !== true)) {
+        return fail('Invalid Force Sync layer settings.', 400);
+    }
     const hasDuration = input.duration_value !== undefined || input.duration_unit !== undefined;
     if (input.account_loginid !== undefined &&
         (typeof input.account_loginid !== 'string' || !LOGIN_ID.test(input.account_loginid))) {
@@ -206,7 +212,8 @@ export async function handleSignalLabRuns(request: Request, namespace: DurableOb
     }
     const { data, error } = await client.rpc('fn_enroll_premium_signal_lab', {
         p_user_id: user.id, p_signal_id: input.signal_id, p_signal_revision: input.revision, p_request_id: input.request_id,
-        p_connection_id: input.connection_id, p_direction: input.direction, p_mode: input.mode,
+        p_connection_id: input.connection_id, p_direction: input.direction,
+        p_mode: forceLayerTiming ? 'force_sync_layer_v2' : input.mode,
         p_add_layer: input.add_layer, p_settings: settings,
         p_duration_value: hasDuration ? input.duration_value : null,
         p_duration_unit: hasDuration ? input.duration_unit : null,

@@ -53,6 +53,8 @@ type UnsentPurchase = { intentId: string; reason: string };
 type Configuration = TradingLabStakeConfig & {
     duration: number;
     signal_duration_override?: boolean;
+    signal_force_layer_v2?: boolean;
+    signal_force_first_expiry?: number | null;
     goldRiseFall?: boolean;
     scheduledEntryV1?: boolean;
     unit: 's' | 'm' | 'h' | 'd';
@@ -517,6 +519,13 @@ export class RiseFallSession extends DurableObject {
             return;
         }
         const quoteStart = Date.now();
+        const newForceLayer = this.signalLab && config.forceSync && config.signal_force_layer_v2 === true;
+        const firstForceExpiry = newForceLayer && session.trade_count === 0 && config.signal_force_first_expiry != null
+            ? config.signal_force_first_expiry * SECOND_MS : null;
+        if (firstForceExpiry !== null && !signalQuoteLongEnough(firstForceExpiry, quoteStart)) {
+            await this.stop(session, 'signal_force_sync_window_too_short');
+            return;
+        }
         const scheduledFirst = this.isScheduledFirstEntry(session);
         const fallback = this.scheduledFallback(session);
         const fallbackActive = fallback !== null && quoteStart >= fallback.starts;
@@ -583,7 +592,7 @@ export class RiseFallSession extends DurableObject {
             // member override or submits an aligned quote below its purchase floor.
             const forceSyncPeriod = config.duration * ({ s: 1, m: 60, h: 3600, d: 86400 }[config.unit]);
             const forceSyncAnchor = this.signalLab ? Date.parse(session.scheduled_entry!) : Date.parse(session.created_at!);
-            let alignExpiry = config.forceSync && (!this.signalLab || (!config.signal_duration_override &&
+            let alignExpiry = config.forceSync && !newForceLayer && (!this.signalLab || (!config.signal_duration_override &&
                 signalLabForceSyncCanAlign(forceSyncPeriod, forceSyncAnchor, Date.now())));
             const baseParams = {
                 symbol: session.symbol, contract_type: session.contract_type, currency: session.currency, amount: stake,
@@ -598,8 +607,9 @@ export class RiseFallSession extends DurableObject {
             let quote: Awaited<ReturnType<typeof deriv.getProposal>>;
             try {
                 try {
-                    quote = await deriv.getProposal(creds, fallbackExpiry !== null
-                        ? { ...baseParams, date_expiry: fallbackExpiry / SECOND_MS }
+                    const exactExpiry = firstForceExpiry ?? fallbackExpiry;
+                    quote = await deriv.getProposal(creds, exactExpiry !== null
+                        ? { ...baseParams, date_expiry: exactExpiry / SECOND_MS }
                         : alignExpiry ? alignedParams : fixedParams, socket);
                 } catch (error) {
                     const failure = error as { derivCode?: string; derivField?: string; syncWindowTooShort?: boolean; brokerRateLimited?: boolean };
@@ -610,6 +620,11 @@ export class RiseFallSession extends DurableObject {
                     quote = await deriv.getProposal(creds, fixedParams, socket);
                 }
                 const expiry = quote.expiry_time ?? quote.target_expiry_time;
+                if (firstForceExpiry !== null &&
+                    (quote.expiry_time !== firstForceExpiry || !signalQuoteLongEnough(quote.expiry_time, Date.now()))) {
+                    await this.stop(session, 'signal_force_sync_window_too_short');
+                    return;
+                }
                 const alignmentTooShort = alignExpiry && (
                     (this.signalLab && !signalQuoteLongEnough(expiry, Date.now())) ||
                     (gold && (!Number.isFinite(expiry) || Number(expiry) - Date.now() < (goldMin ?? 300) * 1000 + 3_000))
@@ -680,6 +695,11 @@ export class RiseFallSession extends DurableObject {
                             return { reason: canSwitchToFallback() ? 'scheduled_fallback_requote' : 'start_expired' };
                         }
                         if (fallbackWireDeadline !== null && Date.now() >= fallbackWireDeadline) return { reason: 'start_expired' };
+                        if (firstForceExpiry !== null) {
+                            const expiresAt = firstForceExpiry - SIGNAL_LAB_MIN_SECONDS * SECOND_MS - SIGNAL_QUOTE_GUARD_MS;
+                            if (Date.now() >= expiresAt) return { reason: 'start_expired' };
+                            return { expiresAt: Math.min(authorization.expiresAt ?? Infinity, expiresAt, syncDeadline ?? Infinity) };
+                        }
                         if (this.signalLab && alignExpiry &&
                             !signalQuoteLongEnough(quote.expiry_time ?? quote.target_expiry_time, Date.now())) {
                             return { reason: 'requote' };
@@ -711,7 +731,7 @@ export class RiseFallSession extends DurableObject {
                 throw error;
             }
             if (purchase.contract_id == null) throw new Error('Purchase outcome unconfirmed.');
-            const acknowledgement = { intentId: intent.id, purchase, quotedExpiry: quote.expiry_time ?? quote.target_expiry_time ?? fallbackExpiry };
+            const acknowledgement = { intentId: intent.id, purchase, quotedExpiry: quote.expiry_time ?? quote.target_expiry_time ?? firstForceExpiry ?? fallbackExpiry };
             await this.storage.put('ack', acknowledgement);
             await this.persistAcknowledgement(session, acknowledgement);
         } finally {

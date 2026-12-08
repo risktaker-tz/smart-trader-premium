@@ -61,6 +61,7 @@ const readPending = (key: string): Pending | undefined => {
 const isTerminal = (state: string) => ['stopped', 'completed', 'suspended', 'error'].includes(state);
 const messageByReason: Record<string, string> = {
     rise_fall_start_expired: 'Entry window missed',
+    signal_force_sync_window_too_short: 'Not enough time remained to place the synchronized entry',
     rise_fall_link: 'Linked account unavailable',
     rise_fall_connection: 'Deriv connection unavailable',
     rise_fall_sync_rejected: 'Deriv rejected the synchronized expiry',
@@ -529,7 +530,9 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
         try {
             const payload = {
                 action: 'start', signal_id: selected.id, revision: selected.revision, connection_id: connection.id, account_loginid: connection.loginid,
-                direction, mode, add_layer: Boolean(group), duration_value: durationNumber, duration_unit: durationUnit, settings: {
+                direction, mode, add_layer: Boolean(group),
+                ...(group && mode === 'force_sync' ? { force_sync_layer_timing: true } : {}),
+                duration_value: durationNumber, duration_unit: durationUnit, settings: {
                     ...settings,
                     ...(group ? { tradeLimit: group.trade_limit, takeProfit: group.take_profit ?? 0, stopLoss: group.stop_loss ?? 0 } : {}),
                 },
@@ -556,7 +559,9 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                 return;
             }
             clearPending();
-            setNotice(stored.payload.add_layer ? 'Layer started. It will wait for its eligible entry.' : 'Run started. It will wait for its eligible entry.');
+            setNotice(stored.payload.force_sync_layer_timing ? 'Force Sync layer confirmed. Check Live Trades for entry status.'
+                : stored.payload.add_layer ? 'Layer started. It will wait for its eligible entry.'
+                : 'Run started. It will wait for its eligible entry.');
             await Promise.all([loadRuns(0, selected.id), loadRuns(0)]);
             const target = liveHeading.current;
             const pane = scrollPane.current;
@@ -717,8 +722,9 @@ export default function SignalLab({ active = true, onOpenWorkspace, headerAccoun
                                 </label>
                                 <details key={selected.id} className='signal-lab__force-help'>
                                     <summary aria-label='About Force Sync'><span aria-hidden='true'>?</span></summary>
-                                    <p><strong>Off:</strong> Wait for the next scheduled entry allowed by the signal. <strong>On:</strong> Apply Force Sync during an eligible window.
-                                        It does not open a trade by itself or shorten a duration you edit.
+                                    <p><strong>Off:</strong> Wait for the next scheduled entry allowed by the signal. <strong>On:</strong> {group
+                                            ? 'Add layer can start before the signal opens and use the remaining time in your selected interval. If that is too short, it waits for the next boundary.'
+                                            : 'Apply Force Sync during an eligible window. It does not open a trade by itself or shorten a duration you edit.'}
                                         {durationProblem ? '' : ' Selected duration: ' + timeframe(durationNumber, durationUnit) + '.'}</p>
                                 </details>
                             </div>
