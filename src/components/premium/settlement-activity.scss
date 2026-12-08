@@ -28,5 +28,16 @@
         padding: .38rem .68rem;
         min-height: 2.4rem;
     }
+    &__selection { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+    &__check {
+        display: inline-flex;
+        align-items: center;
+        gap: .45rem;
+        cursor: pointer;
+        min-height: 2.75rem;
+        padding-inline: .3rem;
+    }
+    &__check input { inline-size: 1.2rem; block-size: 1.2rem; }
+    &__remove:disabled { opacity: .55; cursor: default; }
     &__remove:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 }

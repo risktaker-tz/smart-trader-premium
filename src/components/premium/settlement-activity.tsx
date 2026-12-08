@@ -40,6 +40,8 @@ function SettlementList({ storage, loginid, lab, variant, refreshVersion }: {
     const [rows, setRows] = useState<Settlement[]>([]);
     const [error, setError] = useState(false);
     const [visibleCount, setVisibleCount] = useState(5);
+    const [selection, setSelection] = useState<Set<string> | null>(null);
+    const [lastBulkRemoval, setLastBulkRemoval] = useState<string[]>([]);
 
     useEffect(() => {
         let cancelled = false;
@@ -78,24 +80,69 @@ function SettlementList({ storage, loginid, lab, variant, refreshVersion }: {
     }, [storage, loginid, lab, variant, refreshVersion]);
 
     const shown = rows.filter(row => !hidden.has(row.id));
-    if (!shown.length && !error) return null;
-    const dismiss = (id: string) => {
-        const next = new Set([...hidden, ...readHidden(storage), id]);
-        try { localStorage.setItem(storage, JSON.stringify([...next].slice(-500))); } catch { /* still hides in this view */ }
+    const selected = shown.filter(row => selection?.has(row.id)).map(row => row.id);
+    const allSelected = shown.length > 0 && selected.length === shown.length;
+    if (!shown.length && !error && !lastBulkRemoval.length) return null;
+
+    const updateHidden = (update: (ids: Set<string>) => void) => {
+        const next = new Set([...hidden, ...readHidden(storage)]);
+        update(next);
+        try { localStorage.setItem(storage, JSON.stringify([...next].slice(-500))); } catch { /* still updates this view */ }
         setHidden(next);
+    };
+    const removeSelected = () => {
+        if (!selected.length) return;
+        updateHidden(ids => selected.forEach(id => ids.add(id)));
+        setLastBulkRemoval(selected);
+        setSelection(null);
+    };
+    const undoBulkRemoval = () => {
+        updateHidden(ids => lastBulkRemoval.forEach(id => ids.delete(id)));
+        setLastBulkRemoval([]);
+    };
+    const toggleSelection = (id: string) => {
+        setSelection(current => {
+            if (!current) return current;
+            const next = new Set(current);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+        });
     };
 
     return <section className='premium-settlement-activity' aria-label='Recent settlements'>
-        <h3>Recent settlements</h3>
+        <header>
+            <h3>Recent settlements</h3>
+            {shown.length > 0 && !selection && <button type='button' className='premium-settlement-activity__remove'
+                onClick={() => setSelection(new Set())}>Select settlements</button>}
+        </header>
         {error && <p role='status'>Could not refresh recent settlements.</p>}
+        {!!lastBulkRemoval.length && <div className='premium-settlement-activity__selection'>
+            <p role='status'>{lastBulkRemoval.length} {lastBulkRemoval.length === 1 ? 'settlement' : 'settlements'} hidden.</p>
+            <button type='button' className='premium-settlement-activity__remove' onClick={undoBulkRemoval}>Undo</button>
+        </div>}
+        {selection && shown.length > 0 && <div className='premium-settlement-activity__selection'>
+            <button type='button' className='premium-settlement-activity__remove'
+                onClick={() => setSelection(allSelected ? new Set() : new Set(shown.map(row => row.id)))}>
+                {allSelected ? 'Deselect all' : 'Select all'} {!allSelected && `(${shown.length})`}
+            </button>
+            <button type='button' className='premium-settlement-activity__remove'
+                onClick={removeSelected} disabled={!selected.length}>Remove selected{selected.length ? ` (${selected.length})` : ''}</button>
+            <button type='button' className='premium-settlement-activity__remove' onClick={() => setSelection(null)}>Cancel selection</button>
+        </div>}
         {shown.slice(0, visibleCount).map(row => {
             const direction = row.contractType === 'CALL' ? 'Rise' : row.contractType === 'PUT' ? 'Fall' : row.contractType;
             const title = [row.symbol, direction].filter(Boolean).join(' · ') || 'Contract';
             return <article key={row.id} className='premium-settlement-activity__card'>
                 <header>
                     <strong>{title}</strong>
-                    <button type='button' className='premium-settlement-activity__remove' onClick={() => dismiss(row.id)}
-                        aria-label={`Remove settlement: ${title}, layer ${row.layer}`}>Remove</button>
+                    {selection ? <label className='premium-settlement-activity__check'>
+                        <input type='checkbox' checked={selection.has(row.id)} onChange={() => toggleSelection(row.id)}
+                            aria-label={`Select settlement: ${title}, layer ${row.layer}, ${new Date(row.settledAt).toLocaleString()}`} />
+                        Select
+                    </label> : <button type='button' className='premium-settlement-activity__remove'
+                        onClick={() => updateHidden(ids => ids.add(row.id))}
+                        aria-label={`Remove settlement: ${title}, layer ${row.layer}`}>Remove</button>}
                 </header>
                 <p className='premium-settlement-activity__meta'>Layer {row.layer} · {row.sold ? 'Resold' : 'Settled'}{' '}
                     <time dateTime={row.settledAt}>{new Date(row.settledAt).toLocaleString()}</time>
