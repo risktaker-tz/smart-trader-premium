@@ -324,19 +324,9 @@
         animation: signal-lab-reveal .42s ease-out;
     }
     &__showcase img { width: 6.4rem; height: 6.4rem; object-fit: contain; transform: rotateY(-14deg) rotateX(8deg); }
-    // Keep the original logo as a direct, in-flow image. The fallback shares
-    // its grid cell and never becomes a clipping or sizing wrapper.
+    // Both sizes use the identical artwork and occupy one fixed grid cell.
     &__showcase > .signal-lab__brand-artwork { grid-area: 1 / 1; }
     &__showcase > [data-brand-artwork='pending'] { visibility: hidden; }
-    &__brand-fallback {
-        inline-size: 6.4rem;
-        block-size: 6.4rem;
-        padding: 1.2rem;
-        border: 1px solid #d8b67f;
-        border-radius: 1rem;
-        background: radial-gradient(ellipse at 20% 10%, #513b2c, #242126 78%);
-        color: #f4d596;
-    }
     &__carousel { width: min(100%, 46rem); touch-action: pan-y pinch-zoom; user-select: none; }
     &__carousel:focus-visible { outline: 2px solid var(--text-general); outline-offset: .4rem; border-radius: 1.2rem; }
     &__carousel-stage {

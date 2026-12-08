@@ -1,10 +1,11 @@
-import { Activity, Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, Gem, NotebookTabs, Radar } from 'lucide-react';
+import { Activity, Blocks, BookOpen, ChartCandlestick, ChartNoAxesCombined, NotebookTabs, Radar } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useMaterialsVisibility } from '@/components/premium/materials/useMaterialsVisibility';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { premiumRequest } from '@/utils/premium/api';
 import { supabase } from '@/utils/supabase/client';
+import { SIGNAL_LAB_BRAND_PREVIEW } from './brand-first-frame';
 import './signal-lab.scss';
 
 type Direction = 'CALL' | 'PUT';
@@ -374,8 +375,8 @@ function GalleryBrandMark({ enabled }: { enabled: boolean }) {
                     ref={checkCachedImage} onLoad={event => setPaintable(event.currentTarget.naturalWidth > 0)}
                     onError={() => setFailed(true)} />
             )}
-            {!ready && <Gem className={`${className} signal-lab__brand-fallback`} data-artwork='fallback'
-                aria-hidden='true' focusable='false' strokeWidth={1.5} />}
+            {!ready && <img className={className} data-brand-preview='true'
+                src={SIGNAL_LAB_BRAND_PREVIEW} aria-hidden='true' alt='' draggable={false} />}
         </>
     );
 }

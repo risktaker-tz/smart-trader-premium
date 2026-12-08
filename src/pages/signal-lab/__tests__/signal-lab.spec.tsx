@@ -546,7 +546,8 @@ test('shows distinct cold-cache artwork fallbacks immediately and keeps the card
     try {
         render(<SignalLab active onOpenWorkspace={open} />);
         expect(await screen.findByText('Smart Traders Premium')).toBeTruthy();
-        expect(carousel().querySelector('.signal-lab__showcase > svg[data-artwork]')).toBeTruthy();
+        expect(carousel().querySelector('.signal-lab__showcase > img[data-brand-preview]')).toBeTruthy();
+        expect(carousel().querySelector('.signal-lab__showcase > svg')).toBeNull();
         expect(ControlledArtwork.started).toHaveLength(7);
         expect(getPreload('carousel-materials.webp')).toBeTruthy();
         expect(ControlledArtwork.started.map(image => image.source)).toEqual([
@@ -662,24 +663,30 @@ test('does not start artwork requests on hidden tabs, hidden documents, or for i
     }
 });
 
-test('renders the approved full transparent logo directly and retains the fallback after an image error', async () => {
+test('opens with the embedded Premium logo even on a cold cache, then swaps to the full artwork without an icon flash', async () => {
     const restore = setUpColdArtwork();
     try {
         render(<SignalLab active />);
         await screen.findByText('Smart Traders Premium');
+        const logoScene = carousel().querySelector('.signal-lab__showcase')!;
+        const preview = () => logoScene.querySelector<HTMLImageElement>(':scope > img[data-brand-preview]');
+        expect(preview()?.src).toMatch(/^data:image\/png;base64,/);
+        expect(logoScene.querySelector(':scope > svg')).toBeNull();
         const logo = getPreload('gilded-porcelain-full-transparent.png');
         await act(async () => { logo.loaded(); });
+        expect(preview()?.src).toMatch(/^data:image\/png;base64,/);
         await act(async () => { logo.resolveDecode(); });
-        const logoScene = carousel().querySelector('.signal-lab__showcase')!;
-        const mark = logoScene.querySelector<HTMLImageElement>(':scope > img.signal-lab__brand-artwork')!;
+        const mark = logoScene.querySelector<HTMLImageElement>(':scope > img[data-brand-artwork]')!;
         expect(mark).toHaveAttribute('src', '/premium/custom-logos/gilded-porcelain-full-transparent.png');
         expect(mark.getAttribute('data-brand-artwork')).toBe('pending');
         Object.defineProperty(mark, 'naturalWidth', { value: 390 });
         fireEvent.load(mark);
         expect(mark.getAttribute('data-brand-artwork')).toBe('ready');
-        expect(logoScene.querySelector(':scope > svg.signal-lab__brand-artwork')).toBeNull();
+        expect(preview()).toBeNull();
+        expect(logoScene.querySelector(':scope > svg')).toBeNull();
         fireEvent.error(mark);
-        expect(logoScene.querySelector(':scope > svg.signal-lab__brand-artwork')).toBeTruthy();
+        expect(preview()?.src).toMatch(/^data:image\/png;base64,/);
+        expect(logoScene.querySelector(':scope > svg')).toBeNull();
     } finally {
         restore();
     }
