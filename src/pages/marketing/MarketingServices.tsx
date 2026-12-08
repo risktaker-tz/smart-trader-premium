@@ -1,6 +1,6 @@
 import {
-    Bot, FlaskConical, Gauge, MessageSquareShare,
-    ShieldCheck, TimerReset, Wallet,
+    BookOpen, Bot, FlaskConical, Gauge, MessageSquareShare,
+    Radar, ShieldCheck, TimerReset, Wallet,
 } from 'lucide-react';
 import { RiskNotice } from './MarketingLayout';
 
@@ -14,6 +14,22 @@ const MarketingServices = () => (
             <p className='mkt-lede'>
                 An approved, active Premium membership includes trading access. Connect your Deriv account to begin.
             </p>
+
+            <section className='mkt-section' aria-labelledby='mkt-membership-services'>
+                <h2 id='mkt-membership-services'>Included with Premium membership</h2>
+                <div className='mkt-grid'>
+                    <article className='mkt-card'>
+                        <span className='mkt-card__icon'><Radar size={20} aria-hidden /></span>
+                        <h3>Daily trading signals</h3>
+                        <p>See daily trading setups in Signal Lab. Review each signal and decide whether it fits your trading plan.</p>
+                    </article>
+                    <article className='mkt-card'>
+                        <span className='mkt-card__icon'><BookOpen size={20} aria-hidden /></span>
+                        <h3>Trading materials on demand</h3>
+                        <p>Study at your own pace with trading resources available anytime in the member area while your Premium membership is active.</p>
+                    </article>
+                </div>
+            </section>
 
             <section className='mkt-section'>
                 <h2>Long-duration automation that runs without you</h2>
