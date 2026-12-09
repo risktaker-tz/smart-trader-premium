@@ -210,6 +210,8 @@ export default class TransactionsStore {
             );
         });
 
+        const previousElement = this.elements[current_account]?.[same_contract_index];
+        const journalPurchaseSnapshot = typeof previousElement?.data === 'object' ? previousElement.data : undefined;
         if (same_contract_index === -1) {
             // Render a divider if the "run_id" for this contract is different.
             if (this.elements[current_account]?.length > 0) {
@@ -246,8 +248,18 @@ export default class TransactionsStore {
         const client = this.core?.client;
         if (client?.loginid === current_account && typeof client.is_virtual === 'boolean') {
             try {
-                recordBrowserJournalTrade(data as Record<string, unknown>, current_account,
-                    client.is_virtual ? 'demo' : 'real', is_completed, contract.run_id);
+                // Some final messages are deltas. Keep purchase identity from
+                // the drawer snapshot, but never borrow its earlier P/L/status.
+                const previous = journalPurchaseSnapshot;
+                recordBrowserJournalTrade({
+                    ...data,
+                    contract_type: data.contract_type ?? previous?.contract_type,
+                    purchase_time: data.purchase_time ?? previous?.purchase_time,
+                    date_start: data.date_start ?? previous?.date_start,
+                    date_expiry: data.date_expiry ?? previous?.date_expiry,
+                    currency: data.currency ?? previous?.currency,
+                    underlying_symbol: data.underlying_symbol ?? previous?.underlying_symbol,
+                }, current_account, client.is_virtual ? 'demo' : 'real', is_completed, contract.run_id);
             } catch { /* A journal storage issue must never affect trading. */ }
         }
     }

@@ -55,14 +55,22 @@ export const dateKey = (value: string) => {
 };
 
 export function mergeJournalTrades(server: JournalTrade[], browser: JournalTrade[]): JournalTrade[] {
-    const records = new Map(browser.map(trade => [tradeKey(trade), trade]));
-    for (const t of server) {
-        const self = records.get(tradeKey(t));
-        if (self?.source === 'Server') continue; // keep the most recent authoritative row
-        records.set(tradeKey(t), self?.mode === t.mode ? {
-            ...t, entry: t.entry ?? self.entry, exit: t.exit ?? self.exit,
-            recovery: t.recovery ?? self.recovery,
-        } : t);
+    const records = new Map<string, JournalTrade>();
+    const quality = (t: JournalTrade) => !t.settledAt ? 0 : finite(t.profit) === null ? 1 : 2;
+    // Prefer a complete settlement over an older open snapshot. For equally
+    // complete snapshots the server remains authoritative; first server row wins.
+    for (const trade of [...server, ...browser]) {
+        const key = tradeKey(trade), current = records.get(key);
+        if (!current) { records.set(key, trade); continue; }
+        if (current.mode !== trade.mode) continue;
+        const preferred = quality(trade) > quality(current) ? trade : current;
+        const other = preferred === trade ? current : trade;
+        records.set(key, {
+            ...preferred,
+            entry: preferred.entry ?? other.entry, exit: preferred.exit ?? other.exit,
+            recovery: preferred.recovery ?? other.recovery, session: preferred.session ?? other.session,
+            workspace: preferred.workspace ?? other.workspace, action: preferred.action ?? other.action,
+        });
     }
     return [...records.values()].sort((a, b) => b.purchasedAt.localeCompare(a.purchasedAt) || tradeKey(a).localeCompare(tradeKey(b)));
 }

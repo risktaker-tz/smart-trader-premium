@@ -101,6 +101,14 @@ export function toBrowserJournalTrade(data: Record<string, unknown>, account: st
     const status = String(data.status ?? '').toLowerCase();
     const completed = ['won', 'lost', 'sold', 'cancelled', 'canceled', 'refunded'].includes(status) ||
         (Number(data.is_sold) === 1 && finite(data.profit) !== null);
+    // An expired/settleable position can still have only indicative P/L.
+    // Only terminal broker data can update the journal totals.
+    const transaction = data.transaction_ids as { sell?: unknown } | undefined;
+    const settledAt = completed
+        ? time(data.sell_time) ?? time(data.exit_tick_time) ??
+            (['won', 'lost'].includes(status) ? time(data.date_expiry) : null) ??
+            (transaction?.sell ? time(data.date_settlement) : null)
+        : null;
     const recovery = finite(data.recovery_round ?? data.recovery_level);
     const durationValue = finite(data.duration);
     const durationUnit = String(data.duration_unit ?? '');
@@ -108,7 +116,7 @@ export function toBrowserJournalTrade(data: Record<string, unknown>, account: st
         id: contractId, account, mode, contractId, contractType,
         symbol: str(data.underlying_symbol ?? data.underlying ?? data.symbol) ?? '',
         currency: str(data.currency) ?? '', purchasedAt, stake: finite(data.buy_price),
-        settledAt: completed ? time(data.sell_time ?? data.exit_tick_time ?? (status === 'won' || status === 'lost' ? data.date_expiry : null)) : null,
+        settledAt,
         profit: completed ? finite(data.profit) : null, source: 'Browser', session: runId || str(data.run_id),
         entry: str(data.entry_tick_display_value ?? data.entry_spot_display_value ?? data.entry_spot ?? data.entry_tick),
         exit: completed ? str(data.exit_tick_display_value ?? data.exit_spot_display_value ?? data.exit_spot ?? data.exit_tick) : null,
@@ -116,6 +124,21 @@ export function toBrowserJournalTrade(data: Record<string, unknown>, account: st
         action: null, duration: durationValue !== null && durationValue > 0 && /^[tsmhd]$/.test(durationUnit)
             ? `${durationValue}${durationUnit}` : null,
     };
+}
+
+/** Complete an existing journal row only from a matching raw broker snapshot. */
+export function resolveLiveJournalSettlement(data: Record<string, unknown>, known: JournalTrade): JournalTrade | null {
+    if (String(data.contract_id) !== known.contractId) return null;
+    if (data.loginid && String(data.loginid).toUpperCase() !== known.account.toUpperCase()) return null;
+    const settled = toBrowserJournalTrade({
+        ...data,
+        contract_type: data.contract_type ?? known.contractType,
+        purchase_time: known.purchasedAt,
+    }, known.account, known.mode, false);
+    if (!settled?.settledAt || settled.profit === null ||
+        Date.parse(settled.settledAt) < Date.parse(known.purchasedAt)) return null;
+    return { ...known, source: 'Browser', settledAt: settled.settledAt, profit: settled.profit,
+        currency: settled.currency || known.currency, entry: settled.entry ?? known.entry, exit: settled.exit ?? known.exit };
 }
 
 export function recordBrowserJournalTrade(data: Record<string, unknown>, account: string,
