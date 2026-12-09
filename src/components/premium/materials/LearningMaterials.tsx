@@ -116,6 +116,80 @@ function GalleryTrack({ topic, kind, theme, reduced }: {
     </section>;
 }
 
+function CategoryNavigation({ topics, active, reduced, onSelect }: {
+    topics: LearningTopic[]; active: string; reduced: boolean; onSelect: (slug: string) => void;
+}) {
+    const rail = useRef<HTMLDivElement>(null);
+    const [edges, setEdges] = useState({ left: false, right: false });
+
+    useEffect(() => {
+        const strip = rail.current;
+        if (!strip) return;
+        const measure = () => {
+            const left = strip.scrollLeft > 1;
+            const right = strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1;
+            setEdges(old => old.left === left && old.right === right ? old : { left, right });
+        };
+        measure();
+        strip.addEventListener('scroll', measure, { passive: true });
+        window.addEventListener('resize', measure);
+        const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+        observer?.observe(strip);
+        Array.from(strip.children).forEach(button => observer?.observe(button));
+        return () => {
+            strip.removeEventListener('scroll', measure);
+            window.removeEventListener('resize', measure);
+            observer?.disconnect();
+        };
+    }, [topics, active]);
+
+    const reveal = (index: number, direction: -1 | 0 | 1) => {
+        const strip = rail.current;
+        const item = strip?.children[index] as HTMLElement | undefined;
+        if (!strip || !item || strip.scrollWidth <= strip.clientWidth + 1) return;
+        const viewport = strip.getBoundingClientRect();
+        const current = item.getBoundingClientRect();
+        const pad = 6;
+        const left = viewport.left + strip.clientLeft + pad;
+        const right = left + strip.clientWidth - pad * 2;
+        let delta = current.left < left ? current.left - left : current.right > right ? current.right - right : 0;
+        const neighbor = strip.children[index + direction]?.getBoundingClientRect();
+        // Keep the selected title readable while revealing its next neighbor where space allows.
+        if (neighbor && direction === 1 && neighbor.right > right)
+            delta = Math.max(delta, Math.min(neighbor.right - right, current.left - left));
+        if (neighbor && direction === -1 && neighbor.left < left)
+            delta = Math.min(delta, Math.max(neighbor.left - left, current.right - right));
+        if (Math.abs(delta) > 1) strip.scrollTo({ left: strip.scrollLeft + delta, behavior: reduced ? 'instant' : 'smooth' });
+    };
+
+    const browse = (direction: -1 | 1) => {
+        const strip = rail.current;
+        if (!strip || (direction < 0 ? !edges.left : !edges.right)) return;
+        const rect = strip.getBoundingClientRect();
+        const buttons = Array.from(strip.children);
+        const next = direction < 0 ? buttons.map(button => button.getBoundingClientRect().left < rect.left + 1).lastIndexOf(true) :
+            buttons.findIndex(button => button.getBoundingClientRect().right > rect.left + strip.clientWidth - 1);
+        if (next >= 0) reveal(next, 0);
+    };
+
+    const activeIndex = topics.findIndex(item => item.slug === active);
+    const overflowing = edges.left || edges.right;
+    return <nav aria-label='Learning material categories' className='learning-materials__category-nav' data-overflow={overflowing}>
+        <button type='button' className='learning-materials__category-arrow' aria-label='Scroll categories left'
+            aria-disabled={!edges.left} onClick={() => browse(-1)}><span aria-hidden='true'>‹</span></button>
+        <div className='learning-materials__categories' ref={rail}>
+            {topics.map((item, i) => <button type='button' key={item.slug} title={item.title}
+                aria-pressed={item.slug === active} aria-controls='learning-materials-category'
+                onClick={() => {
+                    reveal(i, i === activeIndex ? 0 : i < activeIndex ? -1 : 1);
+                    onSelect(item.slug);
+                }}>{item.title}</button>)}
+        </div>
+        <button type='button' className='learning-materials__category-arrow' aria-label='Scroll categories right'
+            aria-disabled={!edges.right} onClick={() => browse(1)}><span aria-hidden='true'>›</span></button>
+    </nav>;
+}
+
 export default function LearningMaterials() {
     const [topics, setTopics] = useState<LearningTopic[] | null>(null);
     const [selected, setSelected] = useState('');
@@ -141,15 +215,12 @@ export default function LearningMaterials() {
         <Link className='learning-materials__back' to={PREMIUM_MEMBER_HOME}>{localize('Back to Home')}</Link>
         <h1>Extra Learning Materials</h1>
         {topics === null ? <p role='status'>Loading learning materials…</p> : !topic ? <p role='status'>Learning materials are not available.</p> : <>
-            {topics.length > 1 && <div role='group' aria-label='Learning material categories' className='learning-materials__categories'>
-                {topics.map(item => <button type='button' key={item.slug} aria-pressed={item.slug === topic.slug}
-                    aria-controls='learning-materials-category'
-                    onClick={() => {
-                        if (item.slug === topic.slug) return;
-                        setSelected(item.slug);
-                        setReader(false);
-                    }}>{item.title}</button>)}
-            </div>}
+            {topics.length > 1 && <CategoryNavigation topics={topics} active={topic.slug} reduced={preference.reduced}
+                onSelect={slug => {
+                    if (slug === topic.slug) return;
+                    setSelected(slug);
+                    setReader(false);
+                }} />}
             <div id='learning-materials-category' role='region' aria-labelledby='learning-materials-category-title'>
                 <h2 id='learning-materials-category-title'>{topic.title}</h2><p>{topic.description}</p>
                 {topic.readerPages.length > 0 && <button type='button' onClick={() => setReader(value => !value)}>
