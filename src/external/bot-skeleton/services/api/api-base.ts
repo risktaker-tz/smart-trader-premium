@@ -464,7 +464,8 @@ class APIBase {
     bridgeAccountMessages() {
         if (!this.api || this.message_bridge_subscription) return;
 
-        this.message_bridge_subscription = this.api.onMessage().subscribe((message: unknown) => {
+        const streamApi = this.api;
+        this.message_bridge_subscription = streamApi.onMessage().subscribe((message: unknown) => {
             const data = getMessageData(message);
             if (!data?.msg_type) return;
 
@@ -508,6 +509,16 @@ class APIBase {
 
             if (data.msg_type === 'proposal_open_contract') {
                 const contract = data.proposal_open_contract;
+                // Passive notification only. The journal verifies the raw result
+                // and ownership; this does not buy, sell or subscribe to a contract.
+                if (streamApi === this.api && contract && (Number(contract.is_sold) === 1 ||
+                    /^(won|lost|sold|cancelled|canceled|refunded)$/i.test(contract.status ?? ''))) {
+                    const event = { account: this.account_id, api: streamApi, contract };
+                    queueMicrotask(() => {
+                        if (this.account_id === event.account && this.api === streamApi)
+                            globalObserver.emit('premium.journal.broker-result', event);
+                    });
+                }
                 const is_sold =
                     contract?.is_sold ||
                     contract?.status === 'sold' ||

@@ -2,14 +2,28 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { premiumRequest } from '@/utils/premium/api';
 import { daysWithActivity, journalTotals, mergeJournalTrades, type JournalTrade } from '@/utils/premium/trading-journal-data';
 import TradingJournal from '..';
+import { api_base } from '@/external/bot-skeleton/services/api/api-base';
+import { observer } from '@/external/bot-skeleton/utils/observer';
+import { resolveLiveJournalSettlement } from '@/utils/premium/trading-journal-browser';
 
-jest.mock('@/hooks/useStore', () => ({ useStore: () => ({ client: {}, transactions: {} }) }));
+const mockClient: { loginid?: string; is_virtual?: boolean } = {};
+jest.mock('@/external/bot-skeleton/services/api/api-base', () => ({
+    api_base: { api: { send: jest.fn() }, account_id: 'CR12345', is_authorized: true },
+}));
+jest.mock('@/utils/premium/deriv-session-storage', () => ({
+    isVerifiedPremiumDerivAccount: () => true, premiumDerivKey: (key: string) => key,
+}));
+jest.mock('@/utils/supabase/client', () => ({ supabase: {} }));
+
+jest.mock('@/hooks/useStore', () => ({ useStore: () => ({ client: mockClient, transactions: {} }) }));
 jest.mock('@/components/premium/premium-context', () => ({
     usePremiumAccess: () => ({ state: 'approved', me: { profile: { id: 'test-member' } } }),
 }));
 jest.mock('@/utils/premium/api', () => ({ premiumRequest: jest.fn() }));
 jest.mock('@/utils/premium/trading-journal-browser', () => ({
-    readJournalArchive: () => [], scheduleJournalSync: jest.fn(), JOURNAL_ARCHIVE_CHANGED: 'test-journal',
+    ...jest.requireActual('@/utils/premium/trading-journal-browser'),
+    readJournalArchive: () => [], scheduleJournalSync: jest.fn(), writeJournalArchive: jest.fn(),
+    JOURNAL_ARCHIVE_CHANGED: 'test-journal',
 }));
 
 const request = premiumRequest as jest.Mock;
@@ -151,4 +165,76 @@ test('keeps loading older dates as the scrolling sentinel comes into view', asyn
         await waitFor(() => expect(within(screen.getByRole('region', { name: 'Days with activity' })).getAllByRole('button')).toHaveLength(before + 1));
         expect(request).toHaveBeenCalledWith('/trading-journal', { query: { before: '2026-12-09T08:00:00Z', before_id: 'previous-page' } });
     } finally { window.IntersectionObserver = original; }
+});
+
+
+test('shows two confirmed real-account wins in an open date card without reloading or polling the app server', async () => {
+    mockClient.loginid = 'CR12345';
+    const purchasedAt = new Date(2026, 11, 7, 12).toISOString();
+    const settledAt = new Date(2026, 11, 7, 12, 1).toISOString();
+    const pending = { ...trades[0], purchasedAt, settledAt: null, profit: null };
+    const second = { ...pending, id: 'A2', contractId: '102' };
+    request.mockResolvedValue({ ok: true, data: { trades: [pending, second, trades[1]], next: null } });
+    try {
+        render(<TradingJournal activeMode='real' />);
+        const general = await screen.findByRole('button', { name: /general journal/i });
+        fireEvent.click(general);
+        fireEvent.click(within(screen.getByRole('region', { name: 'Days with activity' }))
+            .getByRole('button', { name: /2 contracts/i }));
+        const report = await screen.findByRole('region', { name: /daily report/i });
+        expect(within(report).getByText('0 W / 0 L')).toBeVisible();
+        const callsBefore = request.mock.calls.length;
+        const event = (id: string, fields: Record<string, unknown>, account = 'CR12345') =>
+            observer.emit('premium.journal.broker-result', { account, api: api_base.api,
+                contract: { contract_id: id, ...fields } });
+        act(() => {
+            event('100', { status: 'open', is_expired: 1, profit: 2 });
+            event('102', { status: 'won', profit: 1, sell_time: settledAt }, 'VRTC12345');
+        });
+        expect(within(report).getByText('0 W / 0 L')).toBeVisible();
+        act(() => {
+            event('100', { status: 'won', profit: '2', sell_time: settledAt });
+            event('102', { status: 'won', profit: '1', sell_time: '', exit_tick_time: settledAt });
+            event('102', { status: 'won', profit: '1', exit_tick_time: settledAt });
+        });
+        expect(within(report).getByText('2 W / 0 L')).toBeVisible();
+        expect(within(report).getAllByText('Win')).toHaveLength(2);
+        expect(request.mock.calls).toHaveLength(callsBefore);
+    } finally { delete mockClient.loginid; }
+});
+
+test('only a matching, dated terminal broker snapshot provides realized P/L', () => {
+    const known = { ...trades[0], settledAt: null, profit: null };
+    const broker = { contract_id: known.contractId, status: 'lost', profit: '-4', sell_time: known.purchasedAt };
+    expect(resolveLiveJournalSettlement(broker, known)).toMatchObject({ profit: -4 });
+    expect(resolveLiveJournalSettlement({ ...broker, status: 'sold', profit: '0' }, known)).toMatchObject({ profit: 0 });
+    expect(resolveLiveJournalSettlement({ ...broker, loginid: 'CR54321' }, known)).toBeNull();
+    expect(resolveLiveJournalSettlement({ ...broker, sell_time: null }, known)).toBeNull();
+    expect(resolveLiveJournalSettlement({ ...broker, status: 'open', is_expired: 1 }, known)).toBeNull();
+});
+
+
+test('a broker sell notification makes one read for a matching journal contract and no trading request', async () => {
+    mockClient.loginid = 'CR12345';
+    const purchasedAt = new Date(2026, 11, 7, 12).toISOString();
+    const sell_time = new Date(2026, 11, 7, 12, 1).toISOString();
+    const pending = { ...trades[0], purchasedAt, settledAt: null, profit: null };
+    request.mockResolvedValue({ ok: true, data: { trades: [pending], next: null } });
+    const send = api_base.api!.send as jest.Mock;
+    send.mockClear().mockResolvedValue({ proposal_open_contract: { contract_id: '100', status: 'lost', profit: -4, sell_time } });
+    try {
+        render(<TradingJournal activeMode='real' />);
+        fireEvent.click(await screen.findByRole('button', { name: /general journal/i }));
+        fireEvent.click(within(screen.getByRole('region', { name: 'Days with activity' }))
+            .getByRole('button', { name: /1 contract/i }));
+        await screen.findByRole('region', { name: /daily report/i });
+        act(() => {
+            observer.emit('balance.refresh', { source: 'purchase', contract_id: 100 });
+            observer.emit('balance.refresh', { source: 'transaction', contract_id: 999 });
+            observer.emit('balance.refresh', { source: 'transaction', contract_id: 100 });
+            observer.emit('balance.refresh', { source: 'transaction', contract_id: 100 });
+        });
+        expect(await screen.findByText('0 W / 1 L')).toBeVisible();
+        expect(send.mock.calls).toEqual([[{ proposal_open_contract: 1, contract_id: 100 }]]);
+    } finally { delete mockClient.loginid; }
 });

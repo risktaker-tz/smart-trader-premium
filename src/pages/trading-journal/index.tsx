@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, CalendarDays, ChartNoAxesCombined, ChevronRight, NotebookTabs } from 'lucide-react';
 import { usePremiumAccess } from '@/components/premium/premium-context';
 import { useStore } from '@/hooks/useStore';
+import { api_base } from '@/external/bot-skeleton/services/api/api-base';
+import { observer } from '@/external/bot-skeleton/utils/observer';
 import { premiumRequest } from '@/utils/premium/api';
 import { isVerifiedPremiumDerivAccount, premiumDerivKey } from '@/utils/premium/deriv-session-storage';
 import {
-    JOURNAL_ARCHIVE_CHANGED, readJournalArchive, scheduleJournalSync, toBrowserJournalTrade, writeJournalArchive,
+    JOURNAL_ARCHIVE_CHANGED, readJournalArchive, resolveLiveJournalSettlement, scheduleJournalSync, toBrowserJournalTrade, writeJournalArchive,
 } from '@/utils/premium/trading-journal-browser';
 import {
     dateKey, dayBounds, daysWithActivity, finite, journalFamily as family, journalTotals, mergeJournalTrades, occurrenceVisible,
@@ -52,6 +54,7 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
     const [manageError, setManageError] = useState('');
     const [lastChange, setLastChange] = useState<{ action: 'hide' | 'restore'; rows: JournalTrade[] } | null>(null);
     const [browser, setBrowser] = useState(() => readJournalArchive(profile));
+    const [live, setLive] = useState<JournalTrade[]>([]);
     const [next, setNext] = useState<Cursor | null>(null);
     const [requesting, setRequesting] = useState(false);
     const [error, setError] = useState('');
@@ -136,7 +139,75 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
         writeJournalArchive(profile, rows);
     }, [profile, loginid, client, transactions]);
 
-    const merged = useMemo(() => mergeJournalTrades(server, browser), [server, browser]);
+    const merged = useMemo(() => mergeJournalTrades(server, [...live, ...browser]), [server, live, browser]);
+    const journalRows = useRef(merged);
+    const recoverFromBroker = useRef<((rows: JournalTrade[]) => void) | null>(null);
+    journalRows.current = merged;
+    useEffect(() => {
+        if (!loginid) return;
+        const account = loginid.toUpperCase();
+        const token = localStorage.getItem(premiumDerivKey('authToken'));
+        if (!isVerifiedPremiumDerivAccount(token, account)) return;
+        let active = true;
+        const inFlight = new Set<string>();
+        const valid = (api: typeof api_base.api) => active && api && api === api_base.api &&
+            api_base.is_authorized && api_base.account_id.toUpperCase() === account &&
+            localStorage.getItem(premiumDerivKey('authToken')) === token;
+        const pendingRow = (id: string) => journalRows.current.find(t => t.account.toUpperCase() === account &&
+            t.contractId === id && (!t.settledAt || finite(t.profit) === null));
+        const apply = (contract: Record<string, unknown>) => {
+            const known = pendingRow(String(contract.contract_id));
+            if (!known) return;
+            const result = resolveLiveJournalSettlement(contract, known);
+            if (!result) return;
+            setLive(old => mergeJournalTrades([], [result, ...old]));
+            // Existing archive/sync behavior is unchanged. Server-owned entries
+            // use a view-only overlay until the existing history catches up.
+            if (known.source === 'Browser') writeJournalArchive(profile, [result]);
+        };
+        const pushed = (event: { api: typeof api_base.api; account: string; contract: Record<string, unknown> }) => {
+            if (event.account.toUpperCase() === account && valid(event.api)) apply(event.contract);
+        };
+        const read = async (id: string) => {
+            const api = api_base.api;
+            const contractId = Number(id);
+            if (!pendingRow(id) || !api || !valid(api) || inFlight.has(id) ||
+                !Number.isSafeInteger(contractId) || contractId < 1) return;
+            inFlight.add(id);
+            try {
+                const result = await api.send({ proposal_open_contract: 1, contract_id: contractId });
+                if (!result?.error && valid(api) && String(result.proposal_open_contract?.contract_id) === id)
+                    apply(result.proposal_open_contract);
+            } catch { /* Keep unresolved trades pending when the broker is unavailable. */ }
+            finally { inFlight.delete(id); }
+        };
+        const sold = (event: { source?: string; contract_id?: string | number }) => {
+            if (event.source === 'transaction') void read(String(event.contract_id));
+        };
+        const recovered = new Set<string>();
+        recoverFromBroker.current = rows => {
+            if (!valid(api_base.api)) return;
+            // Reopening the journal can recover a recent missed push. This is
+            // a bounded one-time read per contract, not a poll or a trade action.
+            const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+            for (const row of rows) {
+                if (recovered.size >= 6) break;
+                if (row.account.toUpperCase() !== account || Date.parse(row.purchasedAt) < cutoff ||
+                    !pendingRow(row.contractId) || recovered.has(row.contractId)) continue;
+                recovered.add(row.contractId);
+                void read(row.contractId);
+            }
+        };
+        observer.register('premium.journal.broker-result', pushed);
+        observer.register('balance.refresh', sold);
+        return () => {
+            active = false;
+            recoverFromBroker.current = null;
+            observer.unregister('premium.journal.broker-result', pushed);
+            observer.unregister('balance.refresh', sold);
+        };
+    }, [loginid, profile]);
+    useEffect(() => recoverFromBroker.current?.(merged), [merged, loginid]);
     const available = useMemo(() => merged.filter(t => t.mode === mode), [merged, mode]);
     const accounts = [...new Set(available.map(t => t.account))];
     const accountTrades = available.filter(t => (!account || t.account === account) &&
