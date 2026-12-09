@@ -63,6 +63,37 @@ it('starts off, only shows the launcher when turned on, then uses the authorized
     expect(screen.queryByRole('button', { name: 'Open Floating Materials' })).not.toBeInTheDocument();
 });
 
+it('hides only the categories and preserves the artwork, pause and zoom through resizing', async () => {
+    setup();
+    act(toggleFloatingMaterials);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Floating Materials' }));
+    const first = await screen.findByRole('button', { name: /Market overview.*resume/i });
+    fireEvent.click(first); // Resume manually rather than inheriting reduced-motion pause.
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    const next = screen.getByRole('button', { name: /Pullback.*pause gallery/i });
+    fireEvent.click(next); // Explicitly pause on the second slide.
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
+    const categoryBar = screen.getByRole('navigation', { name: 'Learning material categories' });
+    const activeArtwork = screen.getByRole('img', { name: 'Pullback' });
+    const track = activeArtwork.closest('.learning-materials__track') as HTMLElement;
+    expect(track.style.transform).toBe('translateX(-100%)');
+    const artworkRequests = (getAsset as jest.Mock).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Hide categories' }));
+    expect(screen.queryByRole('navigation', { name: 'Learning material categories' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show categories' })).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'Maximize Floating Materials' }));
+    fireEvent(window, new Event('resize'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Floating Materials' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show categories' }));
+    expect(screen.getByRole('navigation', { name: 'Learning material categories' })).toBe(categoryBar);
+    expect(screen.getByRole('img', { name: 'Pullback' })).toBe(activeArtwork);
+    expect(track.style.transform).toBe('translateX(-100%)');
+    expect(screen.getByRole('button', { name: /Pullback.*resume gallery/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%');
+    expect(getAsset).toHaveBeenCalledTimes(artworkRequests);
+    expect(HTMLElement.prototype.scrollTo).not.toHaveBeenCalled();
+});
+
 it('does not mount the launcher for an unapproved user or outside the workspace', async () => {
     (usePremiumAccess as jest.Mock).mockReturnValue({ state: 'restricted' });
     const first = setup();

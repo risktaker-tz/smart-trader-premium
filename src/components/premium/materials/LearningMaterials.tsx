@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import useThemeSwitcher from '@/hooks/useThemeSwitcher';
 import { fetchMaterials, getAsset, type Kind, type LearningTopic, type Theme } from './api';
@@ -40,8 +40,8 @@ function ProtectedArtwork({ topic, kind, theme, index, label }: {
         <span className='learning-materials__placeholder'>{unavailable ? 'Artwork unavailable' : 'Loading artwork…'}</span>;
 }
 
-export function GalleryTrack({ topic, kind, theme, reduced }: {
-    topic: LearningTopic; kind: Kind; theme: Theme; reduced: boolean;
+export const GalleryTrack = memo(function GalleryTrack({ topic, kind, theme, reduced, floating = false }: {
+    topic: LearningTopic; kind: Kind; theme: Theme; reduced: boolean; floating?: boolean;
 }) {
     const labels = kind === 'card' ? topic.cards : topic.readerPages;
     const [index, setIndex] = useState(0);
@@ -71,10 +71,14 @@ export function GalleryTrack({ topic, kind, theme, reduced }: {
                 keyboardMove.current = false;
                 target.focus({ preventScroll: true });
             }
-            const left = element.scrollLeft + target.getBoundingClientRect().left - element.getBoundingClientRect().left - element.clientLeft;
-            element.scrollTo({ left, behavior: reduced ? 'instant' : 'smooth' });
+            // Floating slides are positioned by width-relative CSS, not a stale
+            // pixel scroll offset. Resizing therefore never reveals another slide.
+            if (!floating) {
+                const left = element.scrollLeft + target.getBoundingClientRect().left - element.getBoundingClientRect().left - element.clientLeft;
+                element.scrollTo({ left, behavior: reduced ? 'instant' : 'smooth' });
+            }
         }
-    }, [index, labels.length, reduced, theme]);
+    }, [floating, index, labels.length, reduced, theme]);
     if (!labels.length) return null;
     return <section className='learning-materials__gallery' aria-label={kind === 'card' ? 'Gallery Track' : 'Reading edition'}
         onFocus={event => {
@@ -83,7 +87,8 @@ export function GalleryTrack({ topic, kind, theme, reduced }: {
         onBlur={event => {
             if (!event.currentTarget.contains(event.relatedTarget)) setHasSlideFocus(false);
         }}>
-        <div className='learning-materials__track' ref={track} data-theme={theme}>
+        <div className='learning-materials__track' ref={track} data-theme={theme}
+            style={floating ? { transform: `translateX(-${index * 100}%)`, transitionDuration: reduced ? '0ms' : undefined } : undefined}>
             {labels.map((label, i) => <button type='button' key={i} tabIndex={i === index ? 0 : -1} aria-hidden={i !== index}
                 aria-label={kind === 'card' ? `${label}. ${paused ? 'Resume' : 'Pause'} gallery` : label}
                 className='learning-materials__slide'
@@ -114,7 +119,7 @@ export function GalleryTrack({ topic, kind, theme, reduced }: {
             {index + 1} of {labels.length}: {labels[index]}
         </span>
     </section>;
-}
+});
 
 export function CategoryNavigation({ topics, active, reduced, onSelect, regionId = 'learning-materials-category' }: {
     topics: LearningTopic[]; active: string; reduced: boolean; onSelect: (slug: string) => void; regionId?: string;

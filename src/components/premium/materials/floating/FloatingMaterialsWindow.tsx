@@ -35,6 +35,7 @@ export default function FloatingMaterialsWindow() {
     const [topics, setTopics] = useState<LearningTopic[] | null>(null);
     const [selected, setSelected] = useState('');
     const [zoom, setZoom] = useState(1);
+    const [categoriesVisible, setCategoriesVisible] = useState(true);
     const preference = usePresentation();
     const launcherButton = useRef<HTMLButtonElement>(null);
     const minimizeButton = useRef<HTMLButtonElement>(null);
@@ -132,16 +133,31 @@ export default function FloatingMaterialsWindow() {
                     {...pointers} onDoubleClick={() => setMaximized(value => !value)}>
                     <FloatingBookIcon /><h2>Floating Materials</h2>
                 </div>
+                {!!topic && <button type='button' className='fm-window__category-toggle'
+                    aria-label={categoriesVisible ? 'Hide categories' : 'Show categories'}
+                    title={categoriesVisible ? 'Hide categories' : 'Show categories'}
+                    aria-expanded={categoriesVisible} aria-controls='fm-category-bar'
+                    onClick={() => setCategoriesVisible(value => !value)}>
+                    <svg aria-hidden='true' viewBox='0 0 24 24' width='19' height='19' fill='none'
+                        stroke='currentColor' strokeWidth='1.5' strokeLinecap='round'>
+                        <rect x='2.5' y='5' width='19' height='14' rx='2.5' />
+                        <path d='M6 9h2m3 0h2m3 0h2' />
+                        {!categoriesVisible && <path d='M5 20 20 4' />}
+                    </svg>
+                </button>}
+                <span className='fm-window__header-spacer' />
                 <button ref={minimizeButton} type='button' aria-label='Minimize Floating Materials' title='Minimize' onClick={minimize}>−</button>
                 <button type='button' aria-label={maximized ? 'Restore Floating Materials' : 'Maximize Floating Materials'}
                     title={maximized ? 'Restore' : 'Maximize'} onClick={() => setMaximized(v => !v)}>{maximized ? '❐' : '□'}</button>
                 <button type='button' aria-label='Close Floating Materials to launcher' title='Close to launcher' onClick={minimize}>×</button>
             </header>
-            {!!topic && !!topics && <CategoryNavigation topics={topics} active={topic.slug} reduced={preference.reduced}
-                onSelect={changeTopic} regionId='fm-current-material' />}
+            {!!topic && !!topics && <div id='fm-category-bar' hidden={!categoriesVisible}>
+                <CategoryNavigation topics={topics} active={topic.slug} reduced={preference.reduced}
+                    onSelect={changeTopic} regionId='fm-current-material' />
+            </div>}
             <div id='fm-current-material' className='fm-window__body'>
                 {topics === null ? <p role='status'>Loading learning materials…</p> : !topic ? <p role='status'>Learning materials are not available.</p> :
-                    topic.cards.length ? <GalleryTrack key={`${topic.slug}:${preference.theme}`} topic={topic} kind='card' {...preference} /> :
+                    topic.cards.length ? <GalleryTrack key={`${topic.slug}:${preference.theme}`} topic={topic} kind='card' floating {...preference} /> :
                         <p role='status'>No slides available in this category.</p>}
             </div>
             <footer className='fm-window__footer'>
