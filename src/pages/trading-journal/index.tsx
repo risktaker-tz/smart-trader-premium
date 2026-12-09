@@ -44,6 +44,7 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
     const [mode, setMode] = useState<JournalMode>(activeMode ?? 'real');
     const [lastActiveMode, setLastActiveMode] = useState(activeMode);
     const [server, setServer] = useState<JournalTrade[]>([]);
+    const [detailRows, setDetailRows] = useState<JournalTrade[]>([]);
     const [hidden, setHidden] = useState(new Set<string>());
     const [deletedDays, setDeletedDays] = useState<JournalDayDeletion[]>([]);
     const [managing, setManaging] = useState(false);
@@ -60,10 +61,15 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
     const [error, setError] = useState('');
     const [view, setView] = useState<string | null>(null);
     const [pickedDay, setPickedDay] = useState('');
-    const [dayFetch, setDayFetch] = useState<{ day: string; rows: JournalTrade[]; busy: boolean; error: boolean } | null>(null);
+    const [dayFetch, setDayFetch] = useState<{ day: string; busy: boolean; error: boolean } | null>(null);
     const [retryDay, setRetryDay] = useState(0);
     const [dayDeleting, setDayDeleting] = useState(false);
     const [account, setAccount] = useState('');
+    // Component is keyed by the member ID; neither rows nor edits survive an identity change.
+    const recentDays = useRef(new Map<string, number>());
+    const hiddenEdits = useRef(new Map<string, { hidden: boolean; revision: number }>());
+    const hideRevision = useRef(0);
+    const deletionKey = (r: JournalDayDeletion) => JSON.stringify([r.from, r.until, r.mode, r.account, r.family]);
     const request = useRef(0);
     const inFlight = useRef(false);
     const top = useRef<HTMLHeadingElement>(null);
@@ -81,6 +87,7 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
     const load = useCallback(async (cursor?: Cursor) => {
         if (inFlight.current) return;
         const gen = ++request.current;
+        const hideAtStart = hideRevision.current;
         inFlight.current = true;
         setRequesting(true);
         setError('');
@@ -90,15 +97,30 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
             });
             if (gen !== request.current) return;
             if (!result.ok || !result.data || !Array.isArray(result.data.trades)) {
-                if ([401, 403].includes(result.status)) { setServer([]); setNext(null); }
+                if ([401, 403].includes(result.status)) {
+                    setServer([]); setDetailRows([]); setNext(null); setPickedDay('');
+                    recentDays.current.clear();
+                }
                 setError('Server history is unavailable. Any records on this device are still shown.');
                 return;
             }
             const rows = result.data.trades;
             setServer(old => cursor ? [...old, ...rows] : rows);
             setNext(result.data.next);
-            if (!cursor && result.data.hidden) setHidden(new Set(result.data.hidden));
-            if (!cursor && result.data.deletedDays) setDeletedDays(result.data.deletedDays);
+            if (!cursor && result.data.hidden) {
+                const nextHidden = new Set(result.data.hidden);
+                for (const [key, edit] of hiddenEdits.current) {
+                    if (edit.revision <= hideAtStart) continue;
+                    if (edit.hidden) nextHidden.add(key); else nextHidden.delete(key);
+                }
+                setHidden(nextHidden);
+            }
+            if (!cursor && result.data.deletedDays) {
+                // Deletes are permanent; a GET started before the acknowledgement
+                // must not remove its rule and bring the deleted rows back.
+                const rules = result.data.deletedDays;
+                setDeletedDays(previous => [...new Map([...rules, ...previous].map(rule => [deletionKey(rule), rule])).values()]);
+            }
         } finally {
             if (gen === request.current) { inFlight.current = false; setRequesting(false); }
         }
@@ -139,7 +161,8 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
         writeJournalArchive(profile, rows);
     }, [profile, loginid, client, transactions]);
 
-    const merged = useMemo(() => mergeJournalTrades(server, [...live, ...browser]), [server, live, browser]);
+    const merged = useMemo(() => mergeJournalTrades([...server, ...detailRows], [...live, ...browser]),
+        [server, detailRows, live, browser]);
     const journalRows = useRef(merged);
     const recoverFromBroker = useRef<((rows: JournalTrade[]) => void) | null>(null);
     journalRows.current = merged;
@@ -209,12 +232,14 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
     }, [loginid, profile]);
     useEffect(() => recoverFromBroker.current?.(merged), [merged, loginid]);
     const available = useMemo(() => merged.filter(t => t.mode === mode), [merged, mode]);
-    const accounts = [...new Set(available.map(t => t.account))];
-    const accountTrades = available.filter(t => (!account || t.account === account) &&
-        (occurrenceVisible(t, t.purchasedAt, deletedDays) || Boolean(t.settledAt && occurrenceVisible(t, t.settledAt, deletedDays))));
-    const scoped = accountTrades.filter(t => !hidden.has(tradeKey(t)));
-    const manageRows = accountTrades.filter(t => hidden.has(tradeKey(t)) === showHidden);
-    const selectedRows = manageRows.filter(t => selection.has(tradeKey(t)));
+    const accounts = useMemo(() => [...new Set(available.map(t => t.account))], [available]);
+    const accountTrades = useMemo(() => available.filter(t => (!account || t.account === account) &&
+        (occurrenceVisible(t, t.purchasedAt, deletedDays) || Boolean(t.settledAt && occurrenceVisible(t, t.settledAt, deletedDays)))),
+        [available, account, deletedDays]);
+    const scoped = useMemo(() => accountTrades.filter(t => !hidden.has(tradeKey(t))), [accountTrades, hidden]);
+    const manageRows = useMemo(() => managing ? accountTrades.filter(t => hidden.has(tradeKey(t)) === showHidden) : [],
+        [managing, accountTrades, hidden, showHidden]);
+    const selectedRows = useMemo(() => manageRows.filter(t => selection.has(tradeKey(t))), [manageRows, selection]);
     const allSelected = manageRows.length > 0 && selectedRows.length === manageRows.length;
     const editVisibility = async (action: 'hide' | 'restore', rows: JournalTrade[], undo = false) => {
         if (saving || !rows.length) return;
@@ -236,6 +261,8 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
             }
         } finally {
             if (changed.length) {
+                const revision = ++hideRevision.current;
+                for (const t of changed) hiddenEdits.current.set(tradeKey(t), { hidden: action === 'hide', revision });
                 setHidden(old => {
                     const updated = new Set(old);
                     for (const t of changed) if (action === 'hide') updated.add(tradeKey(t)); else updated.delete(tradeKey(t));
@@ -254,12 +281,19 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
             return next;
         });
     };
-    const groups = new Map<string, JournalTrade[]>();
-    for (const trade of scoped) {
-        const name = family(trade);
-        groups.set(name, [...(groups.get(name) ?? []), trade]);
-    }
-    const chronological = daysWithActivity(!view || view === 'general' ? scoped : groups.get(view) ?? [], deletedDays);
+    const groups = useMemo(() => {
+        const grouped = new Map<string, JournalTrade[]>();
+        for (const trade of scoped) {
+            const name = family(trade);
+            const list = grouped.get(name);
+            if (list) list.push(trade); else grouped.set(name, [trade]);
+        }
+        return grouped;
+    }, [scoped]);
+    const chronological = useMemo(() => daysWithActivity(!view || view === 'general' ? scoped : groups.get(view) ?? [], deletedDays),
+        [view, scoped, groups, deletedDays]);
+    const familyTotals = useMemo(() => view ? [] : [...groups].map(([name, rows]) =>
+        ({ name, count: rows.length, totals: journalTotals(rows, undefined, deletedDays) })), [view, groups, deletedDays]);
     const latestDay = chronological[0]?.[0];
     const changeView = (value: string | null) => {
         setView(value); setPickedDay('');
@@ -280,37 +314,52 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
 
     useEffect(() => {
         if (!pickedDay || managing) { setDayFetch(null); return; }
-        let active = true;
-        const bounds = dayBounds(pickedDay);
-        setDayFetch({ day: pickedDay, rows: [], busy: true, error: false });
+        const day = pickedDay;
+        const cachedAt = recentDays.current.get(day);
+        if (cachedAt && Date.now() - cachedAt < 30_000) {
+            setDayFetch({ day, busy: false, error: false });
+            return;
+        }
+        const read = new AbortController();
+        const bounds = dayBounds(day);
+        setDayFetch({ day, busy: true, error: false });
         void (async () => {
-            const found: JournalTrade[] = [];
             let cursor: Cursor | null = null;
             const cursors = new Set<string>();
             try {
                 do {
                     const query: Record<string, string> = { ...bounds };
                     if (cursor) { query.before = cursor.at; query.before_id = cursor.id; }
-                    const result = await premiumRequest<History>('/trading-journal', { query });
-                    if (!active) return;
-                    if (!result.ok || !result.data || !Array.isArray(result.data.trades)) {
-                        setDayFetch({ day: pickedDay, rows: found, busy: false, error: true });
-                        return;
-                    }
-                    found.push(...result.data.trades);
+                    const result = await premiumRequest<History>('/trading-journal', { query, signal: read.signal });
+                    if (read.signal.aborted) return;
+                    if (!result.ok || !Array.isArray(result.data?.trades)) throw new Error('Could not load journal day');
+                    const page = result.data.trades;
+                    // Keep verified details in the shared projection so the
+                    // date report and contract summary count the same records.
+                    setDetailRows(previous => mergeJournalTrades([...page, ...previous], []));
                     cursor = result.data.next;
                     if (cursor) {
                         if (cursors.has(cursor.id)) throw new Error('Journal cursor did not advance');
                         cursors.add(cursor.id);
+                    } else {
+                        recentDays.current.set(day, Date.now());
+                        if (recentDays.current.size > 12) recentDays.current.delete(recentDays.current.keys().next().value ?? '');
                     }
-                    setDayFetch({ day: pickedDay, rows: [...found], busy: Boolean(cursor), error: false });
-                } while (cursor && active);
+                    setDayFetch({ day, busy: Boolean(cursor), error: false });
+                } while (cursor && !read.signal.aborted);
             } catch {
-                if (active) setDayFetch({ day: pickedDay, rows: found, busy: false, error: true });
+                if (!read.signal.aborted) setDayFetch({ day, busy: false, error: true });
             }
         })();
-        return () => { active = false; };
+        return () => read.abort();
     }, [pickedDay, managing, retryDay]);
+
+    const refreshJournal = () => {
+        recentDays.current.clear();
+        setDetailRows([]);
+        setRetryDay(n => n + 1);
+        void load();
+    };
 
     const deleteDay = async (day: string) => {
         if (saving || dayDeleting || !view) return;
@@ -344,7 +393,7 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
                     ? 'Your trading activity for this contract type.' : 'Your private record of trades and sessions.'}</p>
             </div>
             <div className='journal-controls'>
-                <button type='button' className='journal-link' disabled={requesting || saving || dayDeleting} onClick={() => { void load(); }}>Refresh journal</button>
+                <button type='button' className='journal-link' disabled={requesting || saving || dayDeleting} onClick={refreshJournal}>Refresh journal</button>
                 <button type='button' className='journal-link' disabled={saving} onClick={() => {
                     setManaging(v => !v); setSelection(new Set()); setShowHidden(false); setManageLimit(12);
                 }}>{managing ? 'Back to journal' : 'Manage records'}</button>
@@ -412,11 +461,10 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
                 <h2 id='journal-families'>By contract type</h2>
                 <p>Only contract types you’ve traded are shown.</p>
                 <div className='journal-family-grid'>
-                    {[...groups].map(([name, rows]) => {
-                        const totals = journalTotals(rows, undefined, deletedDays);
+                    {familyTotals.map(({ name, count, totals }) => {
                         return <button type='button' className='journal-card journal-family' key={name} onClick={() => changeView(name)}>
                             <span className='journal-icon'><ChartNoAxesCombined size={20} aria-hidden='true' /></span>
-                            <span><strong>{name}</strong><small>{rows.length} trades · {totals.wins} wins · {totals.losses} losses</small></span>
+                            <span><strong>{name}</strong><small>{count} trades · {totals.wins} wins · {totals.losses} losses</small></span>
                             <span className='journal-family-pl'><Amounts values={totals.currencies} /></span>
                             <ChevronRight size={17} aria-hidden='true' />
                         </button>;
@@ -428,13 +476,7 @@ function MemberJournal({ profile, activeMode }: Props & { profile: string }) {
                 {chronological.map(([day, rows]) => {
                     const expanded = day === pickedDay;
                     const detail = expanded && dayFetch?.day === day ? dayFetch : null;
-                    const additional = detail?.rows.filter(t => t.mode === mode && (!account || t.account === account) &&
-                        !hidden.has(tradeKey(t)) && (view === 'general' || family(t) === view)) ?? [];
-                    const mergedDay = [...rows, ...additional];
-                    const known = mergeJournalTrades(
-                        mergedDay.filter(t => t.source === 'Server'), mergedDay.filter(t => t.source === 'Browser'));
-                    const map = daysWithActivity(known, deletedDays).find(([date]) => date === day);
-                    const allForDay = map?.[1] ?? rows;
+                    const allForDay = rows;
                     return <article className='journal-card journal-date-card' key={day}>
                         <button className='journal-day' type='button' id={`journal-date-label-${day}`}
                             aria-expanded={expanded} aria-controls={`journal-date-panel-${day}`} disabled={dayDeleting}

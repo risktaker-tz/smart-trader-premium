@@ -51,9 +51,32 @@ import { PREMIUM_MEMBER_HOME_EVENT } from '@/utils/premium/member-home';
 import { RENDERED_TAB_ORDER } from './navigation-tabs';
 import './main.scss';
 
-const TradingView = lazy(() => import('../trading-view'));
-const SignalLab = lazy(() => import('../signal-lab'));
-const TradingJournal = lazy(() => import('../trading-journal'));
+const loadTradingView = () => import('../trading-view');
+const loadSignalLab = () => import('../signal-lab');
+const loadTradingJournal = () => import('../trading-journal');
+const TradingView = lazy(loadTradingView);
+const SignalLab = lazy(loadSignalLab);
+const TradingJournal = lazy(loadTradingJournal);
+
+// Begin loading a view on navigation intent, not during workspace startup.
+// No component mounts, no membership data is requested, and a failed warmup
+// is left to the same lazy-loading recovery as an ordinary click.
+const tabLoaders: Record<string, (() => Promise<unknown>) | undefined> = {
+    'id-trading-view': loadTradingView,
+    'id-premium-signal-lab': loadSignalLab,
+    'id-trading-journal': loadTradingJournal,
+};
+const warmedTabs = new Set<string>();
+const warmWorkspaceTab = (target: EventTarget | null) => {
+    if (!(target instanceof Element)) return;
+    const id = target.closest('li.dc-tabs__item')?.id;
+    const loader = id ? tabLoaders[id] : undefined;
+    if (!id || !loader || warmedTabs.has(id)) return;
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (connection?.saveData || /^(slow-)?2g$/.test(connection?.effectiveType ?? '')) return;
+    warmedTabs.add(id);
+    void loader().catch(() => warmedTabs.delete(id));
+};
 const ChartWrapper = lazy(() => import('../chart/chart-wrapper'));
 const DigitTradingLab = lazy(() => import('../digit-trading-lab'));
 
@@ -505,7 +528,11 @@ const AppWrapper = observer(() => {
                         'main__container--smart-trader-focused': is_smart_trader_focused,
                     })}
                 >
-                    <div className='main__container__tabs-wrapper'>
+                    <div className='main__container__tabs-wrapper'
+                        onPointerOverCapture={event => warmWorkspaceTab(event.target)}
+                        onPointerDownCapture={event => warmWorkspaceTab(event.target)}
+                        onFocusCapture={event => warmWorkspaceTab(event.target)}>
+
                         {!isDesktop && left_tab_shadow && <span className='tabs-shadow tabs-shadow--left' />}{' '}
                         <Tabs
                             active_index={RENDERED_TAB_ORDER.indexOf(active_tab)}

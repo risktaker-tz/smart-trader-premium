@@ -238,3 +238,82 @@ test('a broker sell notification makes one read for a matching journal contract 
         expect(send.mock.calls).toEqual([[{ proposal_open_contract: 1, contract_id: 100 }]]);
     } finally { delete mockClient.loginid; }
 });
+
+test('contract-day deletion updates both views and survives a slower pre-deletion history response', async () => {
+    const applyDay = (day: number) => new Date(2026, 11, day, 10).toISOString();
+    const win = { ...trades[0], purchasedAt: applyDay(9), settledAt: applyDay(9), profit: 3, action: null };
+    const loss = { ...win, id: 'older-loss', contractId: '103', purchasedAt: applyDay(8), settledAt: applyDay(8), profit: -2 };
+    const other = { ...win, id: 'other-type', contractId: '222', contractType: 'DIGITOVER', profit: 1 };
+    const confirm = jest.spyOn(window, 'confirm').mockReturnValue(true);
+    let staleRefresh: ((res: unknown) => void) | undefined;
+    let rootReads = 0;
+    request.mockImplementation(async (_path, options) => {
+        if (options?.method === 'POST') return { ok: true, data: { deletedDay: options.body.rule } };
+        const snapshot = { ok: true, data: { trades: [win, loss, other], next: null, deletedDays: [] } };
+        if (!options?.query && rootReads++ > 0) return new Promise(resolve => { staleRefresh = resolve; });
+        return snapshot;
+    });
+    try {
+        render(<TradingJournal />);
+        fireEvent.click(await screen.findByRole('button', { name: /rise \/ fall.*2 trades.*1 wins.*1 losses/i }));
+        const days = screen.getByRole('region', { name: 'Days with activity' });
+        fireEvent.click(within(days).getAllByRole('button', { name: /2026/ })[0]);
+        fireEvent.click(screen.getByRole('button', { name: 'Refresh journal' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Delete day' }));
+        await waitFor(() => expect(within(days).getAllByRole('button', { name: /2026/ })).toHaveLength(1));
+        await act(async () => { staleRefresh?.({ ok: true, data: { trades: [win, loss, other], next: null, deletedDays: [] } }); });
+        expect(within(days).getAllByRole('button', { name: /2026/ })).toHaveLength(1);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Trading Journal' }));
+        expect(screen.getByRole('button', { name: /rise \/ fall.*1 trades.*0 wins.*1 losses/i })).toBeVisible();
+        expect(screen.getByRole('button', { name: /over \/ under.*1 trades.*1 wins.*0 losses/i })).toBeVisible();
+        fireEvent.click(screen.getByRole('button', { name: /general journal/i }));
+        const survivingDay = within(screen.getByRole('region', { name: 'Days with activity' })).getAllByRole('button', { name: /2026/ })[0];
+        fireEvent.click(survivingDay);
+        const daily = await screen.findByRole('region', { name: /daily report/i });
+        expect(within(daily).getByText('1 W / 0 L')).toBeVisible();
+        expect(within(daily).queryByText(/Rise \/ Fall/)).not.toBeInTheDocument();
+    } finally { confirm.mockRestore(); }
+});
+
+test('date details enrich both views once and reopening a recently read day does not fetch it again', async () => {
+    const at = new Date(2026, 11, 9, 10).toISOString();
+    const known = { ...trades[0], purchasedAt: at, settledAt: at };
+    const extra = { ...known, id: 'expanded-only', contractId: '345', profit: 7 };
+    request.mockImplementation(async (_path, options) => ({
+        ok: true, data: { trades: options?.query?.from ? [known, extra] : [known], next: null },
+    }));
+    render(<TradingJournal />);
+    fireEvent.click(await screen.findByRole('button', { name: /rise \/ fall/i }));
+    const days = screen.getByRole('region', { name: 'Days with activity' });
+    fireEvent.click(within(days).getByRole('button', { name: /1 contract/ }));
+    await screen.findByText('1 W / 1 L');
+    const reads = () => request.mock.calls.filter(([, options]) => options?.query?.from).length;
+    const first = reads();
+    fireEvent.click(within(days).getByRole('button', { name: /2 contracts/ }));
+    fireEvent.click(within(days).getByRole('button', { name: /2 contracts/ }));
+    expect(screen.getByText('1 W / 1 L')).toBeVisible();
+    expect(reads()).toBe(first);
+    fireEvent.click(screen.getByRole('button', { name: 'Trading Journal' }));
+    expect(screen.getByRole('button', { name: /rise \/ fall.*2 trades.*1 wins.*1 losses/i })).toBeVisible();
+});
+
+test('opening another date aborts the previous day read', async () => {
+    let signal: AbortSignal | undefined;
+    request.mockImplementation(async (_path, options) => {
+        if (!options?.query?.from) return { ok: true, data: { trades, next: null } };
+        if (!signal) {
+            signal = options.signal;
+            return new Promise(() => {});
+        }
+        return { ok: true, data: { trades, next: null } };
+    });
+    render(<TradingJournal />);
+    fireEvent.click(await screen.findByRole('button', { name: /general journal/i }));
+    const [first, second] = within(screen.getByRole('region', { name: 'Days with activity' }))
+        .getAllByRole('button', { name: /2026/ });
+    fireEvent.click(first);
+    await waitFor(() => expect(signal).toBeDefined());
+    fireEvent.click(second);
+    expect(signal?.aborted).toBe(true);
+});

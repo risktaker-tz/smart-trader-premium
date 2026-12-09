@@ -76,20 +76,28 @@ const Tabs = ({
         history!.replace(`${history!.location.pathname}${window.location.search}#${hash}`);
     };
 
+    const lineFrame = React.useRef<number | null>(null);
     const setActiveLineStyle = React.useCallback(() => {
-        const tabs_wrapper_bounds = tabs_wrapper_ref?.current?.getBoundingClientRect();
-        const active_tab_bounds = active_tab_ref?.current?.getBoundingClientRect();
-        if (tabs_wrapper_bounds && active_tab_bounds) {
-            updateActiveLineStyle({
-                left: active_tab_bounds.left - tabs_wrapper_bounds.left,
-                width: active_tab_bounds.width,
-            });
-        } else {
-            setTimeout(() => {
-                setActiveLineStyle();
-            }, 500);
+        // Scrollable workspace tabs don't render the line. Other tab bars
+        // can request a measurement from several labels in the same render.
+        if (!has_active_line || is_scrollable || lineFrame.current !== null) return;
+        if (typeof window === 'undefined') return;
+        lineFrame.current = window.requestAnimationFrame(() => {
+            lineFrame.current = null;
+            const wrapper = tabs_wrapper_ref.current?.getBoundingClientRect();
+            const active = active_tab_ref.current?.getBoundingClientRect();
+            if (!wrapper || !active) return;
+            const left = active.left - wrapper.left, width = active.width;
+            updateActiveLineStyle((previous: React.CSSProperties) =>
+                previous.left === left && previous.width === width ? previous : { left, width });
+        });
+    }, [has_active_line, is_scrollable]);
+    React.useEffect(() => () => {
+        if (lineFrame.current !== null) {
+            window.cancelAnimationFrame(lineFrame.current);
+            lineFrame.current = null;
         }
-    }, []);
+    }, [has_active_line, is_scrollable]);
 
     let initial_index_to_show = 0;
     let tab_width: string;
@@ -113,7 +121,6 @@ const Tabs = ({
                 }
             }
         }
-        setActiveLineStyle();
     });
 
     const [active_tab_index, setActiveTabIndex] = React.useState(initial_index_to_show);

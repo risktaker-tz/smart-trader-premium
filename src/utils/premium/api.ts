@@ -20,13 +20,14 @@ const getAuthHeaders = async (): Promise<Record<string, string>> => {
 
 export const premiumRequest = async <T = any>(
     path: string,
-    options: { method?: string; body?: any; query?: Record<string, string>; sessionToken?: string } = {}
+    options: { method?: string; body?: any; query?: Record<string, string>; sessionToken?: string; signal?: AbortSignal } = {}
 ): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> => {
     try {
         const headers = options.sessionToken ? { Authorization: `Bearer ${options.sessionToken}` } : await getAuthHeaders();
         const query = options.query ? `?${new URLSearchParams(options.query).toString()}` : '';
         const response = await fetch(`${API_BASE}${path}${query}`, {
             method: options.method || 'GET',
+            ...(options.signal ? { signal: options.signal } : {}),
             headers: { 'Content-Type': 'application/json', ...headers },
             body: options.body ? JSON.stringify(options.body) : undefined,
         });
