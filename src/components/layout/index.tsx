@@ -14,6 +14,7 @@ import Footer from './footer';
 import AppHeader from './header';
 import Body from './main-body';
 import LandingPage from '@/pages/landing/landing-page';
+import { FloatingMaterialsHost } from '@/components/premium/materials/floating/controls';
 import BubbleLabOverlay from '@/components/bubble-lab/BubbleLabOverlay';
 import { PremiumProvider } from '@/components/premium/premium-context';
 import PremiumGate from '@/components/premium/premium-gate';
@@ -204,6 +205,7 @@ const Layout = observer(() => {
                         OAuth callback, admin and public content bypass the gate. */}
                     <PremiumGate>
                         <Outlet />
+                        <FloatingMaterialsHost />
                     </PremiumGate>
                 </Body>
                 {!isCallbackPage && !isAdminPage && isDesktop && <Footer />}

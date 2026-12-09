@@ -6,6 +6,7 @@ import RootStore from '@/stores/root-store';
 import { handleTraderHubRedirect } from '@/utils/traders-hub-redirect';
 import { LabelPairedBullhornMdRegularIcon } from '@deriv/quill-icons/LabelPaired';
 import { LegacyGuide1pxIcon,LegacyHomeNewIcon, LegacyLogout1pxIcon, LegacyReportsIcon, LegacyTheme1pxIcon } from '@deriv/quill-icons/Legacy';
+import { FloatingBookIcon, FloatingMaterialsSwitch, toggleFloatingMaterials, useFloatingMaterialsAccess } from '@/components/premium/materials/floating/controls';
 import { BubbleLabMenuIcon, BubbleLabMenuSwitch, toggleBubbleLabFromMenu } from '@/components/bubble-lab/BubbleLabMenuRow';
 import { useTranslations } from '@deriv-com/translations';
 import { useDevice } from '@deriv-com/ui';
@@ -38,6 +39,7 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
     const { isDesktop } = useDevice();
     const navigate = useNavigate();
     const location = useLocation();
+    const canUseFloatingMaterials = useFloatingMaterialsAccess();
     const { hubEnabledCountryList } = useFirebaseCountriesConfig();
     const { flags } = usePublicFeatureFlags();
 
@@ -135,10 +137,18 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
                 label: localize('Bubble Lab'),
                 LeftComponent: BubbleLabMenuIcon,
                 RightComponent: <BubbleLabMenuSwitch />,
-                removeBorderBottom: true,
+                removeBorderBottom: !canUseFloatingMaterials,
                 onClick: () => {
                     toggleBubbleLabFromMenu();
                 },
+            },
+            canUseFloatingMaterials && {
+                as: 'button',
+                label: localize('Floating Materials'),
+                LeftComponent: FloatingBookIcon,
+                RightComponent: <FloatingMaterialsSwitch />,
+                removeBorderBottom: true,
+                onClick: toggleFloatingMaterials,
             },
         ].filter(Boolean) as TMenuConfig;
 
@@ -173,6 +183,7 @@ const useMobileMenuConfig = (client?: RootStore['client'], onLogout?: () => void
             footerConfig: logoutSection,
         };
     }, [
+        canUseFloatingMaterials,
         is_virtual,
         currency,
         is_logged_in,

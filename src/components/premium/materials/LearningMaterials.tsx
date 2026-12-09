@@ -8,7 +8,7 @@ import { PREMIUM_MEMBER_HOME } from '@/utils/premium/member-home';
 
 const ROTATION_MS = 5700;
 
-function usePresentation() {
+export function usePresentation() {
     const { is_dark_mode_on } = useThemeSwitcher();
     const [reduced, setReduced] = useState(true);
     useEffect(() => {
@@ -40,7 +40,7 @@ function ProtectedArtwork({ topic, kind, theme, index, label }: {
         <span className='learning-materials__placeholder'>{unavailable ? 'Artwork unavailable' : 'Loading artwork…'}</span>;
 }
 
-function GalleryTrack({ topic, kind, theme, reduced }: {
+export function GalleryTrack({ topic, kind, theme, reduced }: {
     topic: LearningTopic; kind: Kind; theme: Theme; reduced: boolean;
 }) {
     const labels = kind === 'card' ? topic.cards : topic.readerPages;
@@ -116,8 +116,8 @@ function GalleryTrack({ topic, kind, theme, reduced }: {
     </section>;
 }
 
-function CategoryNavigation({ topics, active, reduced, onSelect }: {
-    topics: LearningTopic[]; active: string; reduced: boolean; onSelect: (slug: string) => void;
+export function CategoryNavigation({ topics, active, reduced, onSelect, regionId = 'learning-materials-category' }: {
+    topics: LearningTopic[]; active: string; reduced: boolean; onSelect: (slug: string) => void; regionId?: string;
 }) {
     const rail = useRef<HTMLDivElement>(null);
     const [edges, setEdges] = useState({ left: false, right: false });
@@ -179,7 +179,7 @@ function CategoryNavigation({ topics, active, reduced, onSelect }: {
             aria-disabled={!edges.left} onClick={() => browse(-1)}><span aria-hidden='true'>‹</span></button>
         <div className='learning-materials__categories' ref={rail}>
             {topics.map((item, i) => <button type='button' key={item.slug} title={item.title}
-                aria-pressed={item.slug === active} aria-controls='learning-materials-category'
+                aria-pressed={item.slug === active} aria-controls={regionId}
                 onClick={() => {
                     reveal(i, i === activeIndex ? 0 : i < activeIndex ? -1 : 1);
                     onSelect(item.slug);
