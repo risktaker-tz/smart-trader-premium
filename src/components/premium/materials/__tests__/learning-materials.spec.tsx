@@ -85,3 +85,50 @@ test('published category buttons switch private slides and restart the selected 
     await act(async () => { fireEvent.click(original); });
     expect(screen.getByRole('button', { name: 'Normal Invalidation. Pause gallery' })).toBeVisible();
 });
+
+test('the category rail reveals adjacent titles in both directions without switching on browse', async () => {
+    const titles = ['Understand Market Behavior', 'Advanced Price Action', 'Market Structure', 'Candle Science'];
+    const categories = titles.map((title, i) => ({ ...topic, title, slug: 'topic-' + i, cards: [title + ' cover'] }));
+    (fetchMaterials as jest.Mock).mockResolvedValue({ ok: true, data: { enabled: true, topics: categories } });
+    await act(async () => { render(<LearningMaterials />); });
+    const nav = screen.getByRole('navigation', { name: 'Learning material categories' });
+    const rail = nav.querySelector('.learning-materials__categories') as HTMLElement;
+    Object.defineProperties(rail, { clientWidth: { value: 230 }, scrollWidth: { value: 538 } });
+    const box = (left: number, width: number) => ({ left, right: left + width, width } as DOMRect);
+    jest.spyOn(rail, 'getBoundingClientRect').mockImplementation(() => box(0, 230));
+    Array.from(rail.children).forEach((item, i) => {
+        jest.spyOn(item, 'getBoundingClientRect').mockImplementation(() => box(6 + i * 134 - rail.scrollLeft, 126));
+    });
+    const scroll = jest.fn((value?: number | ScrollToOptions) => {
+        const left = typeof value === 'number' ? value : value?.left;
+        rail.scrollLeft = Math.max(0, Math.min(308, left ?? 0));
+        fireEvent.scroll(rail);
+    });
+    rail.scrollTo = scroll;
+    fireEvent.resize(window);
+    const left = screen.getByRole('button', { name: 'Scroll categories left' });
+    const right = screen.getByRole('button', { name: 'Scroll categories right' });
+    const pick = (index: number) => screen.getByRole('button', { name: titles[index] });
+    expect(Array.from(rail.children).map(item => item.textContent)).toEqual(titles);
+    expect(left).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(right);
+    expect(rail.scrollLeft).toBeGreaterThan(0);
+    expect(pick(0)).toHaveAttribute('aria-pressed', 'true');
+
+    await act(async () => fireEvent.click(pick(1)));
+    expect(rail.scrollLeft).toBe(134);
+    expect(pick(1)).toHaveAttribute('aria-pressed', 'true');
+    await act(async () => fireEvent.click(pick(2)));
+    expect(rail.scrollLeft).toBe(268);
+    await act(async () => fireEvent.click(pick(3)));
+    expect(right).toHaveAttribute('aria-disabled', 'true');
+    expect(getAsset).toHaveBeenCalledWith('topic-3', 'card', 'dark', 0, expect.any(Object));
+
+    await act(async () => fireEvent.click(pick(2)));
+    expect(rail.scrollLeft).toBe(176);
+    await act(async () => fireEvent.click(pick(1)));
+    await act(async () => fireEvent.click(pick(0)));
+    expect(rail.scrollLeft).toBe(0);
+    expect(left).toHaveAttribute('aria-disabled', 'true');
+    expect(pick(0)).toHaveAttribute('aria-pressed', 'true');
+});

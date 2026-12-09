@@ -67,6 +67,57 @@
         --materials-gold: var(--premium-ui-line-strong, #c9a454);
     }
 }
+.learning-materials .learning-materials__category-nav {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: center;
+    gap: .4rem;
+    max-width: 100%;
+    min-width: 0;
+    &[data-overflow='true'] { grid-template-columns: auto minmax(0, 1fr) auto; }
+
+    .learning-materials__categories {
+        flex-wrap: nowrap;
+        min-width: 0;
+        max-width: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: .5rem .6rem;
+        overscroll-behavior-inline: contain;
+        scrollbar-width: none;
+        &::-webkit-scrollbar { display: none; }
+
+        > button {
+            flex: 0 0 auto;
+            max-width: 100%;
+            min-block-size: 4.4rem;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            cursor: pointer;
+        }
+    }
+
+    .learning-materials__category-arrow {
+        display: grid;
+        place-items: center;
+        min-width: 3.4rem;
+        min-height: 4.4rem;
+        padding: 0 .5rem;
+        background: transparent;
+        border: 0;
+        border-radius: .7rem;
+        color: var(--materials-ink);
+        font-size: 2.6rem;
+        line-height: 1;
+        cursor: pointer;
+        &[aria-disabled='true'] { opacity: .36; cursor: default; }
+        &:focus-visible { outline: 2px solid var(--materials-gold); outline-offset: -2px; }
+    }
+
+    &[data-overflow='false'] .learning-materials__category-arrow { display: none; }
+}
+
 .learning-materials-admin {
     display: grid;
     gap: 1.4rem;
