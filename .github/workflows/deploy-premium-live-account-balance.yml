@@ -34,7 +34,7 @@ jobs:
           test "$(git merge-base HEAD "$LIVE_BASELINE")" = "$LIVE_BASELINE"
           diff -u <(cat <<'FILES'
           .github/workflows/deploy-premium-live-account-balance.yml
-          src/stores/__tests__/client-balance-live.spec.ts src/external/bot-skeleton/services/api/__tests__/deriv-api-compat.spec.js src/external/bot-skeleton/services/api/__tests__/message-data.spec.ts
+          src/external/bot-skeleton/services/api/__tests__/message-data.spec.ts
           src/external/bot-skeleton/services/api/api-base.ts
           src/external/bot-skeleton/services/api/deriv-api-compat.js
           src/external/bot-skeleton/services/api/message-data.ts
