@@ -19,7 +19,7 @@ import {
 import ApiHelpers from './api-helpers';
 import { generateDerivApiInstance, V2GetActiveClientId, V2GetActiveToken } from './appId';
 import chart_api from './chart-api';
-import { getMessageData } from './message-data';
+import { createBrokerBalanceReader, getMessageData, isBalanceRead } from './message-data';
 import price_display_api from './price-display-api';
 
 type CurrentSubscription = {
@@ -81,6 +81,7 @@ class APIBase {
     is_running = false;
     subscriptions: CurrentSubscription[] = [];
     message_bridge_subscription: CurrentSubscription | null = null;
+    private brokerBalanceFromReceipt = createBrokerBalanceReader();
     time_interval: ReturnType<typeof setInterval> | null = null;
     has_active_symbols = false;
     is_stopping = false;
@@ -457,8 +458,8 @@ class APIBase {
         // subscription has no contract id and Deriv rejects it as an unknown proposal.
         const streamsToSubscribe = ['balance', 'transaction'];
 
-        await Promise.all(streamsToSubscribe.map(subscribeToStream));
         this.bridgeAccountMessages();
+        await Promise.all(streamsToSubscribe.map(subscribeToStream));
     }
 
     bridgeAccountMessages() {
@@ -467,43 +468,36 @@ class APIBase {
         const streamApi = this.api;
         this.message_bridge_subscription = streamApi.onMessage().subscribe((message: unknown) => {
             const data = getMessageData(message);
-            if (!data?.msg_type) return;
+            if (!data?.msg_type || streamApi !== this.api || !this.is_authorized || !this.account_id) return;
 
             if (data.msg_type === 'balance' && data.balance) {
-                globalObserver.emit('balance', data.balance);
+                // The caller handles one-shot responses with its freshness fence.
+                if (!isBalanceRead(message, data))
+                    globalObserver.emit('balance', { ...data.balance, loginid: data.balance.loginid || this.account_id });
                 return;
             }
 
+            const confirmed = this.brokerBalanceFromReceipt(data, this.account_id);
+            if (confirmed) globalObserver.emit('balance', confirmed);
             if (data.msg_type === 'buy' && data.buy) {
-                // Instant balance update from buy response — no need to wait
-                // for the separate WS balance subscription message
-                if (data.buy.balance_after !== undefined) {
-                    globalObserver.emit('balance', {
-                        balance: data.buy.balance_after,
-                        currency: data.buy.currency,
-                        loginid: data.buy.loginid,
-                    });
-                }
                 globalObserver.emit('balance.refresh', {
-                    source: 'purchase',
-                    contract_id: data.buy.contract_id,
+                    source: 'purchase', contract_id: data.buy.contract_id, confirmed: !!confirmed,
                 });
                 return;
             }
 
-            if (data.msg_type === 'transaction' && data.transaction?.action === 'sell') {
-                // Instant balance update from sell/settlement response
-                if (data.transaction.balance_after !== undefined) {
-                    globalObserver.emit('balance', {
-                        balance: data.transaction.balance_after,
-                        currency: data.transaction.currency,
-                        loginid: data.transaction.loginid,
-                    });
-                }
+            if (data.msg_type === 'transaction' && /^(buy|sell)$/i.test(data.transaction?.action ?? '')) {
+                // Preserve the journal's sell notification; it is separate
+                // from balance display and can trigger a read-only broker lookup.
                 globalObserver.emit('balance.refresh', {
-                    source: 'transaction',
-                    contract_id: data.transaction.contract_id,
+                    source: data.transaction?.action?.toLowerCase() === 'sell' ? 'transaction' : 'purchase',
+                    contract_id: data.transaction?.contract_id, confirmed: !!confirmed,
                 });
+                return;
+            }
+
+            if (data.msg_type === 'sell' && data.sell) {
+                globalObserver.emit('balance.refresh', { source: 'sale', contract_id: data.sell.contract_id, confirmed: !!confirmed });
                 return;
             }
 
@@ -525,17 +519,9 @@ class APIBase {
                     (contract?.is_expired && contract?.sell_price !== undefined);
 
                 if (is_sold) {
-                    // Instant balance update from contract settlement stream
-                    if (contract.balance_after !== undefined) {
-                        globalObserver.emit('balance', {
-                            balance: contract.balance_after,
-                            currency: contract.currency,
-                            loginid: contract.loginid,
-                        });
-                    }
                     globalObserver.emit('balance.refresh', {
                         source: 'proposal_open_contract',
-                        contract_id: contract.contract_id,
+                        contract_id: contract.contract_id, confirmed: !!confirmed,
                     });
                 }
             }

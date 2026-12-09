@@ -30,11 +30,7 @@ const useActiveAccount = ({
 
         return {
             ...activeAccount,
-            balance: currentBalanceData?.balance
-                ? currentBalanceData.balance
-                : directBalance
-                  ? parseFloat(directBalance)
-                  : 0,
+            balance: currentBalanceData?.balance ?? (directBalance ? parseFloat(directBalance) : 0),
             currencyLabel: isVirtual ? localize('Demo') : activeAccount?.currency,
             icon: <CurrencyIcon currency={activeAccount?.currency?.toLowerCase()} isVirtual={isVirtual} />,
             isVirtual: isVirtual,

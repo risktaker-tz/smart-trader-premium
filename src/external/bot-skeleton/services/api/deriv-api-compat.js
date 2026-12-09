@@ -469,13 +469,14 @@ class DerivV1CompatibilityClient {
         this.connectionListeners[event]?.forEach(callback => callback(payload));
     }
 
-    emitMessage(data) {
+    emitMessage(data, request) {
         // A malformed or empty transport frame is not an application message.
         // Drop it once here so every existing subscriber keeps its established
         // contract and no single legacy listener can destabilize the socket.
         if (!data || typeof data !== 'object') return;
         this.rememberCopyProposal(data, data.echo_req);
         const message = toMessageEvent(data);
+        if (request?.balance && !request.subscribe) message.accountBalanceRead = true;
         this.connectionListeners.message.forEach(callback => callback(message));
         this.messageListeners.forEach(callback => callback(message));
     }
@@ -509,6 +510,7 @@ class DerivV1CompatibilityClient {
         });
 
         current_socket.addEventListener('message', event => {
+            if (current_socket !== this.socket) return;
             let data;
             try {
                 data = JSON.parse(event.data);
@@ -524,7 +526,7 @@ class DerivV1CompatibilityClient {
                 pending.resolve(normalizeResponse(data));
             }
 
-            this.emitMessage(data);
+            this.emitMessage(data, pending?.request);
         });
     }
 

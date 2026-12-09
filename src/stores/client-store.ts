@@ -5,6 +5,7 @@ import { getAppId, isEmptyObject } from '@/components/shared';
 import { isMultipliersOnly, isOptionsBlocked } from '@/components/shared/common/utility';
 import { observer } from '@/external/bot-skeleton';
 import { api_base } from '@/external/bot-skeleton/services/api/api-base';
+import { brokerBalanceAmount, createBalanceReadFence } from '@/external/bot-skeleton/services/api/message-data';
 import {
     authData$,
     setAccountList,
@@ -34,6 +35,7 @@ export default class ClientStore {
     private balance_refresh_timeout: ReturnType<typeof setTimeout> | null = null;
     private balance_polling_interval: ReturnType<typeof setInterval> | null = null;
     private last_balance_update_time = 0;
+    private balanceReadFence = createBalanceReadFence();
 
     // TODO: fix with self exclusion
 
@@ -228,23 +230,7 @@ export default class ClientStore {
                 this.accounts = updated_accounts;
             }
 
-            // Call balance API to get account balances
-            const balanceResponse = await api_base?.api?.send({ balance: 1, account: 'all' });
-            if (balanceResponse?.balance?.accounts) {
-                const balanceAccounts = balanceResponse.balance.accounts;
-                
-                // Update account balances
-                Object.keys(this.accounts).forEach(loginid => {
-                    if (balanceAccounts[loginid] && balanceAccounts[loginid].balance !== undefined) {
-                        this.accounts[loginid].balance = balanceAccounts[loginid].balance;
-                    }
-                });
-
-                // Update current account balance
-                if (this.loginid && balanceAccounts[this.loginid] && balanceAccounts[this.loginid].balance !== undefined) {
-                    this.setBalance(balanceAccounts[this.loginid].balance.toString());
-                }
-            }
+            await this.refreshBalances();
         } catch (error) {
             console.error('Error fetching account data:', error);
         }
@@ -253,11 +239,6 @@ export default class ClientStore {
     constructor() {
         // Subscribe to auth data changes
         this.authDataSubscription = authData$.subscribe(() => {});
-
-        observer.register('api.authorize', this.onAuthorizeEvent);
-        
-        // Subscribe to real-time balance updates
-        this.subscribeToBalanceUpdates();
 
         makeObservable(this, {
             accounts: observable,
@@ -309,6 +290,10 @@ export default class ClientStore {
             is_cr_account: computed,
             account_open_date: computed,
         });
+
+        // Register the MobX-wrapped actions before the socket can emit.
+        observer.register('api.authorize', this.onAuthorizeEvent);
+        this.subscribeToBalanceUpdates();
     }
 
     get active_accounts() {
@@ -377,6 +362,7 @@ export default class ClientStore {
     };
 
     setLoginId = (loginid: string) => {
+        if (loginid !== this.loginid) this.balanceReadFence.invalidate();
         this.loginid = loginid;
     };
 
@@ -1094,11 +1080,7 @@ export default class ClientStore {
     // Subscribe to real-time balance updates via WebSocket (like Deriv does)
     subscribeToBalanceUpdates = () => {
         try {
-            if (!api_base?.api) {
-                console.warn('API not available for balance subscription');
-                return;
-            }
-
+            // The observer exists even if the socket has not connected yet.
             // The WebSocket subscription is owned by api_base.authorizeAndSubscribe().
             // ClientStore should only consume balance messages, otherwise the app opens
             // duplicate Deriv balance subscriptions and the browser logs noisy errors.
@@ -1113,99 +1095,46 @@ export default class ClientStore {
         }
     };
 
-    // Handle real-time balance updates
+    // A broker snapshot updates the active header and account list together.
     handleBalanceUpdate = (balanceData: any) => {
+        if (!balanceData || typeof balanceData !== 'object') return;
         try {
-            // Track last update time for health monitoring
-            this.last_balance_update_time = Date.now();
-
-            if (balanceData.accounts) {
-                // Multi-account balance update (from WS subscription or REST balance call)
-                let hasUpdates = false;
-                const updatedAccounts: Record<string, any> = {};
-
-                Object.keys(balanceData.accounts).forEach(loginid => {
-                    const newBalance = balanceData.accounts[loginid].balance;
-                    if (newBalance !== undefined) {
-                        updatedAccounts[loginid] = { balance: newBalance, currency: balanceData.accounts[loginid].currency || '' };
-
-                        // Update the accounts map — create entry if missing (resilient)
-                        if (this.accounts[loginid]) {
-                            this.accounts[loginid] = {
-                                ...this.accounts[loginid],
-                                balance: newBalance,
-                            };
-                        }
-
-                        // Update current account balance string for header display
-                        if (loginid === this.loginid) {
-                            this.setBalance(newBalance.toString());
-                        }
-                        hasUpdates = true;
-                    }
-                });
-
-                // CRITICAL: Keep all_accounts_balance in sync so useActiveAccount works
-                if (hasUpdates) {
-                    const prev = this.all_accounts_balance?.accounts || {};
-                    this.setAllAccountsBalance({
-                        ...this.all_accounts_balance,
-                        accounts: { ...prev, ...updatedAccounts },
-                    } as Balance);
-                }
-            } else if (balanceData.balance !== undefined) {
-                // Single account balance update
-                const loginid = balanceData.loginid || balanceData.account || this.loginid;
-                const newBalance = balanceData.balance;
-
-                if (loginid) {
-                    // Update accounts map — create entry if missing (resilient)
-                    if (this.accounts[loginid]) {
-                        this.accounts[loginid] = {
-                            ...this.accounts[loginid],
-                            balance: newBalance,
-                        };
-                    }
-
-                    // Update current account balance string
-                    if (this.loginid === loginid || !balanceData.loginid) {
-                        this.setBalance(newBalance.toString());
-                    }
-
-                    // CRITICAL: Keep all_accounts_balance in sync
-                    const prev = this.all_accounts_balance?.accounts || {};
-                    this.setAllAccountsBalance({
-                        ...this.all_accounts_balance,
-                        accounts: {
-                            ...prev,
-                            [loginid]: { balance: newBalance, currency: balanceData.currency || this.accounts[loginid]?.currency || '' },
-                        },
-                    } as Balance);
-                }
+            const reported = balanceData.accounts && typeof balanceData.accounts === 'object'
+                ? balanceData.accounts
+                : { [balanceData.loginid || balanceData.account || this.loginid]: balanceData };
+            const updated: Record<string, { balance: number; currency: string }> = {};
+            for (const [loginid, payload] of Object.entries(reported)) {
+                const row = payload as { balance?: unknown; currency?: string } | null;
+                const balance = brokerBalanceAmount(row?.balance);
+                if (!loginid || balance === null) continue;
+                const known = this.accounts[loginid];
+                const currency = row?.currency || known?.currency || '';
+                updated[loginid] = { balance, currency };
+                if (known) this.accounts[loginid] = { ...known, balance };
+                if (loginid === this.loginid) this.setBalance(String(balance));
             }
-
-            // Update account_list to reflect balance changes
+            if (!Object.keys(updated).length) return;
+            this.balanceReadFence.invalidate();
+            this.last_balance_update_time = Date.now();
+            this.setAllAccountsBalance({
+                ...this.all_accounts_balance,
+                accounts: { ...this.all_accounts_balance?.accounts, ...updated },
+            } as Balance);
             this.updateAccountListWithBalances();
-            
         } catch (error) {
             console.error('Error handling balance update:', error);
         }
     };
 
-    scheduleBalanceRefresh = () => {
-        if (this.balance_refresh_timeout) {
-            clearTimeout(this.balance_refresh_timeout);
-        }
-
-        // Fire on next tick — the dedup above prevents flooding.
-        // The WS balance subscription provides the real-time push; this REST
-        // call is a fallback for when WS updates are missed.
-        // setTimeout(0) is intentionally used (not setTimeout(200)) to
-        // minimize visible latency after trade settlement.
+    scheduleBalanceRefresh = (event?: { confirmed?: boolean }) => {
+        if (this.balance_refresh_timeout) clearTimeout(this.balance_refresh_timeout);
+        this.balance_refresh_timeout = null;
+        // A confirmed push already updated the UI. Read only when the
+        // transaction/settlement did not carry an absolute broker balance.
+        if (event?.confirmed) return;
         this.balance_refresh_timeout = setTimeout(() => {
-            this.refreshBalances().catch(error => {
-                console.error('Error refreshing balance after settlement:', error);
-            });
+            this.balance_refresh_timeout = null;
+            void this.refreshBalances(true);
         }, 0);
     };
 
@@ -1242,7 +1171,7 @@ export default class ClientStore {
         try {
             const updatedAccountList = this.account_list.map(account => ({
                 ...account,
-                balance: this.accounts[account.loginid]?.balance || account.balance
+                balance: this.accounts[account.loginid]?.balance ?? account.balance
             }));
             
             this.setAccountList(updatedAccountList);
@@ -1260,67 +1189,31 @@ export default class ClientStore {
         }
     };
 
-    // Fetch fresh balance data for all accounts
-    fetchAllBalances = async () => {
+    // Authorization, manual refresh, and the existing safety timer use the
+    // same guarded read; none can overwrite a newer broker push.
+    fetchAllBalances = async () => this.refreshBalances();
+
+    refreshBalances = async (preferActive = false) => {
+        const api = api_base?.api;
+        const loginid = this.loginid;
+        const brokerAccount = api_base.account_id;
+        const connection = api?.connection?.owner?.socket;
+        if (!api || !loginid || (brokerAccount && brokerAccount !== loginid)) return;
+        const ticket = this.balanceReadFence.capture();
+        const current = () => this.balanceReadFence.current(ticket) && this.loginid === loginid &&
+            api_base.api === api && api_base.account_id === brokerAccount && api.connection?.owner?.socket === connection;
         try {
-            if (!api_base?.api) {
-                console.warn('API not available for balance fetch');
-                return;
-            }
-            
-            // Fetch balance for all accounts
-            const response = await api_base.api.send({ balance: 1, account: 'all' });
-            
-            if (response.balance?.accounts) {
-                // Update balances for all accounts
-                const balanceAccounts = response.balance.accounts;
-                
-                runInAction(() => {
-                    // Update each account's balance
-                    Object.keys(balanceAccounts).forEach(loginid => {
-                        if (this.accounts[loginid]) {
-                            this.accounts[loginid] = {
-                                ...this.accounts[loginid],
-                                balance: balanceAccounts[loginid].balance
-                            };
-                        }
-                    });
-                });
-                
-                // Update the account_list with new balances
-                this.updateAccountListWithBalances();
-                
-                // Update current account balance if it exists
-                if (this.loginid && balanceAccounts[this.loginid]) {
-                    this.setBalance(balanceAccounts[this.loginid].balance.toString());
+            const requests = preferActive ? [{ balance: 1 }, { balance: 1, account: 'all' }]
+                : [{ balance: 1, account: 'all' }, { balance: 1 }];
+            for (const request of requests) {
+                const result = await api.send(request);
+                if (!current()) return;
+                const snapshot = result?.balance;
+                if (snapshot?.accounts && Object.keys(snapshot.accounts).length > 0 ||
+                    brokerBalanceAmount(snapshot?.balance) !== null) {
+                    this.handleBalanceUpdate({ ...snapshot, loginid: snapshot.loginid || loginid });
+                    return;
                 }
-            }
-        } catch (error) {
-            console.error('Error fetching balances:', error);
-        }
-    };
-
-    // Method to manually refresh balances (useful for account switcher)
-    refreshBalances = async () => {
-        try {
-            if (!api_base?.api) {
-                console.warn('API not available for balance refresh');
-                return;
-            }
-
-            // Call balance API to get fresh account balances
-            const balanceResponse = await api_base.api.send({ balance: 1, account: 'all' });
-            if (balanceResponse?.balance?.accounts || balanceResponse?.balance?.balance !== undefined) {
-                this.handleBalanceUpdate(balanceResponse.balance);
-                return;
-            }
-
-            const currentBalanceResponse = await api_base.api.send({ balance: 1 });
-            if (currentBalanceResponse?.balance) {
-                this.handleBalanceUpdate({
-                    ...currentBalanceResponse.balance,
-                    loginid: currentBalanceResponse.balance.loginid || this.loginid,
-                });
             }
         } catch (error) {
             console.error('Error refreshing balances:', error);
