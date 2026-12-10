@@ -71,6 +71,19 @@ export default {
     async fetch(request: Request, env: Env, context?: { waitUntil(work: Promise<unknown>): void }): Promise<Response> {
         const url = new URL(request.url);
         const path = url.pathname.replace(/\/+$/, '') || '/';
+        // Deriv reads the HTML head at the exact backup host root (not /premium/).
+        if (url.hostname === 'smart-traders-premium.zachariafx.workers.dev' && url.pathname === '/' &&
+            (request.method === 'GET' || request.method === 'HEAD')) {
+            return securePremiumDocument(new Response(request.method === 'HEAD' ? null : [
+                '<!doctype html><html lang="en"><head><meta charset="utf-8">',
+                '<meta name="deriv-site-verification" content="cda36da350beec640865ef1585a9893a39d8fe0544accae95efee61301142d69">',
+                '<title>Smart Traders Premium</title></head><body>',
+                '<a href="https://dsmarttraders.com/premium/">Open Smart Traders Premium</a></body></html>',
+            ].join(''), {
+                headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store',
+                    'X-Robots-Tag': 'noindex' },
+            }));
+        }
         const isPremiumPath = url.pathname === '/premium' || url.pathname.startsWith('/premium/');
         const isPublicHost = PUBLIC_HOSTS.has(url.hostname);
         if (!isPremiumPath) {
