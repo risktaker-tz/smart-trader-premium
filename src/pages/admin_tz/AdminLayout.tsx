@@ -4,7 +4,6 @@ import {
     ChevronLeft,
     ChevronRight,
     ClipboardList,
-    Download,
     FolderOpen,
     House,
     LayoutDashboard,
@@ -31,6 +30,7 @@ import {
     LabelPairedGearCaptionRegularIcon,
 } from '@deriv/quill-icons';
 import { useTranslations } from '@deriv-com/translations';
+import AdminInstallAction from './AdminInstallAction';
 import BotsManagementPage from './pages/BotsManagementPage';
 import PremiumAuditPage from './pages/premium/PremiumAuditPage';
 import PremiumBillingPage from './pages/premium/PremiumBillingPage';
@@ -91,10 +91,6 @@ const AdminLayout: React.FC = () => {
         setIsLoggedIn(false);
         setIsMenuOpen(false);
         navigate(adminRoute, { replace: true });
-    };
-
-    const onInstallAdminApp = () => {
-        window.open(`${process.env.PREMIUM_BASE_PATH || '/premium'}/adminTZ/install`, '_blank', 'noopener,noreferrer');
     };
 
     const onSelectThemePreset = (preset_id: string) => {
@@ -349,6 +345,7 @@ const AdminLayout: React.FC = () => {
                     <p className='admin-layout__eyebrow'>{localize('Smart Traders Premium')}</p>
                     <h1 className='admin__title'>{localize('Admin Dashboard')}</h1>
                 </div>
+                <AdminInstallAction />
             </header>
             {isThemeSelectorOpen && (
                 <ThemeSelector
@@ -405,12 +402,6 @@ const AdminLayout: React.FC = () => {
                             <section className='admin-layout__menu-group' aria-labelledby='admin-menu-utilities'>
                                 <h3 id='admin-menu-utilities'>{localize('Utilities')}</h3>
                                 <ul>
-                                    <li>
-                                        <button className='admin-layout__tab' type='button' onClick={onInstallAdminApp}>
-                                            <Download className='admin-layout__tab-icon' size={20} aria-hidden='true' />
-                                            <span>{localize('Install Admin App')}</span>
-                                        </button>
-                                    </li>
                                     <li>
                                         <button
                                             className='admin-layout__tab'

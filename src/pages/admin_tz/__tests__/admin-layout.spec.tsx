@@ -364,28 +364,18 @@ describe('Admin Home and grouped menu', () => {
         expect(screen.getByTestId('admin-location')).toHaveTextContent(/^\/admin_tz$/);
     });
 
-    it('keeps utility actions in their menu section and preserves their handlers', () => {
-        const install = jest.spyOn(window, 'open').mockImplementation(() => null);
-        try {
-            renderLayout();
-            for (const label of ['Install Admin App', 'Color & Themes', 'Log out']) {
-                expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
-            }
-            fireEvent.click(getToggle());
-            const utils = within(getMenu()).getByRole('region', { name: 'Utilities' });
-            fireEvent.click(within(utils).getByRole('button', { name: 'Install Admin App' }));
-            expect(install).toHaveBeenCalledWith('/premium/adminTZ/install', '_blank', 'noopener,noreferrer');
-
-            const themes = within(utils).getByRole('button', { name: 'Color & Themes' });
-            fireEvent.click(themes);
-            fireEvent.click(screen.getByRole('button', { name: 'Close theme selector' }));
-            expect(themes).toHaveFocus();
-            fireEvent.click(within(utils).getByRole('button', { name: 'Log out' }));
-            expect(clearAdminSession).toHaveBeenCalled();
-            expect(screen.getByText('admin-login-stub')).toBeInTheDocument();
-        } finally {
-            install.mockRestore();
-        }
+    it('keeps the other utility actions and does not put Install in Utilities', () => {
+        renderLayout();
+        fireEvent.click(getToggle());
+        const utils = within(getMenu()).getByRole('region', { name: 'Utilities' });
+        expect(within(utils).queryByRole('button', { name: 'Install Admin App' })).not.toBeInTheDocument();
+        const themes = within(utils).getByRole('button', { name: 'Color & Themes' });
+        fireEvent.click(themes);
+        fireEvent.click(screen.getByRole('button', { name: 'Close theme selector' }));
+        expect(themes).toHaveFocus();
+        fireEvent.click(within(utils).getByRole('button', { name: 'Log out' }));
+        expect(clearAdminSession).toHaveBeenCalled();
+        expect(screen.getByText('admin-login-stub')).toBeInTheDocument();
     });
 
     it.each(['#premium_signals', '#competitions', '#mobile-payments', '#category-unknown', '#unknown'])(

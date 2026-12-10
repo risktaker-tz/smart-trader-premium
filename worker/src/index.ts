@@ -33,10 +33,11 @@ export interface Env {
 
 const API_PATH = /^\/premium\/api\/(?:premium\/)?([a-zA-Z-]+)$/;
 const PUBLIC_HOSTS = new Set(['dsmarttraders.com', 'www.dsmarttraders.com']);
-const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|offline\.html|manifest\.json|preboot\.js|admin-install\.js|admin-manifest\.json|release\.json)$)/;
+const ASSET_PATH = /^\/(?:static\/|js\/|assets\/|smartcharts-champion\/|custom-logos\/|(?:service-worker\.js|offline\.html|manifest\.json|preboot\.js|admin-install\.js|admin-manifest\.json|admin-app-manifest\.json|release\.json)$)/;
 
-const ADMIN_INSTALL_PATH = '/premium/adminTZ/install';
-const ADMIN_MANIFEST_PATH = '/premium/admin-manifest.json';
+const ADMIN_PATH = '/premium/adminTZ';
+const ADMIN_LEGACY_INSTALL_PATH = '/premium/adminTZ/install';
+const ADMIN_MANIFEST_PATH = '/premium/admin-app-manifest.json';
 const ADMIN_ICON_PATH = '/premium/custom-logos/premium-admin-192.png';
 const ADMIN_SHELL_PATH = /^\/premium\/(?:adminTZ|admin_tz)(?:\/(?:bots_management|statics))?$/i;
 
@@ -94,7 +95,7 @@ export default {
         // /premium (without the slash) is outside the manifest and SW scope.
         if (url.pathname === '/premium' && (request.method === 'GET' || request.method === 'HEAD')) {
             url.pathname = '/premium/';
-            return Response.redirect(url.href, 307);
+            return adminNoStore(Response.redirect(url.href, 307));
         }
 
         // The existing install URL is intentional; keep its identity and
@@ -105,7 +106,7 @@ export default {
             url.pathname = '/premium/home';
             url.searchParams.delete('source');
             url.hash = 'home';
-            return Response.redirect(url.href, 307);
+            return adminNoStore(Response.redirect(url.href, 307));
         }
 
         if (path === '/premium/healthz' || path === '/healthz') {
@@ -172,15 +173,9 @@ export default {
             return jsonResponse({ error: 'Method not allowed' }, 405);
         }
 
-        if (path === '/premium/admin-install.html') {
-            url.pathname = ADMIN_INSTALL_PATH;
-            return Response.redirect(url.href, 307);
-        }
-        if (path === ADMIN_INSTALL_PATH) {
-            url.pathname = '/admin-install.html';
-            url.search = '';
-            const installer = await env.ASSETS.fetch(new Request(url, request));
-            return securePremiumDocument(adminNoStore(installer));
+        if (path === '/premium/admin-install.html' || path === ADMIN_LEGACY_INSTALL_PATH) {
+            url.pathname = ADMIN_PATH;
+            return adminNoStore(Response.redirect(url.href, 307));
         }
 
         // The bundle is stored at the asset binding root; its public URLs
@@ -193,7 +188,7 @@ export default {
         if (isAsset && relativePath !== '/offline.html' && response.headers.get('Content-Type')?.includes('text/html')) {
             return jsonResponse({ error: 'Asset not found' }, 404);
         }
-        if (relativePath === '/admin-manifest.json') return adminNoStore(response);
+        if (relativePath === '/admin-manifest.json' || relativePath === '/admin-app-manifest.json') return adminNoStore(response);
         if (ADMIN_SHELL_PATH.test(path) && response.headers.get('Content-Type')?.includes('text/html')) {
             const manifest = new HTMLRewriter()
                 .on('link[rel="manifest"]', { element: el => { el.setAttribute('href', ADMIN_MANIFEST_PATH); } })

@@ -1,0 +1,236 @@
+name: Deploy independent Premium Admin Android install
+on:
+  push:
+    branches: [codex/premium-admin-android-v2]
+permissions:
+  contents: read
+concurrency:
+  group: smart-traders-premium-production
+  cancel-in-progress: false
+env:
+  PREMIUM_BASE_PATH: /premium
+  LIVE_BASELINE: 776587650726ac5e4457c9652f66601b3db5d9fd
+  CANDIDATE: ${{ github.sha }}
+  BASE_URL: https://dsmarttraders.com/premium
+jobs:
+  release:
+    if: github.repository == 'risktaker-tz/smart-trader-premium'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Verify exact patch and current live baseline
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE"
+          test "$(git merge-base HEAD "$LIVE_BASELINE")" = "$LIVE_BASELINE"
+          diff -u <(cat <<'FILES'
+          .github/workflows/deploy-premium-admin-android-v2.yml
+          public/admin-app-manifest.json
+          scripts/test-premium-admin-pwa.cjs
+          scripts/test-premium-stability-security.cjs
+          src/pages/admin_tz/AdminInstallAction.tsx
+          src/pages/admin_tz/AdminLayout.tsx
+          src/pages/admin_tz/__tests__/admin-install-action.spec.tsx
+          src/pages/admin_tz/__tests__/admin-layout.spec.tsx
+          src/pages/admin_tz/admin-layout.scss
+          worker/src/index.ts
+          FILES
+          ) <(git diff --name-only "$LIVE_BASELINE" HEAD | LC_ALL=C sort)
+          curl -fsS --max-time 20 "$BASE_URL/release.json?preflight=$GITHUB_RUN_ID" |
+            jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'
+      - name: Read existing public build configuration
+        run: |
+          set -euo pipefail
+          for key in APP_ID SUPABASE_URL SUPABASE_ANON_KEY; do
+            v="$(grep -m1 "^$key = " worker/wrangler.toml | cut -d'"' -f2)"
+            test -n "$v"
+            printf '%s=%s\n' "$key" "$v" >>"$GITHUB_ENV"
+          done
+      - run: npm ci
+      - name: Exercise existing settlement rules in an isolated PostgreSQL fixture
+        run: |
+          npm install --prefix "$RUNNER_TEMP/force-layer-test" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.6.3
+          PREMIUM_PGLITE_MODULE="$RUNNER_TEMP/force-layer-test/node_modules/@electric-sql/pglite" node --test scripts/premium-signal-force-layer.pglite.cjs scripts/premium-signal-live-page.pglite.cjs scripts/premium-journal-permissions.pglite.cjs
+          NODE_PATH="$RUNNER_TEMP/force-layer-test/node_modules" node --test api/__tests__/premium-rise-fall-scheduled-entry-sql.node.cjs api/__tests__/premium-gold-rise-fall.node.cjs
+      - name: Verify shared themes, access and unchanged scheduled trading
+        run: |
+          set -euo pipefail
+          npx --no-install tsc --noEmit
+          npx --no-install jest --runInBand --ci --coverage=false --runTestsByPath worker/src/__tests__/deriv-domain-verification.spec.ts
+          node --test scripts/test-premium-pwa.cjs scripts/test-premium-admin-pwa.cjs scripts/premium-settlement-activity.node.cjs scripts/test-premium-stability-security.cjs
+          npx --no-install jest --runInBand --ci --coverage=false --silent --runTestsByPath \
+            src/utils/__tests__/chunk-recovery.spec.ts src/utils/__tests__/version-check.spec.ts src/utils/__tests__/premium-deriv-session.spec.ts src/utils/__tests__/deriv-oauth-return-path.spec.ts \
+            src/external/bot-skeleton/services/api/__tests__/message-data.spec.ts src/pages/digit-trading-lab/__tests__/signal-seeker-controller.spec.ts \
+            src/pages/trading-journal/__tests__/trading-journal.spec.tsx worker/src/__tests__/trading-journal-api.spec.ts \
+            src/components/shared_ui/tabs/__tests__/tabs-layout.spec.tsx src/pages/main/__tests__/main-navigation-styles.spec.ts src/pages/main/__tests__/navigation-tabs.spec.ts src/pages/home/__tests__/home.spec.tsx src/stores/__tests__/transaction-identity.spec.ts \
+            src/pages/marketing/__tests__/marketing-services.spec.tsx \
+            src/components/premium/__tests__/settlement-activity.spec.tsx \
+            worker/src/__tests__/settlement-activity-api.spec.ts \
+            src/utils/__tests__/theme-scopes.spec.ts src/pages/home/__tests__/premium-home-theme.spec.ts \
+            src/pages/marketing/__tests__/marketing-home-logo.spec.tsx src/pages/marketing/__tests__/marketing-service-showcase.spec.tsx \
+            src/components/layout/header/mobile-menu/__tests__/premium-install-action.spec.tsx \
+            src/pages/admin_tz/__tests__/admin-layout.spec.tsx src/pages/admin_tz/__tests__/admin-install-action.spec.tsx \
+            api/__tests__/premium-signal-lab-catalog.test.js api/__tests__/premium-signal-lab-market-resilience.test.js \
+            src/pages/admin_tz/pages/premium/__tests__/admin-signal-lab.spec.tsx \
+            src/components/premium/materials/floating/floating-materials.spec.tsx src/components/layout/header/mobile-menu/__tests__/menu-content.spec.tsx \
+            src/components/premium/materials/__tests__/learning-materials.spec.tsx src/components/premium/materials/__tests__/admin-learning-categories.spec.tsx api/__tests__/premium-learning-materials.test.js src/pages/signal-lab/__tests__/signal-lab.spec.tsx \
+            src/components/premium/__tests__/premium-membership-navigation.spec.tsx api/__tests__/premium-rise-fall-worker.test.js \
+            api/__tests__/premium-rise-fall-access.test.js src/pages/digit-trading-lab/__tests__/rise-fall-live-trades.spec.tsx
+      - name: Build and dry-run exact Worker and rollback
+        run: |
+          set -euo pipefail
+          WORKERS_CI_COMMIT_SHA="$CANDIDATE" npm run build
+          cmp public/static/premium-home-icons/trading-journal.svg dist/static/premium-home-icons/trading-journal.svg
+          mapfile -t ledger_assets < <(grep -rlF --include='*.js' 'trading-journal.svg' dist/static/js)
+          test "${#ledger_assets[@]}" -ge 2
+          mapfile -t journal_assets < <(grep -rlF --include='*.js' 'Your private record of trades and sessions.' dist/static/js)
+          test "${#journal_assets[@]}" -gt 0
+          grep -qF 'Manage records' "${journal_assets[0]}"
+          mapfile -t activity_assets < <(grep -rlF --include='*.js' 'Select settlements' dist/static/js)
+          test "${#activity_assets[@]}" -gt 0
+          grep -qF 'Remove selected' "${activity_assets[0]}"
+          grep -qF 'Deselect all' "${activity_assets[0]}"
+          npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
+          git worktree add --detach "$RUNNER_TEMP/premium-restore" "$LIVE_BASELINE"
+          ln -s "$GITHUB_WORKSPACE/node_modules" "$RUNNER_TEMP/premium-restore/node_modules"
+          cd "$RUNNER_TEMP/premium-restore"
+          WORKERS_CI_COMMIT_SHA="$LIVE_BASELINE" npm run build
+          npx --no-install wrangler deploy --dry-run --config worker/wrangler.toml
+      - name: Check Cloudflare bindings and compare production baseline
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID"
+          curl -fsS --max-time 20 "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/smart-traders-premium/settings" \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" |
+            jq -e '.success and (.result.bindings | any(.name == "SUPABASE_SERVICE_ROLE_KEY" and .type == "secret_text")) and (.result.bindings | any(.name == "PREMIUM_ENCRYPTION_KEY" and .type == "secret_text"))' >/dev/null
+          curl -fsS --max-time 20 "$BASE_URL/release.json?before-publish=$GITHUB_RUN_ID" |
+            jq -e --arg sha "$LIVE_BASELINE" '.commit == $sha'
+          curl -fsS --max-time 20 "$BASE_URL/api/premium/healthz" | jq -e '.ok and .runtime == "cloudflare-worker"'
+      - name: Publish the exact Premium candidate
+        id: publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars
+      - name: Verify live release, health, page access, and auth fence without placing orders
+        id: smoke
+        run: |
+          set -euo pipefail
+          revision=''
+          for attempt in {1..12}; do
+            revision="$(curl -fsS --max-time 15 "$BASE_URL/release.json?rollout=$GITHUB_RUN_ID-$attempt" | jq -r .commit || true)"
+            [[ "$revision" != "$CANDIDATE" ]] || break
+            sleep 5
+          done
+          test "$revision" = "$CANDIDATE"
+          backup='https://smart-traders-premium.zachariafx.workers.dev'
+          marker='<meta name="deriv-site-verification" content="cda36da350beec640865ef1585a9893a39d8fe0544accae95efee61301142d69">'
+          curl -fsS --max-time 20 "$backup/?smoke=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/deriv-backup-root.html"
+          grep -qF "$marker" "$RUNNER_TEMP/deriv-backup-root.html"
+          curl -fsS --max-time 20 "$backup/premium/?smoke=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/deriv-backup-premium.html"
+          curl -fsS --max-time 20 "$BASE_URL/?smoke=$GITHUB_RUN_ID" -o "$RUNNER_TEMP/deriv-main-premium.html"
+          if grep -qF "$marker" "$RUNNER_TEMP/deriv-backup-premium.html" "$RUNNER_TEMP/deriv-main-premium.html"; then exit 1; fi
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$backup/deriv-unrelated-route")" = 404
+          curl -fsS --max-time 20 "$BASE_URL/api/premium/healthz" | jq -e '.ok and .runtime == "cloudflare-worker"'
+          curl -fsSL --retry 2 --max-time 20 "$BASE_URL/services?smoke=$GITHUB_RUN_ID" >"$RUNNER_TEMP/public-services.html"
+          grep -qF '/premium/static/js/' "$RUNNER_TEMP/public-services.html"
+          curl -fsSI --retry 2 --max-time 20 "$BASE_URL/callback?smoke=$GITHUB_RUN_ID" | tr -d '\r' >"$RUNNER_TEMP/premium-callback.headers"
+          grep -qiE '^referrer-policy:[[:space:]]*no-referrer[[:space:]]*$' "$RUNNER_TEMP/premium-callback.headers"
+          grep -qiE '^cache-control:[[:space:]]*no-store[[:space:]]*$' "$RUNNER_TEMP/premium-callback.headers"
+          curl -fsSI --retry 2 --max-time 20 "$BASE_URL/home?smoke=$GITHUB_RUN_ID" | tr -d '\r' >"$RUNNER_TEMP/premium-home.headers"
+          grep -qiE '^x-frame-options:[[:space:]]*sameorigin[[:space:]]*$' "$RUNNER_TEMP/premium-home.headers"
+          grep -qiE '^x-content-type-options:[[:space:]]*nosniff[[:space:]]*$' "$RUNNER_TEMP/premium-home.headers"
+          curl -fsS --retry 2 --max-time 20 "$BASE_URL/service-worker.js?smoke=$GITHUB_RUN_ID" >"$RUNNER_TEMP/live-premium-sw.js"
+          grep -qF 'notifyRequestingClient' "$RUNNER_TEMP/live-premium-sw.js"
+          if grep -qF 'self.clients.matchAll' "$RUNNER_TEMP/live-premium-sw.js"; then exit 1; fi
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/trading-journal")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{ "trades": [] }' "$BASE_URL/api/premium/trading-journal")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/settlement-activity?lab=trading&loginid=VRT123456&variant=standard")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/premium/settlement-activity?lab=signal&loginid=VRT123456")" = 405
+          curl -fsS --max-time 20 "$BASE_URL/manifest.json" | jq -e '.id == "/premium/" and .related_applications[0].url == "/premium/manifest.json"'
+          curl -fsS --max-time 20 "$BASE_URL/manifest.json?icons=$GITHUB_RUN_ID" | cmp public/manifest.json -
+          for icon in public/custom-logos/gilded-porcelain-*-install*.png; do
+            curl -fsS --max-time 20 "$BASE_URL/custom-logos/${icon##*/}?icons=$GITHUB_RUN_ID" | cmp "$icon" -
+          done
+          curl -fsS --max-time 20 "$BASE_URL/" | grep -o 'gilded-porcelain-180-install-fullbleed.png' >/dev/null
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/premium/signal-lab" -H 'Content-Type: application/json' -d '{"action":"delete_expired","args":{}}')" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/adminTZ/install")" = 307
+          curl -fsSL --max-time 20 "$BASE_URL/adminTZ/install" > "$RUNNER_TEMP/admin-install.html"
+          grep -qF '/premium/admin-app-manifest.json' "$RUNNER_TEMP/admin-install.html"
+          grep -qF '/premium/static/js/' "$RUNNER_TEMP/admin-install.html"
+          curl -fsS --max-time 20 "$BASE_URL/admin-install.js" | cmp dist/admin-install.js -
+          curl -fsS --max-time 20 "$BASE_URL/admin-manifest.json" | cmp public/admin-manifest.json -
+          curl -fsS --max-time 20 "$BASE_URL/admin-app-manifest.json" | cmp public/admin-app-manifest.json -
+          curl -fsS --max-time 20 "$BASE_URL/adminTZ?launch=premium-admin-v2" > "$RUNNER_TEMP/admin-launch.html"
+          grep -qF '/premium/admin-app-manifest.json' "$RUNNER_TEMP/admin-launch.html"
+          curl -fsS --max-time 20 https://dsmarttraders.com/manifest.json | jq -e '.id == "/"'
+          for icon in public/custom-logos/premium-admin-*.png; do
+            curl -fsS --max-time 20 "$BASE_URL/custom-logos/${icon##*/}?check=$GITHUB_RUN_ID" | cmp "$icon" -
+          done
+          for route in / /services /how-it-works /contact /apply /home /materials /admin_tz; do
+            curl -fsSL --max-time 20 "$BASE_URL$route" -o /dev/null
+          done
+          curl -fsS --max-time 20 "$BASE_URL/api/premium/config" | jq -e '.min_autonomous_seconds | type == "number"'
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/rise-fall")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/signal-lab-runs?view=live")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/premium/signal-lab-runs" -H 'Content-Type: application/json' -d '{"action":"dismiss_outcome","id":"00000000-0000-4000-8000-000000000001"}')" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api/premium/signal-lab-runs" -H 'Content-Type: application/json' -d '{"action":"resale_quote","id":"00000000-0000-4000-8000-000000000001","contract_id":"00000000-0000-4000-8000-000000000002","account_loginid":"VR123456"}')" = 401
+          mapfile -t live_journal_assets < <(grep -rlF --include='*.js' 'Your private record of trades and sessions.' dist/static/js)
+          test "${#live_journal_assets[@]}" -eq 1
+          verify_live_asset() {
+            local asset="$1" out="${RUNNER_TEMP}/live-asset.bin" url
+            for attempt in 1 2 3 4 5; do
+              url="$BASE_URL/${asset#dist/}?release=$CANDIDATE&attempt=$attempt"
+              echo "Verifying deployed asset: ${asset#dist/} (attempt $attempt)"
+              if curl -fsSL --max-time 20 "$url" -o "$out" && cmp -s "$asset" "$out"; then
+                return 0
+              fi
+              sleep 3
+            done
+            echo "::error::Missing or mismatched production asset: ${asset#dist/}"
+            return 1
+          }
+          journal_asset="${live_journal_assets[0]}"
+          verify_live_asset "$journal_asset"
+          curl -fsSL --retry 2 --max-time 20 "$BASE_URL/static/premium-home-icons/trading-journal.svg?check=$GITHUB_RUN_ID" |
+            cmp public/static/premium-home-icons/trading-journal.svg -
+          mapfile -t live_ledger_assets < <(grep -rlF --include='*.js' 'trading-journal.svg' dist/static/js)
+          test "${#live_ledger_assets[@]}" -ge 2
+          for carousel_asset in "${live_ledger_assets[@]}"; do
+            verify_live_asset "$carousel_asset"
+          done
+          for text in 'premium.journal.broker-result' 'Scroll categories right' 'accountBalanceRead' 'Open Floating Materials' 'premium_floating_materials_enabled' 'Hide categories' 'Show categories'; do
+            mapfile -t settlement_assets < <(grep -rlF --include='*.js' "$text" dist/static/js)
+            test "${#settlement_assets[@]}" -ge 1
+            for asset in "${settlement_assets[@]}"; do
+              verify_live_asset "$asset"
+            done
+          done
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/materials")" = 401
+          test "$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' "$BASE_URL/api/premium/materials?asset=understand-market-behavior&kind=card&theme=light&index=0")" = 401
+      - name: Restore prior Premium release if live smoke checks fail
+        if: failure() && steps.publish.outcome == 'success' && steps.smoke.outcome == 'failure'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          live="$(curl -fsS --max-time 15 "$BASE_URL/release.json?before-restore=$GITHUB_RUN_ID" | jq -r .commit || true)"
+          if [[ "$live" != "$CANDIDATE" ]]; then
+            echo "Candidate is not the current release; leaving production unchanged."
+            exit 0
+          fi
+          cd "$RUNNER_TEMP/premium-restore"
+          npx --no-install wrangler deploy --config worker/wrangler.toml --keep-vars

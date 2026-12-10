@@ -27,14 +27,18 @@ function workerHarness(handler) {
 
 test('protects Premium HTML while preserving scope, access, and normal caching', async () => {
     const { entry, env } = workerHarness();
-    for (const route of ['/home', '/services', '/adminTZ/install', '/offline.html']) {
+    for (const route of ['/home', '/services', '/offline.html']) {
         const result = await entry.fetch(new Request(origin + route), env);
         assert.equal(result.status, 200);
         assert.equal(result.headers.get('x-frame-options'), 'SAMEORIGIN');
         assert.equal(result.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
         assert.equal(result.headers.get('x-content-type-options'), 'nosniff');
-        assert.equal(result.headers.get('cache-control'), route.endsWith('/install') ? 'no-store' : 'public, max-age=0');
+        assert.equal(result.headers.get('cache-control'), 'public, max-age=0');
     }
+    const oldInstall = await entry.fetch(new Request(origin + '/adminTZ/install'), env);
+    assert.equal(oldInstall.status, 307);
+    assert.equal(oldInstall.headers.get('location'), origin + '/adminTZ');
+    assert.equal(oldInstall.headers.get('cache-control'), 'no-store');
     const callback = await entry.fetch(new Request(origin + '/callback', { method: 'HEAD' }), env);
     assert.equal(callback.status, 200);
     assert.equal(callback.headers.get('referrer-policy'), 'no-referrer');

@@ -54,6 +54,20 @@
         cursor: pointer;
     }
 
+    &__install {
+        display: grid;
+        justify-items: end;
+        margin-inline-start: auto;
+        flex: 0 0 auto;
+    }
+
+    &__install-status {
+        max-width: 15ch;
+        margin-block-start: 0.25rem;
+        text-align: end;
+        font-size: 1.1rem;
+    }
+
     &__body,
     &__workspace {
         display: flex;

@@ -1,0 +1,43 @@
+{
+  "name": "Smart Traders Premium Admin",
+  "short_name": "Premium Admin",
+  "id": "/premium/adminTZ/pwa-v2",
+  "description": "Secure administration for Smart Traders Premium.",
+  "start_url": "/premium/adminTZ?launch=premium-admin-v2",
+  "scope": "/premium/adminTZ",
+  "display": "standalone",
+  "background_color": "#0b0e18",
+  "theme_color": "#0b0e18",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "/premium/custom-logos/premium-admin-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/premium/custom-logos/premium-admin-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/premium/custom-logos/premium-admin-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "categories": [
+    "business",
+    "finance"
+  ],
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "id": "https://dsmarttraders.com/premium/adminTZ/pwa-v2",
+      "url": "/premium/admin-app-manifest.json"
+    }
+  ]
+}

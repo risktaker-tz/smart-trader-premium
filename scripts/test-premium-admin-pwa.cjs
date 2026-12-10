@@ -93,3 +93,17 @@ test('targeted install API and manual fallbacks only report an exact installatio
     await iPhone.listeners.click();
     assert.match(iPhone.status.textContent, /Add to Home Screen/);
 });
+
+test('fresh Admin identity stays inside Admin and cannot overwrite the original installs', () => {
+    const fresh = require('../public/admin-app-manifest.json');
+    assert.equal(fresh.id, '/premium/adminTZ/pwa-v2');
+    assert.notEqual(fresh.id, manifest.id);
+    assert.notEqual(fresh.id, publicManifest.id);
+    assert.notEqual(fresh.start_url, manifest.start_url);
+    assert.equal(new URL(fresh.start_url, origin).pathname, manifest.start_url);
+    assert.ok(fresh.start_url.startsWith(fresh.scope));
+    assert.deepEqual(fresh.icons, manifest.icons);
+    assert.deepEqual(fresh.related_applications, [{
+        platform: 'webapp', id: origin + fresh.id, url: '/premium/admin-app-manifest.json',
+    }]);
+});
