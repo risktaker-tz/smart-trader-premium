@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { observer } from 'mobx-react-lite';
 import { createPortal } from 'react-dom';
 import { formatMoney as formatCurrencyAmount, getCurrencyDisplayCode } from '@/components/shared';
-import { hasContractEntered, isOpen, isValidToSell } from '@/components/shared';
+import { getCurrentTick, hasContractEntered, isOpen, isValidToSell } from '@/components/shared';
 import Money from '@/components/shared_ui/money/money';
 import { TContractInfo } from '@/components/summary/summary-card.types';
 import { transaction_elements } from '@/constants/transactions';
@@ -20,6 +20,7 @@ import { getContractTypeName } from '@/external/bot-skeleton/utils/contract';
 import { useStore } from '@/hooks/useStore';
 import type { ContractTypeConfig, DigitContractType } from '@/pages/digit-trading-lab/digit-trading-engine';
 import { getEffectiveBaseStake } from '@/pages/digit-trading-lab/digit-trading-engine';
+import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { getTransactionIdentity } from '@/stores/transaction-identity';
 import { computeTransactionStatistics } from '@/stores/transactions-store';
 import { getSymbolDisplayNameSync } from '@/utils/symbol-display-name';
@@ -211,6 +212,7 @@ type TStatsTransactionRow = {
     isWin: boolean;
     /** Broker resale eligibility of the OPEN contract (is_valid_to_sell). */
     canSell: boolean;
+    contract: TContractInfo;
     /** True once the contract has an entry spot (the drawer's own
      *  precondition for offering resale at all). */
     hasEntered: boolean;
@@ -354,6 +356,7 @@ const buildStatsTransactionRows = (
             // lab's eligibility refresh below feeds the SAME store), so
             // resale is offered only when Deriv actually offers it.
             canSell: !isCompleted && isValidToSell(asSharedContractInfo(contract)),
+            contract,
             hasEntered: hasContractEntered(asSharedContractInfo(contract)),
             isOpen: !isCompleted && isOpen(asSharedContractInfo(contract)),
         });
@@ -1320,7 +1323,100 @@ const SELL_REQUEST_TIMEOUT_MS = 10000;
  *     there and settlement/sale updates converge through the canonical
  *     records.
  */
-const StatsTransactionsSubview: React.FC<{ rows: TStatsTransactionRow[]; currency: string }> = ({ rows, currency }) => {
+const contractNumber = (value: unknown): number | null => {
+    if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+};
+
+const settlementText = (contract: TContractInfo, now: number) => {
+    const ticks = contractNumber(contract.tick_count);
+    if (ticks !== null && ticks > 0) {
+        const reported = contractNumber(contract.tick_passed);
+        if (reported === null && !Array.isArray(contract.tick_stream)) return 'Waiting for ticks';
+        const elapsed = reported ?? getCurrentTick(contract as unknown as Parameters<typeof getCurrentTick>[0]);
+        const remaining = Math.max(0, ticks - elapsed);
+        return remaining ? remaining + (remaining === 1 ? ' tick left' : ' ticks left') : 'Awaiting settlement';
+    }
+    const expiry = contractNumber(contract.date_expiry);
+    if (expiry === null || expiry <= 0) return null;
+    const seconds = Math.max(0, Math.ceil((expiry * 1000 - now) / 1000));
+    if (!seconds) return 'Awaiting settlement';
+    const min = String(Math.floor(seconds / 60) % 60).padStart(2, '0');
+    const sec = String(seconds % 60).padStart(2, '0');
+    return (seconds >= 3600 ? Math.floor(seconds / 3600) + ':' : '') + min + ':' + sec + ' to expiry';
+};
+
+// Read the trading socket's existing contract traffic. This listener neither
+// starts a second broker subscription nor writes to the transaction store.
+const StatsTransactionsSubview: React.FC<{ rows: TStatsTransactionRow[]; currency: string; loginid?: string }> = ({
+    rows, currency, loginid,
+}) => {
+    const [now, setNow] = useState(Date.now);
+    const api = api_base?.api;
+    const [live, setLive] = useState<{ api: typeof api; loginid: typeof loginid; records: Record<string, TContractInfo> }>();
+    const openIds = rows.slice(0, STATS_TRANSACTION_LIMIT).filter(row => !row.isCompleted).map(row => row.reference).join(',');
+    const hasOpenRows = Boolean(openIds);
+    useEffect(() => {
+        if (!hasOpenRows) return;
+        setNow(Date.now());
+        const timer = window.setInterval(() => setNow(Date.now()), 1000);
+        return () => window.clearInterval(timer);
+    }, [hasOpenRows]);
+
+    useEffect(() => {
+        if (!api || !openIds || !loginid) return;
+        const ids = new Set(openIds.split(','));
+        let active = true;
+        const subscription = api.onMessage?.()?.subscribe((message: unknown) => {
+            if (!active || api !== api_base?.api) return;
+            const data = ((message as { data?: unknown })?.data ?? message) as {
+                proposal_open_contract?: TContractInfo;
+            };
+            const socketLogin = (api_base.account_info as { loginid?: string })?.loginid;
+            if (socketLogin && socketLogin !== loginid) return;
+            const contract = data?.proposal_open_contract;
+            const id = String(contract?.contract_id);
+            if (!contract || !ids.has(id)) return;
+            setLive(previous => {
+                const records = previous && previous.api === api && previous.loginid === loginid ? previous.records : {};
+                const activeRecords = Object.fromEntries(Object.entries(records).filter(([key]) => ids.has(key)));
+                return { api, loginid, records: { ...activeRecords, [id]: contract } };
+            });
+        });
+        return () => {
+            active = false;
+            subscription?.unsubscribe();
+        };
+    }, [api, loginid, openIds]);
+
+    const renderLiveDetails = (row: TStatsTransactionRow) => {
+        const pushed = live && live.api === api && live.loginid === loginid ? live.records[row.reference] : undefined;
+        const contract = pushed ?? row.contract;
+        if (contract.is_sold || (contract.status && contract.status !== 'open')) return null;
+        const countdown = settlementText(contract, now);
+        const bid =
+            !contract.is_expired && countdown !== 'Awaiting settlement' && isValidToSell(asSharedContractInfo(contract))
+                ? contractNumber(contract.bid_price)
+                : null;
+        const cost = contractNumber(contract.buy_price) ?? contractNumber(row.contract.buy_price);
+        const resaleProfit = bid !== null && cost !== null ? bid - cost : null;
+        if (!countdown && (bid === null || bid < 0)) return null;
+        return (
+            <span className='bl-transaction__live-details'>
+                {countdown && <span>{countdown}</span>}
+                {bid !== null && bid >= 0 && (
+                    <span>
+                        Resale: <Money amount={bid} currency={currency} show_currency />
+                        {resaleProfit !== null && (
+                            <> (P/L: <Money amount={resaleProfit} currency={currency} has_sign={resaleProfit !== 0} show_currency />)</>
+                        )}
+                    </span>
+                )}
+            </span>
+        );
+    };
+
     const [sellingIds, setSellingIds] = useState<string[]>([]);
 
     // The authoritative sold/completed update clears the in-flight guard;
@@ -1422,6 +1518,7 @@ const StatsTransactionsSubview: React.FC<{ rows: TStatsTransactionRow[]; currenc
                                         <span className='bl-transaction__pending'>Open…</span>
                                     )}
                                 </span>
+                                {!row.isCompleted && renderLiveDetails(row)}
                             </li>
                         ))}
                     </ul>
@@ -1709,7 +1806,7 @@ const StatsTab: React.FC<{
             <div className='bl-tab-body bl-tab-body--scroll bl-stats-body'>
                 {subview === 'summary' && <StatsSummarySubview statistics={six} currency={context.currency} />}
                 {subview === 'transactions' && (
-                    <StatsTransactionsSubview rows={transactionRows} currency={context.currency} />
+                    <StatsTransactionsSubview rows={transactionRows} currency={context.currency} loginid={context.loginid} />
                 )}
                 {subview === 'journal' && (
                     <StatsJournalSubview messages={journalMessages} currency={context.currency} />

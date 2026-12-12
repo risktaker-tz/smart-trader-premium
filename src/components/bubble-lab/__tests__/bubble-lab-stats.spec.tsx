@@ -16,6 +16,7 @@
 // specs, so the drawer-parity claim runs through the REAL accounting getter,
 // REAL journal store and REAL summary-card registry — no second accounting
 // model, no mock totals.
+import { api_base } from '@/external/bot-skeleton/services/api/api-base';
 import { LogTypes } from '@/external/bot-skeleton/constants/messages';
 import { mockStore, StoreProvider } from '@/hooks/useStore';
 import { mock_ws } from '@/utils/mock';
@@ -212,6 +213,84 @@ describe('Bubble Lab Stats — drawer parity and lifecycle', () => {
         clearInvalidFields();
         window.localStorage.removeItem(BUBBLE_LAB_ENABLED_KEY);
         window.localStorage.removeItem(BUBBLE_LAB_PREFS_KEY);
+    });
+
+    it('shows countdowns and signed broker resale quotes, but never quotes an ineligible or settled contract', async () => {
+        const expiry = Math.floor(Date.now() / 1000) + 120;
+        recordOwned('71001', '71002', '71003');
+        act(() => {
+            const tx = mock_store.transactions;
+            tx.onBotContractEvent(contractFixture('71001', {
+                date_expiry: expiry, bid_price: '1.52', is_valid_to_sell: 1,
+            }) as never);
+            tx.onBotContractEvent(contractFixture('71002', {
+                contract_type: 'DIGITOVER', tick_count: 5, tick_stream: [{ epoch: 1700000001 }],
+                bid_price: '0.65', is_valid_to_sell: 1,
+            }) as never);
+            tx.onBotContractEvent(contractFixture('71003', {
+                date_expiry: expiry, bid_price: 8.88, is_valid_to_sell: 0,
+            }) as never);
+        });
+        await enableAndExpand();
+        fireEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'Transactions' }));
+        const row = (id: string) => screen.getByText(new RegExp('#' + id)).closest('li')!;
+        expect(row('71001')).toHaveTextContent(/0[12]:\d\d to expiry/);
+        expect(row('71001')).toHaveTextContent(/Resale:.*1\.52.*P\/L:.*\+0\.52/);
+        expect(row('71002')).toHaveTextContent('4 ticks left');
+        expect(row('71002')).toHaveTextContent(/Resale:.*0\.65.*P\/L:.*[-−]0\.35/);
+        expect(row('71003')).not.toHaveTextContent('8.88');
+        expect(row('71003')).toHaveTextContent('Resale not offered');
+
+        act(() => {
+            mock_store.transactions.onBotContractEvent(contractFixture('71001', {
+                date_expiry: expiry, bid_price: 1.52, is_sold: 1, status: 'won', profit: 0.95,
+            }) as never);
+        });
+        expect(row('71001')).not.toHaveTextContent('to expiry');
+        expect(row('71001')).not.toHaveTextContent('Resale:');
+        expect(row('71001')).toHaveTextContent(/\+0\.95/);
+    });
+
+    it('updates the displayed resale from the existing socket and drops the feed on navigation', async () => {
+        recordOwned('72001', '72002');
+        act(() => {
+            mock_store.transactions.onBotContractEvent(contractFixture('72001', {
+                date_expiry: Math.floor(Date.now() / 1000) + 120, bid_price: 1.1, is_valid_to_sell: 1,
+            }) as never);
+        });
+        await enableAndExpand();
+        const previous = api_base.api;
+        let listener: ((message: unknown) => void) | undefined;
+        const unsubscribe = jest.fn();
+        const send = jest.fn();
+        api_base.api = {
+            ...previous,
+            send,
+            onMessage: () => ({
+                subscribe: (callback: (message: unknown) => void) => {
+                    listener = callback;
+                    return { unsubscribe };
+                },
+            }),
+        } as unknown as typeof previous;
+        try {
+            fireEvent.click(screen.getByRole('tab', { name: 'Stats' }));
+            fireEvent.click(screen.getByRole('radio', { name: 'Transactions' }));
+            const row = () => screen.getByText(/#72001/).closest('li')!;
+            expect(row()).toHaveTextContent(/Resale:.*1\.10/);
+            act(() => listener?.({ data: { proposal_open_contract: contractFixture('72002', { bid_price: 7.77 }) } }));
+            expect(row()).not.toHaveTextContent('7.77');
+            act(() => listener?.({ data: { proposal_open_contract: contractFixture('72001', {
+                date_expiry: Math.floor(Date.now() / 1000) + 120, is_valid_to_sell: 1, bid_price: '0.40',
+            }) } }));
+            expect(row()).toHaveTextContent(/Resale:.*0\.40.*P\/L:.*[-−]0\.60/);
+            expect(send.mock.calls.every(([request]) => !request.subscribe && !request.sell)).toBe(true);
+            fireEvent.click(screen.getByRole('radio', { name: 'Summary' }));
+            expect(unsubscribe).toHaveBeenCalled();
+        } finally {
+            api_base.api = previous;
+        }
     });
 
     it('A01: an accepted Start opens Stats → Transactions inside Bubble Lab exactly once (BL-05/06/07)', async () => {
